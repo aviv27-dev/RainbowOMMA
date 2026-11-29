@@ -19,7 +19,8 @@ the tab in front is always the one the agent is working in. An agent that keeps 
   `"stayUp": "https://…"` to its row in `browsers.json`. One that should bring its last session back: add
   `"restoreTabs": "lastJob"`.
 - Tabs a person must enter again (a smart card and its PIN): list their sites under `"keepTabs"` in `browsers.json`.
-- Hermes Agent: restart it, so the plugin's new session start and end load.
+- Hermes Agent, only if you use the RainbowOMMA plugin (not the `rainbowomma-session-start` / `-end` hooks): restart it,
+  so the plugin's new session start and end load. With the hooks, the new `finish` runs as soon as the tools are installed.
 - Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
 
 ### Added
