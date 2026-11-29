@@ -3494,6 +3494,12 @@ r3 = hbo.human_paint(hd, "#43A047", rows=[])
 check("human Chrome: a Web Store theme the human installed wins (skipped), and no color in human.json means nothing is written",
       r3["status"] == "skipped" and json.loads((hd / "Default" / "Preferences").read_text())["browser"]["theme"]["user_color"] == hbo.chrome_color("#FDD835")
       and hbo.human_paint(hd, None, rows=[])["status"] == "skipped", r3)
+pr["extensions"]["theme"]["id"] = ""; (hd / "Default" / "Preferences").write_text(json.dumps(pr))
+ls_["profile"]["info_cache"]["Default"]["gaia_id"] = "1234"; (hd / "Local State").write_text(json.dumps(ls_))
+r_sync = hbo.human_paint(hd, "#43A047", rows=[])
+check("human Chrome: signed in to Google, nothing is written (Sync would put the account's theme back) and the answer says to pick the color in Chrome",
+      r_sync["status"] == "skipped" and r_sync.get("signedIn") and "Customize Chrome" in r_sync["why"]
+      and json.loads((hd / "Default" / "Preferences").read_text())["browser"]["theme"]["user_color"] == hbo.chrome_color("#FDD835"), r_sync)
 hp_env = dict(os.environ, RAINBOW_AGENT="alpha", RAINBOW_HOME=str(hbo.SHARED), BROWSER_OWNER_REGISTRY=str(REG))
 hp = subprocess.run([sys.executable, "-I", str(HERE / "browser-owner.py"), "human-paint"], capture_output=True, text=True, env=hp_env, timeout=30)
 check("human Chrome: an agent can't paint the human's Chrome (human-paint refused under RAINBOW_AGENT)",
