@@ -694,7 +694,9 @@ blocked_cmds = ["pkill -f 'Google Chrome'", "cd /tmp && pkill -f chrome", "sudo 
 res = [hook(c) for c in blocked_cmds]
 check("guard blocks every way around the owner (exit 2, a reason for the agent on stderr)",
       all(code == 2 and "browser-owner" in err for code, err in res), [c for c, (code, _) in zip(blocked_cmds, res) if code != 2])
-allowed = ["~/bin/browser-owner start alpha --by alpha", "~/bin/office-owner pdf --agent alpha a.docx", "kill 12345", "ls ~/pkill-notes",
+# "kill <pid>" with no agent name: let through only when no such process lives — 99999999 is above any pid_max (12345 was
+# alive on a CI Mac once)
+allowed = ["~/bin/browser-owner start alpha --by alpha", "~/bin/office-owner pdf --agent alpha a.docx", "kill 99999999", "ls ~/pkill-notes",
            "echo skill", "osascript -e 'tell application \"Google Chrome\" to get URL of active tab of front window'"]
 res = [hook(c) for c in allowed]
 check("…and lets the owner and ordinary commands through", all(code == 0 for code, _ in res), [c for c, (code, _) in zip(allowed, res) if code])
