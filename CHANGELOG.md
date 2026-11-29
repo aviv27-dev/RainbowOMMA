@@ -7,9 +7,20 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
-**Before upgrading:** an agent's browser now closes when its session ends and opens fresh. An agent whose browser must
-stay up on one site gets `"stayUp": "https://…"` in its row; one that should bring its last session back gets
-`"restoreTabs": "lastJob"`.
+## [0.6.0] — 2026-11-29
+
+An agent's browser is off unless it's working: it closes when the agent's session ends and opens fresh the next time, so
+the tab in front is always the one the agent is working in. An agent that keeps a warm session on one site gets
+`stayUp`, and tabs a person must sign in to again with a smart card are kept with `keepTabs` — both from your own
+`browsers.json`, never from the code. Your own Chrome comes forward un-minimized from its icon and takes your color.
+
+### Action needed
+- An agent's browser now closes when its session ends, and opens fresh. One that must stay up on one site: add
+  `"stayUp": "https://…"` to its row in `browsers.json`. One that should bring its last session back: add
+  `"restoreTabs": "lastJob"`.
+- Tabs a person must enter again (a smart card and its PIN): list their sites under `"keepTabs"` in `browsers.json`.
+- Hermes Agent: restart it, so the plugin's new session start and end load.
+- Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
 
 ### Added
 - `keepTabs` in `browsers.json`: tabs that stay open, for a session a person must enter again with a smart card and
@@ -38,6 +49,9 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `browser-owner human-paint` said `painted` for a Chrome signed in to Google, whose account theme puts its own color
+  back at the next start. It now writes nothing there and says to pick the color once in Chrome (⋮ → Customize Chrome),
+  where it is saved with the account.
 - `finish` for a `stayUp` agent left a tab open when a client was still attached to it (a browser tool's leftover
   connection from the session that just ended). Now only the kept tabs stay.
 - Hermes agents' tabs stayed open after a session: the plugin closed the session's job at its end, but never started
@@ -448,6 +462,7 @@ First public release.
 - Desktop open/close icons, the human's Chrome theme, and `kill-chrome.sh` that spares every agent browser.
 - Tests on macOS in CI (fakes only — never a real browser or app).
 
+[0.6.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.6.0
 [0.5.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.5.0
 [0.4.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.4.0
 [0.3.1]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.3.1
