@@ -1062,9 +1062,11 @@ def _auth_owner():
 
 
 def do_open(a, url, by):
-    """open URL in the agent's OWN browser (a new tab, the shown one in its window) — never in the human's. While a person is
-    at the Mac the tab opens in the background and nothing is activated: on macOS creating or activating a tab raises the
-    agent's window over whatever the person is looking at (the agent drives the tab by its id, it needs no focus).
+    """open URL in the agent's OWN browser — never in the human's. When its window comes forward (on macOS creating or
+    activating a tab raises it over whatever the person is looking at; the agent drives the tab by its id, it needs no
+    focus): nobody at the Mac — every time (#35); a person at the Mac — once, at the job's first open, and never while its
+    window is minimized (a person minimizing it means "not now"); every other open makes the tab in the background and
+    activates nothing. `front` stays the explicit way to ask for the person.
     Its browser is started first if it is down (the usual start rules: a browser the human closed stays closed); a site
     listed in authSites is taken for this agent first (auth-owner)."""
     from urllib.parse import urlsplit
@@ -1087,13 +1089,43 @@ def do_open(a, url, by):
         if code or res.get("status") not in ("started", "already-up"):
             return code or 1, res
     here = by != "human" and rainbow_presence.presence()["present"]
+    marker, st = job_marker(a), (load(a) if a.get("state") else {})
+    first = here and marker is not None and st.get("frontedFor") != marker
     with cdp_for(a, timeout=10) as c:
-        tid = c.call("Target.createTarget", {"url": u.geturl(), **({"background": True} if here else {})}).get("targetId")
-        if tid and not here:
+        pages = rainbow_tabs.pages_of(c)
+        mini = here and bool(pages) and window_minimized(c, pages[0]["id"])
+        loud = by == "human" or not here or (first and not mini)
+        tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
+        if tid and loud:
             c.call("Target.activateTarget", {"targetId": tid})
-    shown = by != "human" and not here and do_front(a)[0] == 0   # nobody here: to the front (#35)
-    log(a, f"open by {by}: {u.hostname}{' — brought to the front, nobody at the Mac' if shown else ''}")
-    return 0, {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown}
+    shown = by != "human" and loud and do_front(a)[0] == 0      # nobody here (#35), or the job's first open
+    if here and first and loud and a.get("state"):
+        st["frontedFor"] = marker
+        save(a, st)
+    why = ("" if not shown else " — brought to the front, nobody at the Mac" if not here else " — brought to the front once, the job's first open")
+    log(a, f"open by {by}: {u.hostname}{why}{' — in the background, its window is minimized' if mini else ''}")
+    return 0, {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown, **({"minimized": True} if mini else {})}
+
+
+def job_marker(a):
+    """what "this job" is, for the once-per-job front: the job's start (job-start, the session hooks), else the browser's
+    last start. None when neither is known."""
+    try:
+        start = rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"])).get("start")
+    except Exception:
+        start = None
+    if start:
+        return f"job:{start}"
+    at = ((load(a) if a.get("state") else {}).get("lastStart") or {}).get("at")
+    return f"start:{at}" if at else None
+
+
+def window_minimized(c, target_id):
+    """the window that tab is in is minimized (Browser.getWindowForTarget) — False when it can't be told"""
+    try:
+        return (c.call("Browser.getWindowForTarget", {"targetId": target_id}).get("bounds") or {}).get("windowState") == "minimized"
+    except Exception:
+        return False
 
 
 def do_front(a):
@@ -1306,7 +1338,7 @@ def finish_stay(a, by):
         closed = rainbow_tabs.close_tabs(c, [p["id"] for p in pages if not p.get("keep")], attached_too=True)   # the session is over:
         # a client still attached to a tab (its browser tool's leftover connection) doesn't keep that tab
         front = None
-        if stay and not here:
+        if stay and not here and not window_minimized(c, stay[0]["id"]):      # never over a person, never un-minimize
             try:
                 c.call("Target.activateTarget", {"targetId": stay[0]["id"]})
                 front = stay[0]["id"]
