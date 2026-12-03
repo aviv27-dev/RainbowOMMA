@@ -2638,9 +2638,10 @@ ob = load("browser-owner.py"); ob.SHARED = tmp / "open-home"; ob.healthy = lambd
 oa = {"name": "alpha", "port": fo.port, "label": "Alpha", "log": str(tmp / "open.log")}
 fo.calls.clear()
 c_o, r_o = ob.do_open(oa, "https://accounts.example.com/login", "alpha")
-check("browser-owner open (#42): a new tab in the agent's own browser, brought to the front of its window",
-      c_o == 0 and r_o["status"] == "opened" and any(m == "Target.createTarget" and prm.get("url") == "https://accounts.example.com/login" for m, prm, _ in fo.calls)
-      and any(m == "Target.activateTarget" for m, _, _ in fo.calls), (r_o, fo.calls))
+check("browser-owner open (#42): a new tab in the agent's own browser — with a person at the Mac, in the background and never activated (that raises the window over theirs)",
+      c_o == 0 and r_o["status"] == "opened" and any(m == "Target.createTarget" and prm.get("url") == "https://accounts.example.com/login"
+                                                      and prm.get("background") is True for m, prm, _ in fo.calls)
+      and not any(m == "Target.activateTarget" for m, _, _ in fo.calls), (r_o, fo.calls))
 bad_urls = [ob.do_open(oa, u, "alpha")[0] for u in ("javascript:alert(1)", "file:///etc/passwd", "chrome://settings", "", "https://")]
 check("browser-owner open (#42): http(s) only — never javascript:, file: or chrome:", bad_urls == [2] * 5, bad_urls)
 starts = []
@@ -2720,11 +2721,17 @@ pb = load("browser-owner.py"); pb.healthy = lambda a, timeout=2.0: True; pb.auth
 fronts = []; pb.do_front = lambda a: fronts.append(a["name"]) or (0, {"status": "front"})
 pa = {"name": "alpha", "port": fp.port, "label": "Alpha", "log": str(tmp / "pz.log")}
 pb.rainbow_presence.IDLE = lambda: 900.0
+fp.calls.clear()
 _, away_open = pb.do_open(pa, "https://x.example/", "alpha")
+away_calls = [(m, prm) for m, prm, _ in fp.calls if m in ("Target.createTarget", "Target.activateTarget")]
 pb.rainbow_presence.IDLE = lambda: 3.0
+fp.calls.clear()
 _, here_open = pb.do_open(pa, "https://x.example/", "alpha")
-check("browser-owner open (#35): nobody at the Mac → the agent's window comes to the front with that tab; someone typing → never",
-      away_open["front"] is True and here_open["front"] is False and fronts == ["alpha"], (away_open, here_open, fronts))
+here_calls = [(m, prm) for m, prm, _ in fp.calls if m in ("Target.createTarget", "Target.activateTarget")]
+check("browser-owner open (#35): nobody at the Mac → the agent's window comes to the front with that tab; someone typing → the tab opens in the background, nothing activated",
+      away_open["front"] is True and here_open["front"] is False and fronts == ["alpha"]
+      and [m for m, _ in away_calls] == ["Target.createTarget", "Target.activateTarget"] and "background" not in away_calls[0][1]
+      and here_calls == [("Target.createTarget", {"url": "https://x.example/", "background": True})], (away_open, here_open, away_calls, here_calls))
 sb = load("browser-owner.py"); fronts2, gave = [], []
 sb.do_front = lambda a: fronts2.append(1) or (0, {"status": "front"})
 sb.give_focus_back = lambda a, before, wait=4.0: gave.append(before) or "restored"
@@ -3620,6 +3627,7 @@ fin.view = lambda a, st=None, rows=None: {"status": "up"}
 sc = StayCDP([pg("j1", "https://news.example/", att=True), pg("p1", "https://portal.example/inbox"), pg("j2", "about:blank"),
               pg("p2", "https://portal.example/old")], sa["keepTabs"])
 fin.cdp_for = lambda a, timeout=5.0: sc
+fin.rainbow_presence.IDLE = lambda: 900.0                    # nobody at the Mac: the stay tab may come to the front
 s_code, s_out = fin.do_finish(sa, "alpha")
 sc2 = StayCDP([pg("j1", "https://news.example/"), pg("j2", "https://other.example/")], sa["keepTabs"])
 fin.cdp_for = lambda a, timeout=5.0: sc2
@@ -3628,6 +3636,12 @@ check("finish, stayUp: the browser stays — every other tab closes (one a lefto
       s_code == 0 and s_out["status"] == "stays-up" and sorted(sc.closed) == ["j1", "j2", "p2"] and sc.active == ["p1"] and not killed_[1:]
       and s2["status"] == "stays-up" and s2.get("reopened") and sc2.created == ["https://portal.example/home"]
       and sorted(sc2.closed) == ["j1", "j2"] and sc2.active == ["new0"], (s_out, sc.closed, sc.active, s2, sc2.closed))
+fin.rainbow_presence.IDLE = lambda: 1.0                      # a person at the Mac
+sc3 = StayCDP([pg("j1", "https://news.example/")], sa["keepTabs"])
+fin.cdp_for = lambda a, timeout=5.0: sc3
+s3 = fin.do_finish(sa, "alpha")[1]
+check("finish, stayUp, with a person at the Mac: the stay tab is opened in the background and nothing is activated — their window stays in front",
+      s3["status"] == "stays-up" and sc3.created == ["https://portal.example/home"] and sc3.active == [] and sc3.closed == ["j1"], (s3, sc3.active))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
