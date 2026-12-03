@@ -38,6 +38,11 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `browser-owner open` raised the agent's window over the one a person at the Mac was watching, every time it opened
+  a tab: creating and activating a tab bring a Chrome window forward on macOS, and only the explicit "to the front" step
+  checked whether someone was there. With a person at the Mac the tab now opens in the background
+  (`Target.createTarget` with `background`) and nothing is activated; `finish` for a `stayUp` agent does the same.
+  Nobody there: as before, the agent's window and tab come to the front.
 - `finish` for a `stayUp` agent left a tab open when a client was still attached to it (a browser tool's leftover
   connection from the session that just ended). Now only the kept tabs stay.
 - Hermes agents' tabs stayed open after a session: the plugin closed the session's job at its end, but never started

@@ -1062,7 +1062,9 @@ def _auth_owner():
 
 
 def do_open(a, url, by):
-    """open URL in the agent's OWN browser (a new tab, brought to the front of its window) — never in the human's.
+    """open URL in the agent's OWN browser (a new tab, the shown one in its window) — never in the human's. While a person is
+    at the Mac the tab opens in the background and nothing is activated: on macOS creating or activating a tab raises the
+    agent's window over whatever the person is looking at (the agent drives the tab by its id, it needs no focus).
     Its browser is started first if it is down (the usual start rules: a browser the human closed stays closed); a site
     listed in authSites is taken for this agent first (auth-owner)."""
     from urllib.parse import urlsplit
@@ -1084,11 +1086,12 @@ def do_open(a, url, by):
         code, res = do_start(a, by)
         if code or res.get("status") not in ("started", "already-up"):
             return code or 1, res
+    here = by != "human" and rainbow_presence.presence()["present"]
     with cdp_for(a, timeout=10) as c:
-        tid = c.call("Target.createTarget", {"url": u.geturl()}).get("targetId")
-        if tid:
+        tid = c.call("Target.createTarget", {"url": u.geturl(), **({"background": True} if here else {})}).get("targetId")
+        if tid and not here:
             c.call("Target.activateTarget", {"targetId": tid})
-    shown = by != "human" and not rainbow_presence.presence()["present"] and do_front(a)[0] == 0   # nobody here: to the front (#35)
+    shown = by != "human" and not here and do_front(a)[0] == 0   # nobody here: to the front (#35)
     log(a, f"open by {by}: {u.hostname}{' — brought to the front, nobody at the Mac' if shown else ''}")
     return 0, {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown}
 
@@ -1295,14 +1298,15 @@ def finish_stay(a, by):
     with cdp_for(a, timeout=10) as c:
         pages = rainbow_tabs.pages_of(c)
         stay = [p for p in pages if p.get("keep") == STAY_WHY]
+        here = rainbow_presence.presence()["present"]       # a person at the Mac: never raise the agent's window over theirs
         if not stay:
-            opened = c.call("Target.createTarget", {"url": url}).get("targetId")
+            opened = c.call("Target.createTarget", {"url": url, **({"background": True} if here else {})}).get("targetId")
             pages = rainbow_tabs.pages_of(c)
             stay = [p for p in pages if p["id"] == opened or p.get("keep") == STAY_WHY]
         closed = rainbow_tabs.close_tabs(c, [p["id"] for p in pages if not p.get("keep")], attached_too=True)   # the session is over:
         # a client still attached to a tab (its browser tool's leftover connection) doesn't keep that tab
         front = None
-        if stay:
+        if stay and not here:
             try:
                 c.call("Target.activateTarget", {"targetId": stay[0]["id"]})
                 front = stay[0]["id"]
