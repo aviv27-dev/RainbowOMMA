@@ -2734,6 +2734,28 @@ check("browser-owner open (#35): nobody at the Mac → the agent's window comes 
       away_open["front"] is True and here_open["front"] is False and fronts == ["alpha"]
       and [m for m, _ in away_calls] == ["Target.createTarget", "Target.activateTarget"] and "background" not in away_calls[0][1]
       and here_calls == [("Target.createTarget", {"url": "https://x.example/", "background": True})], (away_open, here_open, away_calls, here_calls))
+# the front rule a person at the Mac approved: once per job, at its first open; never un-minimize; later opens in the background
+pb.SHARED = tmp / "front-once"; pb.SHARED.mkdir()
+pa_s = dict(pa, state=str(tmp / "front-once.json"))
+pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 111, "before": [], "pending": {}, "kept": []})
+pb.rainbow_presence.IDLE = lambda: 3.0
+fronts.clear()
+def opened_calls():
+    return [(m, prm) for m, prm, _ in fp.calls if m in ("Target.createTarget", "Target.activateTarget")]
+fp.calls.clear(); _, o1 = pb.do_open(pa_s, "https://x.example/1", "alpha"); c1 = opened_calls()
+fp.calls.clear(); _, o2 = pb.do_open(pa_s, "https://x.example/2", "alpha"); c2 = opened_calls()
+pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 222, "before": [], "pending": {}, "kept": []})
+real_min = pb.window_minimized; pb.window_minimized = lambda c, tid: True
+fp.calls.clear(); _, o3 = pb.do_open(pa_s, "https://x.example/3", "alpha"); c3 = opened_calls()
+pb.window_minimized = real_min
+fp.calls.clear(); _, o4 = pb.do_open(pa_s, "https://x.example/4", "alpha"); c4 = opened_calls()
+check("browser-owner open, a person at the Mac: the job's first open brings the window to the front once; later opens make the tab in the background",
+      o1["front"] is True and [m for m, _ in c1] == ["Target.createTarget", "Target.activateTarget"] and "background" not in c1[0][1]
+      and o2["front"] is False and c2 == [("Target.createTarget", {"url": "https://x.example/2", "background": True})], (o1, c1, o2, c2))
+check("browser-owner open: a minimized window stays minimized, even at a new job's first open (\"not now\") — the first open after it comes forward",
+      o3["front"] is False and o3.get("minimized") and c3 == [("Target.createTarget", {"url": "https://x.example/3", "background": True})]
+      and o4["front"] is True and fronts == ["alpha", "alpha"], (o3, c3, o4, fronts))
+pb.rainbow_presence.IDLE = lambda: 1.0
 sb = load("browser-owner.py"); fronts2, gave = [], []
 sb.do_front = lambda a: fronts2.append(1) or (0, {"status": "front"})
 sb.give_focus_back = lambda a, before, wait=4.0: gave.append(before) or "restored"

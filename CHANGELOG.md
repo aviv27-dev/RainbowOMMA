@@ -35,6 +35,10 @@ the tab in front is always the one the agent is working in. An agent that keeps 
   the human is at the Mac. (#55)
 
 ### Changed
+- When an agent's window comes forward, with a person at the Mac: once per job, at its first `browser-owner open` (the
+  job is the session's `job-start`, else the browser's last start); every later open makes the tab in the background and
+  activates nothing; a window the person minimized stays minimized (not even a new job's first open restores it, nor
+  `finish` for a `stayUp` agent). `browser-owner front` still raises it, minimized or not. Nobody at the Mac: as before.
 - An agent's browser is off unless it's working. The session-end hook (and the Hermes plugin) runs the new
   `browser-owner finish AGENT`, which closes the whole browser, and `restoreTabs` now defaults to `none`, so the next
   start opens a fresh window. Abandoned tabs are no longer in front, ahead of the tabs the agent is working in. It never
