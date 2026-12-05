@@ -3941,5 +3941,43 @@ oh.rainbow_hold.resume("alpha")
 check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
       c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
 
+# broker, from a code review: a client that stops reading never blocks the others; the token is never empty; a session
+# whose client left isn't broadcast
+import socket as _sk
+slow_a, slow_b = _sk.socketpair(); fast_a, fast_b = _sk.socketpair()
+slow_a.setsockopt(_sk.SOL_SOCKET, _sk.SO_SNDBUF, 4096)
+slow_c, fast_c = cbm.Client(slow_a), cbm.Client(fast_a)
+t_send = time.time()
+slow_c.send({"id": 1, "result": {"data": "x" * (2 * 1024 * 1024)}})      # a big result nobody reads
+fast_c.send({"id": 2, "result": {"ok": True}})
+fast_b.settimeout(3)
+got_fast = fast_b.recv(4096)
+check("broker: a client that stops reading (a 2 MiB result unread) holds up nobody — the next client's answer arrives at once, and the send itself never waited",
+      b'"ok": true' in got_fast and time.time() - t_send < 2, (time.time() - t_send, got_fast[:60]))
+for x_ in (slow_a, slow_b, fast_a, fast_b):
+    x_.close()
+tk_home = tmp / "token-home"
+cbm.folder(tk_home, "alpha").mkdir(parents=True); cbm.token_path(tk_home, "alpha").write_text("")
+tk1 = cbm.ensure_token(tk_home, "alpha"); tk2 = cbm.ensure_token(tk_home, "alpha")
+check("broker: an empty token file (a crash in the middle, an older version) is replaced, never handed out; the token then stays the same",
+      tk1 and tk1 == tk2 and (cbm.token_path(tk_home, "alpha").stat().st_mode & 0o077) == 0, (tk1, tk2))
+eb = cbm.Broker(brow, tmp / "events-home"); ec = FakeClient(); eb.clients = {ec}
+eb.from_browser({"method": "Page.frameNavigated", "sessionId": "GONE", "params": {}})
+eb.from_browser({"method": "Target.targetCreated", "params": {}})
+check("broker: an event of a session no client owns (its client left) is dropped, not broadcast; browser-wide events still go to everyone",
+      [m["method"] for m in ec.got] == ["Target.targetCreated"], ec.got)
+
+rpa = load("rainbow_presence.py"); act_home = tmp / "act-home"
+_old_home = os.environ.get("RAINBOW_HOME"); os.environ["RAINBOW_HOME"] = str(act_home)
+try:
+    ths = [threading.Thread(target=rpa.stamp_activity, args=(f"agent{i}", "cdp: Page.navigate", 1000.0 + i)) for i in range(12)]
+    for th in ths: th.start()
+    for th in ths: th.join(5)
+    stamped = json.loads((act_home / "state" / "browser-activity.json").read_text())
+finally:
+    os.environ["RAINBOW_HOME"] = _old_home
+check("activity stamps: twelve agents stamping at once — none is lost (the file is written under a lock)",
+      sorted(stamped) == sorted(f"agent{i}" for i in range(12)), sorted(stamped))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

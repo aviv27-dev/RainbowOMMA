@@ -68,6 +68,15 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- cdp-broker, from a code review:
+  - a client that stopped reading (a big unread result) blocked every other client's answers and Chrome's pipe; each
+    client now has its own bounded queue and writer, and a stalled one is dropped;
+  - two callers at once could get an empty token, and a crash could leave one forever; it is now written whole and
+    linked into place;
+  - one message's frames were not capped together; they are now;
+  - the events of a session whose client left went to every client; that session is detached, and its events dropped.
+- The agents' activity stamps are written under a lock, so two brokers stamping at once don't lose one. A lost stamp
+  could make the idle reaper stop a working agent.
 - A person's click held an agent only while it was quiet. A working agent sends several commands a second, and the
   broker compared the click to the last command, so a click seconds ago never counted. It now compares the click to the
   last check that found none: a busy agent is held within 2 s. `browser-owner open` caught by such a hold answers `held`

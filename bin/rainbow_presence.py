@@ -157,16 +157,19 @@ def stamp_activity(agent, via, now=None):
     try:
         p = activity_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            d = d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            d = {}
-        d[agent] = {"at": now, "via": str(via)[:80]}
-        fd, tmp = tempfile.mkstemp(prefix=".browser-activity.", dir=str(p.parent))
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(d, fh)
-        os.replace(tmp, p)
+        import fcntl
+        with open(p.with_suffix(".lock"), "a") as lk:   # several brokers and the guard write it: one at a time, or a stamp is lost
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                d = d if isinstance(d, dict) else {}
+            except (OSError, ValueError):
+                d = {}
+            d[agent] = {"at": now, "via": str(via)[:80]}
+            fd, tmp = tempfile.mkstemp(prefix=".browser-activity.", dir=str(p.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(d, fh)
+            os.replace(tmp, p)
         _last_write[agent] = now
         return True
     except Exception:
