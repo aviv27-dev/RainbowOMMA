@@ -228,7 +228,7 @@ if [ "$HEAL" = 1 ]; then job com.rainbowomma.heal heal; fi
 if [ "$TABS" = 1 ]; then job com.rainbowomma.tabs tab-sweep; fi
 
 if [ "$MENUBAR" = 1 ]; then
-  PLUGINS="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)"
+  PLUGINS="${RAINBOW_SWIFTBAR_DIR:-$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)}"   # tests set the first
   [ -n "$PLUGINS" ] || PLUGINS="$ROOT/swiftbar"
   begin "menu-bar item $PLUGINS/rainbowomma.10s.sh"
   if [ "$DRY" = 1 ]; then end would "SwiftBar runs it every 10 s"; else
