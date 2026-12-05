@@ -68,6 +68,11 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- Bookmarks, from a code review:
+  - a bookmark the agent added inside a folder that came from the person was deleted at the next start; it now moves
+    to the agent's own folder;
+  - a folder in both `Bookmarks` and `AccountBookmarks` kept only one side's children; the two are now merged;
+  - a source file with no bookmarks bar (valid JSON, empty roots) wiped the agent's bookmarks; it is now skipped.
 - A person's click held an agent only while it was quiet. A working agent sends several commands a second, and the
   broker compared the click to the last command, so a click seconds ago never counted. It now compares the click to the
   last check that found none: a busy agent is held within 2 s. `browser-owner open` caught by such a hold answers `held`

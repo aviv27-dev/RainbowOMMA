@@ -594,24 +594,32 @@ def human_bookmark_roots(human_dir=HUMAN_DIR):
     for name in ("Bookmarks", "AccountBookmarks"):
         try:
             roots = json.loads((folder / name).read_text(encoding="utf-8"))["roots"]
-            if isinstance(roots, dict):
-                got.append(roots)
         except (OSError, ValueError, KeyError, TypeError):
             continue
+        if isinstance(roots, dict) and isinstance(roots.get("bookmark_bar"), dict) and isinstance(roots.get("other"), dict):
+            got.append(roots)                    # a file with no bar and no "other" is not a bookmarks file: never a reason to wipe
     if not got:
-        raise ValueError(f"neither Bookmarks nor AccountBookmarks is readable in {folder.name}")
+        raise ValueError(f"neither Bookmarks nor AccountBookmarks in {folder.name} has a bookmarks bar")
+
+    def merge(a, b):
+        """b's children into a's (a copy): a folder in both is merged the same way, by guid — nothing of either is lost"""
+        out_ = dict(a, children=[dict(c) for c in a.get("children") or []])
+        by_guid = {c.get("guid"): c for c in out_["children"] if c.get("guid")}
+        for c in b.get("children") or []:
+            mine_ = by_guid.get(c.get("guid")) if c.get("guid") else None
+            if mine_ is None:
+                out_["children"].append(c)
+            elif mine_.get("type") == "folder" and c.get("type") == "folder":
+                out_["children"][out_["children"].index(mine_)] = merge(mine_, c)
+        return out_
+
     out = {}
     for key in ("bookmark_bar", "other", "synced"):
         base = None
         for roots in got:
             r = roots.get(key)
-            if not isinstance(r, dict):
-                continue
-            if base is None:
-                base = dict(r, children=list(r.get("children") or []))
-                continue
-            have = {c.get("guid") for c in base["children"]}
-            base["children"] += [c for c in r.get("children") or [] if c.get("guid") not in have]
+            if isinstance(r, dict):
+                base = merge(r, {}) if base is None else merge(base, r)
         if base is not None:
             out[key] = base
     return out
@@ -640,16 +648,24 @@ def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
             yield from walk(ch)
 
     human_guids = {n.get("guid") for r in roots_h.values() if isinstance(r, dict) for n in walk(r)}
-    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before
+    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before —
+
+    def collect(node):                                   # anywhere in the tree, also inside a folder that came from the human
+        for ch in node.get("children") or []:
+            if ch.get("guid") in came or ch.get("guid") in human_guids:
+                if ch.get("type") == "folder":
+                    collect(ch)
+            else:
+                own.append(ch)                           # an agent's own folder goes whole, with what is in it
+
     for key, root in (mine.get("roots") or {}).items():
         if not isinstance(root, dict):
             continue
-        for ch in root.get("children") or []:
+        for ch in list(root.get("children") or []):
             if ch.get("type") == "folder" and ch.get("name") == own_name and key == "other":
                 own_folder = ch
                 own += ch.get("children") or []
-            elif ch.get("guid") not in came and ch.get("guid") not in human_guids:
-                own.append(ch)
+        collect({"children": [c for c in root.get("children") or [] if c is not own_folder]})
     out = {"version": 1, "roots": {}}
     next_id = [1]
 

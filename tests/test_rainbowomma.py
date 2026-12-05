@@ -3941,5 +3941,34 @@ oh.rainbow_hold.resume("alpha")
 check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
       c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
 
+# bookmarks, from a code review: an agent's bookmark inside a folder that came from the person is kept; a folder in both
+# files is merged; a file with no bar is never a reason to wipe
+rv = tmp / "bm-review"; (rv / "Default").mkdir(parents=True)
+(rv / "Local State").write_text(json.dumps({"profile": {"last_used": "Default"}}))
+def fold(guid, name, kids):
+    return {"type": "folder", "guid": guid, "name": name, "children": kids}
+def roots_(bar):
+    return {"version": 1, "roots": {"bookmark_bar": fold("bar", "bar", bar), "other": fold("oth", "o", []), "synced": fold("syn", "s", [])}}
+(rv / "Default" / "Bookmarks").write_text(json.dumps(roots_([fold("F", "Work", [bm("w1", "W1", "https://w1.example/")])])))
+(rv / "Default" / "AccountBookmarks").write_text(json.dumps(roots_([fold("F", "Work", [bm("w2", "W2", "https://w2.example/")])])))
+rva = {"name": "alpha", "label": "Alpha", "profile": str(tmp / "bm-review-alpha")}; rst = {}
+bo.sync_bookmarks(rva, rst, rv)
+abm = Path(rva["profile"]) / "Default" / "Bookmarks"
+d1 = json.loads(abm.read_text())
+work = d1["roots"]["bookmark_bar"]["children"][0]
+check("bookmarks: a folder in both Bookmarks and AccountBookmarks is merged — the children of each are kept",
+      [c["guid"] for c in work["children"]] == ["w1", "w2"], work)
+work["children"].append(bm("mine1", "Mine", "https://mine.example/")); abm.write_text(json.dumps(d1))
+bo.sync_bookmarks(rva, rst, rv)
+d2 = json.loads(abm.read_text())
+own_f = [c for c in d2["roots"]["other"]["children"] if c["name"] == bo.t("bo.own_bookmarks", label="Alpha")]
+check("bookmarks: a bookmark the agent added inside a folder from the person survives the next start (in its own folder)",
+      own_f and [c["guid"] for c in own_f[0]["children"]] == ["mine1"], d2["roots"])
+before_ = abm.read_text()
+(rv / "Default" / "Bookmarks").write_text(json.dumps({"roots": {}})); (rv / "Default" / "AccountBookmarks").unlink()
+r_empty = bo.sync_bookmarks(rva, rst, rv)
+check("bookmarks: a source with no bookmarks bar (valid JSON, empty roots) is skipped — the agent's bookmarks are left as they are",
+      r_empty["status"] == "skipped" and abm.read_text() == before_, r_empty)
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
