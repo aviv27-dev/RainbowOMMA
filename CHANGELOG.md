@@ -23,10 +23,13 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   the human is at the Mac. (#55)
 
 ### Changed
-- When an agent's window comes forward, with a person at the Mac: once per job, at its first `browser-owner open` (the
-  job is the session's `job-start`, else the browser's last start); every later open makes the tab in the background and
-  activates nothing; a window the person minimized stays minimized (not even a new job's first open restores it, nor
-  `finish` for a `stayUp` agent). `browser-owner front` still raises it, minimized or not. Nobody at the Mac: as before.
+- When an agent's window comes forward. A person is at the Mac while a remote-desktop session is open (`presence.remote`
+  in `browsers.json`: by default RustDesk's connection manager and macOS Screen Sharing), or else with input in the last
+  minute (`presence.idleSeconds`, default 60; it was 120). While a person is there, no agent window comes forward by
+  itself: every `browser-owner open` makes its tab in the background and activates nothing (this replaces the
+  once-per-job front). Nobody there: the agent that just acted comes forward. A window a person minimized stays down for
+  30 minutes, even then; `open` says so, and the agent asks in its chat before `browser-owner front`. `front` shows the
+  tab the agent last opened, not the first tab.
 - An agent's browser is off unless it's working. The session-end hook (and the Hermes plugin) runs the new
   `browser-owner finish AGENT`, which closes the whole browser, and `restoreTabs` now defaults to `none`, so the next
   start opens a fresh window. Abandoned tabs are no longer in front, ahead of the tabs the agent is working in. It never

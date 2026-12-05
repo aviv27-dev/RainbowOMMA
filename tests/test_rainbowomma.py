@@ -16,6 +16,7 @@ results = []
 def check(name, cond, info=""):
     results.append(bool(cond)); print(("✅ " if cond else "❌ ") + name + ("" if cond else f"  — {info}"))
 
+os.environ["RAINBOW_TEST_REMOTE"] = ""         # no remote-desktop session on the test machine, whatever runs there
 os.environ["RAINBOW_TRACK_ROOT"] = "off"      # the guard would register this test runner as an agent's root; one test turns it on
 SAFE_HOME = Path(tempfile.mkdtemp(prefix="rainbow-home-"))
 os.environ["RAINBOW_HOME"] = str(SAFE_HOME)   # a test run never shares a live lock, lease or state file with the real one
@@ -2714,6 +2715,16 @@ for idle, locked in ((5.0, False), (600.0, False), (None, None), (5.0, True)):
 rpz.IDLE = rpz.LOCKED = None
 check("presence (#35): recent input → here; none for minutes, or a locked screen → away; can't tell → here (never steal focus on a guess)",
       pz == [True, False, True, False], pz)
+rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: True
+rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --cm", "/usr/bin/ssh x"]
+pz_remote = rpz.presence()
+rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --service"]
+pz_service = rpz.presence()
+rpz.PS = None; rpz.IDLE = lambda: 75.0; rpz.LOCKED = lambda: False
+pz_75 = rpz.presence()
+rpz.IDLE = rpz.LOCKED = None
+check("presence: an open remote-desktop session (RustDesk's connection manager, Screen Sharing) is a person at the Mac, even idle; its background service alone is not; no input for over a minute is away",
+      pz_remote["present"] and "rustdesk --cm" in pz_remote["why"] and not pz_service["present"] and not pz_75["present"], (pz_remote, pz_service, pz_75))
 r_pz = subprocess.run(["bash", str(HERE / "browser-owner"), "presence"], capture_output=True, text=True, env=dict(genv, RAINBOW_TEST_IDLE_S="900"))
 check("browser-owner presence (#35): the same answer for every tool, as JSON", json.loads(r_pz.stdout)["present"] is False, r_pz.stdout)
 fp = FakeTabsCDP({"t0": ("https://docs.example/", 0.0, False)})
@@ -2732,27 +2743,49 @@ check("browser-owner open (#35): nobody at the Mac → the agent's window comes 
       away_open["front"] is True and here_open["front"] is False and fronts == ["alpha"]
       and [m for m, _ in away_calls] == ["Target.createTarget", "Target.activateTarget"] and "background" not in away_calls[0][1]
       and here_calls == [("Target.createTarget", {"url": "https://x.example/", "background": True})], (away_open, here_open, away_calls, here_calls))
-# the front rule a person at the Mac approved: once per job, at its first open; never un-minimize; later opens in the background
-pb.SHARED = tmp / "front-once"; pb.SHARED.mkdir()
-pa_s = dict(pa, state=str(tmp / "front-once.json"))
-pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 111, "before": [], "pending": {}, "kept": []})
-pb.rainbow_presence.IDLE = lambda: 3.0
-fronts.clear()
+# when an agent's window comes forward: never while a person is at the Mac; nobody there — the agent that just acted;
+# a window a person minimized stays down 30 min (only `front`, after asking, brings it sooner)
+pa_s = dict(pa, state=str(tmp / "front-rule.json"))
 def opened_calls():
     return [(m, prm) for m, prm, _ in fp.calls if m in ("Target.createTarget", "Target.activateTarget")]
+fronts.clear(); pb.rainbow_presence.IDLE = lambda: 3.0
 fp.calls.clear(); _, o1 = pb.do_open(pa_s, "https://x.example/1", "alpha"); c1 = opened_calls()
 fp.calls.clear(); _, o2 = pb.do_open(pa_s, "https://x.example/2", "alpha"); c2 = opened_calls()
-pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 222, "before": [], "pending": {}, "kept": []})
+check("browser-owner open, a person at the Mac: never forward — every open makes the tab in the background, nothing activated",
+      not o1["front"] and not o2["front"] and fronts == []
+      and c1 == [("Target.createTarget", {"url": "https://x.example/1", "background": True})]
+      and c2 == [("Target.createTarget", {"url": "https://x.example/2", "background": True})], (o1, c1, o2, c2))
+pb.rainbow_presence.IDLE = lambda: 900.0
 real_min = pb.window_minimized; pb.window_minimized = lambda c, tid: True
 fp.calls.clear(); _, o3 = pb.do_open(pa_s, "https://x.example/3", "alpha"); c3 = opened_calls()
-pb.window_minimized = real_min
+st_h = pb.load(pa_s); st_h["minimizedSeenAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 31 * 60)); pb.save(pa_s, st_h)
 fp.calls.clear(); _, o4 = pb.do_open(pa_s, "https://x.example/4", "alpha"); c4 = opened_calls()
-check("browser-owner open, a person at the Mac: the job's first open brings the window to the front once; later opens make the tab in the background",
-      o1["front"] is True and [m for m, _ in c1] == ["Target.createTarget", "Target.activateTarget"] and "background" not in c1[0][1]
-      and o2["front"] is False and c2 == [("Target.createTarget", {"url": "https://x.example/2", "background": True})], (o1, c1, o2, c2))
-check("browser-owner open: a minimized window stays minimized, even at a new job's first open (\"not now\") — the first open after it comes forward",
-      o3["front"] is False and o3.get("minimized") and c3 == [("Target.createTarget", {"url": "https://x.example/3", "background": True})]
-      and o4["front"] is True and fronts == ["alpha", "alpha"], (o3, c3, o4, fronts))
+pb.window_minimized = real_min
+fp.calls.clear(); _, o5 = pb.do_open(pa_s, "https://x.example/5", "alpha"); c5 = opened_calls()
+check("browser-owner open, nobody at the Mac: a window a person minimized stays down for 30 min (the answer says to ask before `front`); after that, and when not minimized, the acting agent comes forward",
+      not o3["front"] and o3.get("minimized") and "front" in o3["why"] and c3 == [("Target.createTarget", {"url": "https://x.example/3", "background": True})]
+      and o4["front"] and [m for m, _ in c4] == ["Target.createTarget", "Target.activateTarget"]
+      and o5["front"] and "minimizedSeenAt" not in pb.load(pa_s) and fronts == ["alpha", "alpha"]
+      and pb.load(pa_s)["workTab"] == o5["targetId"], (o3, c3, o4, c4, o5, fronts))
+class WorkCDP:
+    def __init__(self, ids):
+        self.ids, self.active = ids, []
+    def call(self, m, params=None, sid=None):
+        if m == "Target.getTargets":
+            return {"targetInfos": [{"targetId": i, "url": "https://x.example/", "type": "page"} for i in self.ids]}
+        if m == "Target.activateTarget":
+            self.active.append(params["targetId"])
+        return {}
+    def __enter__(self):
+        return self
+    def __exit__(self, *e):
+        return False
+wb = load("browser-owner.py"); wc = WorkCDP(["t1", "t2", "t3"]); wb.cdp_for = lambda a, timeout=5.0: wc
+wa = {"name": "alpha", "state": str(tmp / "work-tab.json")}
+wb.save(wa, {"workTab": "t2"}); w1 = wb.show_work_tab(wa)
+wb.save(wa, {"workTab": "gone"}); w2 = wb.show_work_tab(wa)
+check("front shows the tab the agent works in (the last one it opened), not the first tab; a tab it closed since is skipped",
+      w1 == "t2" and wc.active == ["t2"] and w2 is None, (w1, w2, wc.active))
 pb.rainbow_presence.IDLE = lambda: 1.0
 sb = load("browser-owner.py"); fronts2, gave = [], []
 sb.do_front = lambda a: fronts2.append(1) or (0, {"status": "front"})

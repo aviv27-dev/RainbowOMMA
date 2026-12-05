@@ -224,11 +224,16 @@ if nobody answers. Never the browser's last tab, never a tab another client driv
 MCP tools: `job_start`, `job_end`, `keep_tabs`, `close_job_tabs`.
 
 ### 👀 When nobody's at the Mac, the working agent is in front
-`browser-owner presence` answers one question for every tool: is the human here? (input in the last 2 minutes, a
-screen that isn't locked; when it can't tell, it says yes — focus is never taken on a guess). When nobody is, an agent
-that starts its browser or opens a page brings its window to the front with that tab, so whoever connects later — at
-the Mac or over screen sharing — sees what it is doing. When someone is, it stays in the background and their focus
-is given back, as always.
+`browser-owner presence` answers one question for every tool: is the human here? Yes while a remote-desktop session into
+the Mac is open — a headless Mac reached over RustDesk or Screen Sharing: looking without touching is still being there —
+or else with input in the last minute and a screen that isn't locked; when it can't tell, it says yes (focus is never
+taken on a guess). Set it in `browsers.json`: `"presence": {"idleSeconds": 60, "remote": ["rustdesk --cm", "/screensharingd"]}`
+— `remote` are pieces of a command line that exist only while someone is connected; list your own tool's.
+When nobody is there, the agent that just started its browser or opened a page comes to the front with that tab, so
+whoever connects later sees the last one that acted. When someone is, no agent window ever comes forward by itself:
+tabs open in the background and their focus is given back. A window a person minimized stays down for 30 minutes,
+even when nobody is there; an agent that needs it sooner asks in its chat, then `browser-owner front`. `front` shows
+the tab the agent works in, not the first one.
 
 ### 🧱 When one shared Mac isn't enough
 [docs/ISOLATION.md](docs/ISOLATION.md): when to give an agent its own macOS user, a VM (Lume, Tart) or a container, a

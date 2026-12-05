@@ -1088,36 +1088,43 @@ def do_open(a, url, by):
         code, res = do_start(a, by)
         if code or res.get("status") not in ("started", "already-up"):
             return code or 1, res
-    here = by != "human" and rainbow_presence.presence()["present"]
-    marker, st = job_marker(a), (load(a) if a.get("state") else {})
-    first = here and marker is not None and st.get("frontedFor") != marker
+    present = by != "human" and rainbow_presence.presence()["present"]
+    st = load(a) if a.get("state") else {}
     with cdp_for(a, timeout=10) as c:
         pages = rainbow_tabs.pages_of(c)
-        mini = here and bool(pages) and window_minimized(c, pages[0]["id"])
-        loud = by == "human" or not here or (first and not mini)
+        mini = bool(pages) and window_minimized(c, pages[0]["id"])
+        held = by != "human" and minimized_hold(st, mini)
+        loud = by == "human" or not (present or held)
         tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
         if tid and loud:
             c.call("Target.activateTarget", {"targetId": tid})
-    shown = by != "human" and loud and do_front(a)[0] == 0      # nobody here (#35), or the job's first open
-    if here and first and loud and a.get("state"):
-        st["frontedFor"] = marker
+    if tid:
+        st["workTab"] = tid                                     # the tab it works in: `front` shows this one
+    if a.get("state"):
         save(a, st)
-    why = ("" if not shown else " — brought to the front, nobody at the Mac" if not here else " — brought to the front once, the job's first open")
-    log(a, f"open by {by}: {u.hostname}{why}{' — in the background, its window is minimized' if mini else ''}")
-    return 0, {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown, **({"minimized": True} if mini else {})}
+    shown = by != "human" and loud and do_front(a)[0] == 0      # nobody at the Mac (#35): the agent that just acted is in front
+    why = (" — brought to the front, nobody at the Mac" if shown else " — in the background, its window minimized by a person"
+           if held else " — in the background, a person is at the Mac" if present else "")
+    log(a, f"open by {by}: {u.hostname}{why}")
+    out = {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown}
+    if held:
+        out.update(minimized=True, why=t("bo.minimized_hold", label=a["label"], mins=held))
+    return 0, out
 
 
-def job_marker(a):
-    """what "this job" is, for the once-per-job front: the job's start (job-start, the session hooks), else the browser's
-    last start. None when neither is known."""
-    try:
-        start = rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"])).get("start")
-    except Exception:
-        start = None
-    if start:
-        return f"job:{start}"
-    at = ((load(a) if a.get("state") else {}).get("lastStart") or {}).get("at")
-    return f"start:{at}" if at else None
+MINIMIZE_HOLD_S = 30 * 60      # a window a person minimized comes forward again by itself only after this long
+
+
+def minimized_hold(st, mini, now=None):
+    """a person minimized the agent's window (RainbowOMMA never does): for MINIMIZE_HOLD_S from when that was first seen it
+    stays down — not even nobody-at-the-Mac brings it back; only `front` (the agent asks the person first). → the minutes
+    left (0: no hold). Updates st (minimizedSeenAt)."""
+    if not mini:
+        st.pop("minimizedSeenAt", None)
+        return 0
+    st.setdefault("minimizedSeenAt", now_iso())
+    left = MINIMIZE_HOLD_S - (_iso_ago(st["minimizedSeenAt"]) or 0)
+    return max(0, int((left + 59) // 60))
 
 
 def window_minimized(c, target_id):
@@ -1134,8 +1141,26 @@ def do_front(a):
     if not roots:
         return 1, {"status": "down", "why": t("bo.front_down", label=a["label"])}
     restored = restore_windows(a)
+    work = show_work_tab(a)
     ok = set_front(roots[0])
-    return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored}
+    return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored,
+                              **({"tab": work} if work else {})}
+
+
+def show_work_tab(a):
+    """the tab the agent works in (the last one it opened, kept in its state) becomes the shown one — so whoever brings
+    the window forward sees what it is doing, not the first tab. → its id, or None"""
+    try:
+        tid = (load(a) if a.get("state") else {}).get("workTab")
+        if not tid:
+            return None
+        with cdp_for(a, timeout=5) as c:
+            if not any(p["id"] == tid for p in rainbow_tabs.pages_of(c)):
+                return None
+            c.call("Target.activateTarget", {"targetId": tid})
+            return tid
+    except Exception:
+        return None
 
 
 def give_focus_back(a, before, wait=4.0):
@@ -1338,7 +1363,13 @@ def finish_stay(a, by):
         closed = rainbow_tabs.close_tabs(c, [p["id"] for p in pages if not p.get("keep")], attached_too=True)   # the session is over:
         # a client still attached to a tab (its browser tool's leftover connection) doesn't keep that tab
         front = None
-        if stay and not here and not window_minimized(c, stay[0]["id"]):      # never over a person, never un-minimize
+        st_ = load(a) if a.get("state") else {}
+        held = minimized_hold(st_, bool(stay) and window_minimized(c, stay[0]["id"]))
+        if stay:
+            st_["workTab"] = stay[0]["id"]
+        if a.get("state"):
+            save(a, st_)
+        if stay and not here and not held:                   # never over a person, never a window a person just minimized
             try:
                 c.call("Target.activateTarget", {"targetId": stay[0]["id"]})
                 front = stay[0]["id"]
