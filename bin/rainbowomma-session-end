@@ -13,6 +13,6 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 cat >/dev/null 2>&1 || true                      # the framework's hook payload — not needed
 [ -n "${RAINBOW_AGENT:-}" ] || exit 0
 "$DIR/browser-owner" finish "$RAINBOW_AGENT" >/dev/null 2>&1   # off by default; stayUp: its one tab, nothing else
-"$DIR/office-owner" done --agent "$RAINBOW_AGENT" >/dev/null 2>&1   # its documents close (saved ones), apps the owner launched quit
+"$DIR/office-owner" "done" --agent "$RAINBOW_AGENT" >/dev/null 2>&1   # its documents close (saved ones), apps the owner launched quit
 "$DIR/proc-owner" reap "$RAINBOW_AGENT" ${RAINBOW_SESSION:+--session "$RAINBOW_SESSION"} >/dev/null 2>&1
 exit 0
