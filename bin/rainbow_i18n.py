@@ -58,6 +58,7 @@ M = {
                                 "`browser-owner front`",
                           "he": "החלון של {label} מוזער על ידי אדם: הטאב נפתח ברקע, והחלון נשאר ממוזער עוד {mins} דק׳ — אם "
                                 "חייבים להראות לו עכשיו, בקש/י רשות בצ׳אט ואז `browser-owner front`"},
+    "bo.own_bookmarks": {"en": "{label}'s own", "he": "של {label}"},
     "bo.managed": {"en": "{label}'s browser is managed by {by} — report only here", "he": "הדפדפן של {label} מנוהל על ידי {by} — כאן רק דיווח"},
     "bo.no_registry": {"en": "no browsers.json at {path} — run install.sh, or copy examples/browsers.example.json there",
                        "he": "אין browsers.json ב-{path} — להריץ את install.sh, או להעתיק לשם את examples/browsers.example.json"},
