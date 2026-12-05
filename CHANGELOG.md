@@ -7,18 +7,25 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
-## [0.6.0] — 2026-11-29
+## [0.6.0] — 2026-12-05
 
-An agent's browser is off unless it's working: it closes when the agent's session ends and opens fresh the next time, so
-the tab in front is always the one the agent is working in. An agent that keeps a warm session on one site gets
-`stayUp`, and tabs a person must sign in to again with a smart card are kept with `keepTabs` — both from your own
-`browsers.json`, never from the code. Your own Chrome comes forward un-minimized from its icon and takes your color.
+Agents stay out of your way. An agent's browser is off unless it's working, and it opens fresh, so the tab in front is
+always the one it works in. No agent window comes forward by itself while you are at the Mac (a remote-desktop session
+counts), and one you minimized stays down. A click in an agent's browser stops it until you say go on, in its chat or
+with Continue in the menu bar. Tabs a person must sign in to again with a smart card are kept, your bookmarks can follow
+you into every agent's browser, and an agent's Office documents close with its session.
 
 ### Action needed
 - An agent's browser now closes when its session ends, and opens fresh. One that must stay up on one site: add
   `"stayUp": "https://…"` to its row in `browsers.json`. One that should bring its last session back: add
   `"restoreTabs": "lastJob"`.
 - Tabs a person must enter again (a smart card and its PIN): list their sites under `"keepTabs"` in `browsers.json`.
+- Move your agents to pipe mode (`"cdp": "pipe"` in each row) for the working tab in front, the no-jump rule for every
+  browser tool, and the stop-on-click. Then run `install.sh --adapter hermes` again (Hermes) or `browser-owner mcp-config`
+  (an MCP server) and restart them; `rainbowomma-doctor` names what still points at the old port.
+- Reaching the Mac some other way than RustDesk or Screen Sharing: list your tool's process under `"presence": {"remote":
+  [...]}`, or an idle remote session will count as nobody there.
+- Want your bookmarks in the agents' browsers: `"bookmarks": "all"` at the top of `browsers.json`.
 - Hermes Agent, only if you use the RainbowOMMA plugin (not the `rainbowomma-session-start` / `-end` hooks): restart it,
   so the plugin's new session start and end load. With the hooks, the new `finish` runs as soon as the tools are installed.
 - Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
