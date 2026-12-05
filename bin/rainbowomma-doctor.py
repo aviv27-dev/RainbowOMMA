@@ -190,6 +190,8 @@ def hermes_findings(reg, read=None):
             if port != own:
                 other = by_port.get(port)
                 bad.append((t("dr.hermes_cdp_other", other=other, port=port) if other else t("dr.hermes_cdp_wrong", url=cdp, own=own), fix))
+            elif a.get("cdp") == "pipe" and "/devtools/browser/" not in cdp:      # a pipe-mode browser answers only its token's WebSocket
+                bad.append((t("dr.hermes_cdp_pipe", url=cdp), t("dr.hermes_cdp_pipe_fix", agent=name)))
         for server, body in yaml_children(yaml_block(text, "mcp_servers")).items():
             if not BROWSER_MCP.search(body):
                 continue

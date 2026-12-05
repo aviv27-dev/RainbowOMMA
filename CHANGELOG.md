@@ -30,6 +30,10 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   the human is at the Mac. (#55)
 
 ### Changed
+- `install.sh --adapter hermes` writes a pipe-mode agent's `browser.cdp_url` as the broker's WebSocket with its token,
+  making the token if needed. Before, it wrote the plain port, which a pipe-mode browser doesn't answer.
+  `rainbowomma-doctor` names a pipe-mode agent whose Hermes still points at the plain port. The README says how to move
+  an agent to pipe mode.
 - When an agent's window comes forward. A person is at the Mac while a remote-desktop session is open (`presence.remote`
   in `browsers.json`: by default RustDesk's connection manager and macOS Screen Sharing), or else with input in the last
   minute (`presence.idleSeconds`, default 60; it was 120). While a person is there, no agent window comes forward by

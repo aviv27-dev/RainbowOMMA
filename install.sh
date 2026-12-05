@@ -262,15 +262,21 @@ for A in $ADAPTERS; do
     if [ -x "$SRC/$f" ]; then chmod +x "$DEST/$f"; fi
   done
   if [ "$A" = hermes ] && [ -f "$BIN/browsers.json" ]; then   # browser.cdp_url per agent: Hermes works in the agent's own browser
-    HERMES_CDP="$(python3 -I - "$SRC/browser-cdp.yaml" "$BIN/browsers.json" "$DEST" <<'PY'
-import json, re, sys
-tpl, reg, dest = sys.argv[1:]
+    HERMES_CDP="$(python3 -I - "$SRC/browser-cdp.yaml" "$BIN/browsers.json" "$DEST" "$BIN/cdp-broker.py" "$ROOT" <<'PY'
+import importlib.machinery, importlib.util, json, re, sys
+tpl, reg, dest, broker_py, root = sys.argv[1:]
 text = open(tpl, encoding="utf-8").read()
-names = []
+names, broker = [], None
 for name, row in (json.load(open(reg, encoding="utf-8")).get("agents") or {}).items():
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not str(row.get("port", "")).isdigit():
         continue
-    out = re.sub(r"cdp_url: http://127\.0\.0\.1:\d+\s*#.*", f"cdp_url: http://127.0.0.1:{row['port']}     # {name}'s port in browsers.json", text)
+    url, why = f"http://127.0.0.1:{row['port']}", f"{name}'s port in browsers.json"
+    if str(row.get("cdp") or "port").strip().lower() == "pipe":     # pipe mode: the broker's WebSocket, the agent's token in it
+        if broker is None:
+            ld = importlib.machinery.SourceFileLoader("cdp_broker", broker_py)
+            broker = importlib.util.module_from_spec(importlib.util.spec_from_loader(ld.name, ld)); ld.exec_module(broker)
+        url, why = f"ws://127.0.0.1:{row['port']}/devtools/browser/{broker.ensure_token(root, name)}", f"{name}'s broker (pipe mode)"
+    out = re.sub(r"cdp_url: http://127\.0\.0\.1:\d+\s*#.*", f"cdp_url: {url}     # {why}", text)
     open(f"{dest}/browser-cdp.{name}.yaml", "w", encoding="utf-8").write(out)
     names.append(name)
 print(", ".join(names))
