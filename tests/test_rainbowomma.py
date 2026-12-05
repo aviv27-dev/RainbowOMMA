@@ -1296,6 +1296,15 @@ r1 = bo.heal({"charlie": CHARLIE_A}); r2 = bo.heal({"charlie": CHARLIE_A})
 check("heal: an OPEN browser is never restarted — one notification (not one per pass), put back on its next start",
       inst == [1] and r1["agents"][0]["theme"] == "missing-open" and len(notes) == 1 and "צ׳רלי" in notes[0]
       and json.loads(Path(CHARLIE_A["state"]).read_text()).get("themeMissingSince"), (r1, notes))
+_st_c = json.loads(Path(CHARLIE_A["state"]).read_text())
+for k_ in ("themeMissingSince", "themeMissingRuns", "themeEscalatedAt"): _st_c.pop(k_, None)
+Path(CHARLIE_A["state"]).write_text(json.dumps(_st_c)); notes.clear()
+stay_c = dict(CHARLIE_A, stayUp={"url": "https://portal.example/", "host": "portal.example"})
+for _ in range(bo.THEME_ESCALATE_RUNS + 2):
+    rs_ = bo.heal({"charlie": stay_c})
+check("heal: a stayUp browser that lost its colors — one notice saying to restart it (it never stops by itself), never repeated, never restarted",
+      rs_["agents"][0]["theme"] == "missing-open" and len(notes) == 1 and "stayUp" in notes[0] and "stop charlie --by human" in notes[0]
+      and inst == [1], notes)
 bo.view = _vw; up[9224] = False
 r = bo.heal({"charlie": CHARLIE_A})
 check("heal: once it's closed the theme comes back and the 'missing' mark is cleared",
@@ -3203,7 +3212,7 @@ dtok = ah2 / ".rainbowomma" / "cdp" / "delta" / "token"
 check("install --adapter hermes, a pipe-mode agent: browser.cdp_url is the broker's WebSocket with the agent's token (made 0600), not a plain port",
       ra2.returncode == 0 and dcdp.exists() and dtok.exists() and (dtok.stat().st_mode & 0o077) == 0
       and f"cdp_url: ws://127.0.0.1:9230/devtools/browser/{dtok.read_text().strip()}" in dcdp.read_text(), ra2.stdout[-400:] + ra2.stderr[-400:])
-dmod = load("rainbowomma-doctor.py")
+dmod = load("rainbowomma-doctor.py"); dmod.TOKEN = lambda agent: "tok"
 preg_ = {"delta": {"port": 9230, "cdp": "pipe", "hermesConfig": "/x/config.yaml"}}
 fd_http = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: http://127.0.0.1:9230\n")
 fd_ws = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: ws://127.0.0.1:9230/devtools/browser/tok\n")
@@ -3940,6 +3949,42 @@ c_oh, r_oh = oh.do_open({"name": "alpha", "label": "Alpha", "port": 9222, "log":
 oh.rainbow_hold.resume("alpha")
 check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
       c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
+
+# the rest of the review: the installer keeps a tool you edited; a job file must be a real job; a pipe address must carry
+# the agent's own token; closing a background tab changes nothing in the tab-focus extension
+edited = fake_home / "bin" / "port-owner"; edited.write_text(edited.read_text() + "\n# my local change\n")
+r_ed = subprocess.run(["bash", installer], capture_output=True, text=True,
+                      env=dict(os.environ, HOME=str(fake_home), RAINBOW_INSTALL_ANY_OS="1", RAINBOW_INSTALL_NO_LAUNCHCTL="1"))
+saved_ = sorted(Path(os.environ["RAINBOW_HOME"]).glob("backup/*/port-owner")) + sorted((fake_home / ".rainbowomma").glob("backup/*/port-owner"))
+saved_ = [x for x in saved_ if "# my local change" in x.read_text()]
+check("install: a tool this installer put in place and you edited since is saved first (yours), not overwritten silently",
+      r_ed.returncode == 0 and "your own port-owner" in r_ed.stdout and saved_ and "# my local change" in saved_[0].read_text(),
+      (r_ed.returncode, [ln for ln in r_ed.stdout.splitlines() if "tools into" in ln or "your own" in ln], saved_))
+jd2 = load("rainbowomma-doctor.py"); jl2 = tmp / "doctor-la2"; jl2.mkdir()
+(jl2 / "com.rainbowomma.heal.plist").write_text("not even a plist")
+check("doctor: a file with the job's name that isn't a real job for that work doesn't count as scheduled",
+      jd2.job_scheduled(jl2, "com.rainbowomma.heal") is False)
+jd2.TOKEN = lambda agent: "s3cret"
+oks = [jd2.pipe_url_ok(u_, "alpha", 9230) for u_ in ("ws://127.0.0.1:9230/devtools/browser/s3cret", "http://127.0.0.1:9230/devtools/browser/s3cret",
+                                                    "ws://127.0.0.1:9230/devtools/browser/wrong", "ws://127.0.0.1:9231/devtools/browser/s3cret")]
+check("doctor: a pipe-mode address passes only as ws:// to the agent's own port with its own token; the token is never shown",
+      oks == [True, False, False, False] and "s3cret" not in jd2.redact("ws://127.0.0.1:9230/devtools/browser/s3cret"), oks)
+node_ = shutil.which("node")
+if node_:
+    tf_ = load("rainbow_tabfocus.py")
+    harness = """
+const L = {}; const calls = [];
+const ev = n => ({addListener: f => { L[n] = f; }});
+const chrome = {tabs: {onCreated: ev('c'), onActivated: ev('a'), onRemoved: ev('r'),
+  update: (id) => { calls.push(id); return Promise.resolve(); }, get: () => Promise.resolve({})}, webNavigation: {onCommitted: ev('n')}};
+""" + tf_.WORKER + """
+L.a({tabId: 1, windowId: 9}); L.a({tabId: 2, windowId: 9}); L.a({tabId: 3, windowId: 9});
+L.r(1, {windowId: 9, isWindowClosing: false});          // a background tab closes: nothing
+setTimeout(() => { L.r(3, {windowId: 9, isWindowClosing: false}); setTimeout(() => console.log(JSON.stringify(calls)), 120); }, 400);
+"""
+    r_node = subprocess.run([node_, "-e", harness], capture_output=True, text=True, timeout=20)
+    check("tab focus: a background tab closing changes nothing; the shown tab closing brings back the one worked in before it",
+          r_node.stdout.strip() == "[2]", (r_node.stdout, r_node.stderr[-300:]))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

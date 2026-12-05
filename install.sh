@@ -91,7 +91,12 @@ finish() {   # on the way out: the temp file goes; a failure names the step it s
   fi
 }
 NEW_ENTRIES="$(mktemp)"; trap finish EXIT
-ours() { [ -f "$MANIFEST" ] && cut -d' ' -f3- "$MANIFEST" | grep -qxF "$1"; }     # a path this installer wrote before
+ours() {   # a file this installer wrote before AND left as it was (its recorded sha256): one edited since is yours
+  [ -f "$MANIFEST" ] || return 1
+  local want
+  want="$(awk -v p="$1" '{ if (substr($0, index($0, "  ") + 2) == p) h = $1 } END { print h }' "$MANIFEST")"
+  [ -n "$want" ] && [ "$want" = "$(sum "$1")" ]
+}
 F_NEW=0; F_UPD=0; F_MINE=0; F_SAME=0
 place() {   # place SRC DEST — a file of yours already at DEST (not one this installer put there) is saved first
   local src="$1" dest="$2"

@@ -202,9 +202,17 @@ def job_scheduled(la, label):
     """the job is there: True under its own name, the other label when the same work runs under another name (an install
     from before the jobs had these names — install.sh keeps it too), or False"""
     la = Path(la)
-    if (la / f"{label}.plist").exists():
-        return True
     tools, cmd = JOB_WORK.get(label, (set(), None))
+    import plistlib
+    own = la / f"{label}.plist"
+    if own.exists():                                      # a file by that name must be a real job for that work
+        try:
+            d = plistlib.loads(own.read_bytes())
+            args = [str(x) for x in (d.get("ProgramArguments") or [d.get("Program") or ""])]
+            if not cmd or ({Path(x).name.removesuffix(".py") for x in args} & tools and cmd in args):
+                return True
+        except Exception:
+            pass
     if not cmd or not la.is_dir():
         return False
     import plistlib
@@ -217,6 +225,28 @@ def job_scheduled(la, label):
         if {Path(x).name.removesuffix(".py") for x in args} & tools and cmd in args:
             return d.get("Label") or f.stem
     return False
+
+
+TOKEN = None    # tests replace it: (agent) -> its broker token
+
+
+def pipe_url_ok(url, agent, port):
+    """a pipe-mode agent's address: exactly ws://127.0.0.1:<its port>/devtools/browser/<its token> (compared, never shown)"""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url).strip())
+        tok = TOKEN(agent) if TOKEN else _load("rainbow_cdp_broker_doc", "cdp-broker.py").read_token(
+            Path(os.path.expanduser(os.environ.get("RAINBOW_HOME") or "~/.rainbowomma")), agent)
+    except Exception:
+        return False
+    import hmac
+    return (u.scheme == "ws" and u.hostname in ("127.0.0.1", "localhost") and u.port == int(port) and bool(tok)
+            and u.path.startswith("/devtools/browser/") and hmac.compare_digest(u.path.rsplit("/", 1)[-1], tok))
+
+
+def redact(url):
+    """an address with any token in its path hidden"""
+    return re.sub(r"(/devtools/browser/)[^\s/'\"]+", r"\1…", str(url))
 
 
 def hermes_findings(reg, read=None):
@@ -244,8 +274,8 @@ def hermes_findings(reg, read=None):
             if port != own:
                 other = by_port.get(port)
                 bad.append((t("dr.hermes_cdp_other", other=other, port=port) if other else t("dr.hermes_cdp_wrong", url=cdp, own=own), fix))
-            elif a.get("cdp") == "pipe" and "/devtools/browser/" not in cdp:      # a pipe-mode browser answers only its token's WebSocket
-                bad.append((t("dr.hermes_cdp_pipe", url=cdp), t("dr.hermes_cdp_pipe_fix", agent=name)))
+            elif a.get("cdp") == "pipe" and not pipe_url_ok(cdp, name, own):   # only the broker's WebSocket with its token
+                bad.append((t("dr.hermes_cdp_pipe", url=redact(cdp)), t("dr.hermes_cdp_pipe_fix", agent=name)))
         for server, body in yaml_children(yaml_block(text, "mcp_servers")).items():
             if not BROWSER_MCP.search(body):
                 continue
@@ -256,8 +286,13 @@ def hermes_findings(reg, read=None):
             else:
                 m = LOOPBACK_PORT.search(body)
                 port = int(m.group(1)) if m else None
-                if port is not None and port != own and by_port.get(port):
-                    bad.append((t("dr.mcp_other", server=server, other=by_port[port]), mfix))
+                if port is not None and port != own:
+                    bad.append((t("dr.mcp_other", server=server, other=by_port[port]) if by_port.get(port)
+                                else t("dr.mcp_wrong_port", server=server, port=port, own=own), mfix))
+                elif a.get("cdp") == "pipe":
+                    w = re.search(r"wss?://[^\s'\"]+", body)
+                    if not (w and pipe_url_ok(w.group(0), name, own)):
+                        bad.append((t("dr.mcp_pipe", server=server), t("dr.hermes_cdp_pipe_fix", agent=name)))
         if not bad:
             out.append({"agent": name, "ok": True, "what": cdp, "fix": ""})
         for what, f in bad:

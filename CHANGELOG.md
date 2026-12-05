@@ -68,6 +68,18 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- A `stayUp` browser that lost its colors never gets them back by itself, since it never stops, and heal kept trying
+  in silence. Now there is one notice saying to restart it when its session can be interrupted. It is never repeated,
+  and the browser is never restarted for it.
+- From a code review:
+  - `install.sh` overwrote a tool it had put in place and you had edited since; it now compares the recorded digest and
+    saves your version first;
+  - the doctor counted any file with a job's name as scheduled, and now parses it;
+  - the doctor accepted a pipe-mode address with a wrong scheme or token, and now requires
+    `ws://127.0.0.1:<port>/devtools/browser/<that agent's token>`, compared without showing it;
+  - the doctor now names an MCP server on a port that is no agent's;
+  - in the tab-focus extension, closing a background tab could override a person's tab choice in any window; only
+    closing the shown tab now brings back the previous one, in that window only.
 - A person's click held an agent only while it was quiet. A working agent sends several commands a second, and the
   broker compared the click to the last command, so a click seconds ago never counted. It now compares the click to the
   last check that found none: a busy agent is held within 2 s. `browser-owner open` caught by such a hold answers `held`

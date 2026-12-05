@@ -8,7 +8,8 @@ switches the shown tab from inside Chrome, which selects the tab in its window a
     a tab opens                        → it is shown
     a page commits a navigation        → its tab is shown (an agent starting work in a tab; a reload — a keep-alive
                                          refresh of a fixed tab — is not work and changes nothing)
-    the shown tab closes               → the tab worked in before it is shown, not Chrome's neighbour
+    the SHOWN tab closes               → the tab worked in before it is shown, not Chrome's neighbour (a
+                                         background tab closing changes nothing, in that window or any other)
 
 write(dir) puts the extension's two files there, rewritten at every start (nothing else ever loads from that folder).
 """
@@ -29,7 +30,8 @@ MANIFEST = {
 
 WORKER = r"""// RainbowOMMA tab focus — the tab the agent works in is the shown one (see bin/rainbow_tabfocus.py)
 const recent = new Map();          // windowId → [tabId …], most recently worked in last
-let closingUntil = 0;              // Chrome activates a neighbour when the shown tab closes: that is not work
+const shown = new Map();           // windowId → the tab shown now
+const closing = new Map();         // windowId → when its SHOWN tab closed (Chrome then shows a neighbour: not work)
 function touch(windowId, tabId) {
   const list = (recent.get(windowId) || []).filter(id => id !== tabId);
   list.push(tabId);
@@ -37,17 +39,23 @@ function touch(windowId, tabId) {
 }
 function show(tabId) { chrome.tabs.update(tabId, {active: true}).catch(() => {}); }
 chrome.tabs.onCreated.addListener(tab => { touch(tab.windowId, tab.id); if (!tab.active) show(tab.id); });
-chrome.tabs.onActivated.addListener(({tabId, windowId}) => { if (Date.now() > closingUntil) touch(windowId, tabId); });
+chrome.tabs.onActivated.addListener(({tabId, windowId}) => {
+  shown.set(windowId, tabId);
+  if (Date.now() - (closing.get(windowId) || 0) > 300) touch(windowId, tabId);
+});
 chrome.webNavigation.onCommitted.addListener(d => {
   if (d.frameId !== 0 || d.transitionType === "reload") return;
   chrome.tabs.get(d.tabId).then(tab => { touch(tab.windowId, tab.id); if (!tab.active) show(tab.id); }).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener((tabId, info) => {
-  closingUntil = Date.now() + 300;
   const list = (recent.get(info.windowId) || []).filter(id => id !== tabId);
   recent.set(info.windowId, list);
-  if (info.isWindowClosing || !list.length) return;
-  setTimeout(() => show(list[list.length - 1]), 50);
+  if (info.isWindowClosing || shown.get(info.windowId) !== tabId || !list.length) return;   // only the SHOWN tab
+  const at = Date.now();
+  closing.set(info.windowId, at);
+  setTimeout(() => {                         // unless someone chose a tab in this window meanwhile
+    if (closing.get(info.windowId) === at) show(list[list.length - 1]);
+  }, 50);
 });
 """
 

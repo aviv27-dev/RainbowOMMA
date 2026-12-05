@@ -70,6 +70,14 @@ M = {
                    "he": "לפריט בשורת התפריטים (סוכנות, השהיה, \"המשך\" לסוכנת שממתינה) יש SwiftBar שמציג אותו"},
     "dr.menubar_fix": {"en": "brew install --cask swiftbar — then, in SwiftBar, choose {folder} as its plugin folder",
                        "he": "brew install --cask swiftbar — ואז ב־SwiftBar לבחור את {folder} כתיקיית התוספים"},
+    "dr.mcp_wrong_port": {"en": "MCP server {server} points at port {port}, not the agent's own {own}",
+                          "he": "שרת ה־MCP {server} מצביע על פורט {port}, לא על {own} של הסוכן"},
+    "dr.mcp_pipe": {"en": "MCP server {server} doesn't use the broker's WebSocket with this agent's token (pipe mode)",
+                    "he": "שרת ה־MCP {server} לא משתמש ב־WebSocket של המתווך עם הטוקן של הסוכן (מצב pipe)"},
+    "bo.heal_missing_stays": {"en": "{label}'s browser lost its colors, and it stays up (stayUp), so it won't get them back by itself — "
+                                    "restart it when its session can be interrupted: browser-owner stop {agent} --by human, then start it",
+                              "he": "הדפדפן של {label} איבד את הצבעים, והוא נשאר תמיד פתוח (stayUp), אז הם לא יחזרו לבד — "
+                                    "צריך להפעיל אותו מחדש כשאפשר לנתק את החיבור: browser-owner stop {agent} --by human, ואז להפעיל"},
     "bo.managed": {"en": "{label}'s browser is managed by {by} — report only here", "he": "הדפדפן של {label} מנוהל על ידי {by} — כאן רק דיווח"},
     "bo.no_registry": {"en": "no browsers.json at {path} — run install.sh, or copy examples/browsers.example.json there",
                        "he": "אין browsers.json ב-{path} — להריץ את install.sh, או להעתיק לשם את examples/browsers.example.json"},
