@@ -70,6 +70,8 @@ M = {
                    "he": "לפריט בשורת התפריטים (סוכנות, השהיה, \"המשך\" לסוכנת שממתינה) יש SwiftBar שמציג אותו"},
     "dr.menubar_fix": {"en": "brew install --cask swiftbar — then, in SwiftBar, choose {folder} as its plugin folder",
                        "he": "brew install --cask swiftbar — ואז ב־SwiftBar לבחור את {folder} כתיקיית התוספים"},
+    "bo.held_kept": {"en": "{label} is waiting for its person (held) — its browser stays as it is until they say go on",
+                     "he": "{label} ממתינה לאדם שלה — הדפדפן שלה נשאר כמו שהוא עד שיגיד להמשיך"},
     "dr.mcp_wrong_port": {"en": "MCP server {server} points at port {port}, not the agent's own {own}",
                           "he": "שרת ה־MCP {server} מצביע על פורט {port}, לא על {own} של הסוכן"},
     "dr.mcp_pipe": {"en": "MCP server {server} doesn't use the broker's WebSocket with this agent's token (pipe mode)",

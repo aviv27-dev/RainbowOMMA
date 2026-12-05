@@ -74,11 +74,22 @@ def remote_session(patterns=None):
             lines = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=5).stdout.splitlines()
     except Exception:
         return None
-    low = [ln.lower() for ln in lines]
-    for pat in patterns:                                    # case doesn't matter: RustDesk's binary is "RustDesk"
-        if any(pat.lower() in ln for ln in low):
+    for pat in patterns:
+        if any(matches_process(pat, ln) for ln in lines):
             return pat
     return None
+
+
+def matches_process(pattern, command_line):
+    """a presence.remote pattern against one command line: its first word is the program (the executable's own name,
+    case aside — RustDesk's is "RustDesk"; a leading "/" just marks it as a program), every further word an exact argument.
+    "rustdesk --cm" is RustDesk's connection manager — never a process that merely mentions those words."""
+    words, argv = str(pattern).lower().split(), str(command_line).lower().split()
+    if not words or not argv:
+        return False
+    if argv[0].rsplit("/", 1)[-1] != words[0].lstrip("/"):
+        return False
+    return all(w in argv[1:] for w in words[1:])
 
 
 def idle_seconds():
@@ -113,11 +124,11 @@ def screen_locked():
 def presence():
     cfg = config()
     limit = cfg["idleSeconds"]
+    if screen_locked():                                     # a locked screen is nobody working, connected or not
+        return {"present": False, "why": "screen locked"}
     remote = remote_session(cfg["remote"])
     if remote:
         return {"present": True, "why": f"remote session open ({remote})"}
-    if screen_locked():
-        return {"present": False, "why": "screen locked"}
     idle = idle_seconds()
     if idle is None:
         return {"present": True, "why": "unknown — counted as present"}
@@ -157,16 +168,19 @@ def stamp_activity(agent, via, now=None):
     try:
         p = activity_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            d = d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            d = {}
-        d[agent] = {"at": now, "via": str(via)[:80]}
-        fd, tmp = tempfile.mkstemp(prefix=".browser-activity.", dir=str(p.parent))
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(d, fh)
-        os.replace(tmp, p)
+        import fcntl
+        with open(p.with_suffix(".lock"), "a") as lk:   # several brokers and the guard write it: one at a time, or a stamp is lost
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                d = d if isinstance(d, dict) else {}
+            except (OSError, ValueError):
+                d = {}
+            d[agent] = {"at": now, "via": str(via)[:80]}
+            fd, tmp = tempfile.mkstemp(prefix=".browser-activity.", dir=str(p.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(d, fh)
+            os.replace(tmp, p)
         _last_write[agent] = now
         return True
     except Exception:

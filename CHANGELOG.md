@@ -68,6 +68,26 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- Holds, from a code review: a held agent could still close the tab or browser being fixed. It may now send only reads
+  and connection setup, and everything else is refused. A second client's command during a click check waits for its
+  answer. After Continue, the click that held the agent no longer holds it again. Idle-stop, finish and the update
+  restart leave a waiting agent's browser alone; the person's own stop closes it and lifts the hold.
+- Presence: a remote session counts only when the program itself runs (RustDesk's own `--cm`, the `screensharingd`
+  binary), not any command line that mentions them. A locked screen is away even while connected.
+- Bookmarks, from a code review:
+  - a bookmark the agent added inside a folder that came from the person was deleted at the next start; it now moves
+    to the agent's own folder;
+  - a folder in both `Bookmarks` and `AccountBookmarks` kept only one side's children; the two are now merged;
+  - a source file with no bookmarks bar (valid JSON, empty roots) wiped the agent's bookmarks; it is now skipped.
+- cdp-broker, from a code review:
+  - a client that stopped reading (a big unread result) blocked every other client's answers and Chrome's pipe; each
+    client now has its own bounded queue and writer, and a stalled one is dropped;
+  - two callers at once could get an empty token, and a crash could leave one forever; it is now written whole and
+    linked into place;
+  - one message's frames were not capped together; they are now;
+  - the events of a session whose client left went to every client; that session is detached, and its events dropped.
+- The agents' activity stamps are written under a lock, so two brokers stamping at once don't lose one. A lost stamp
+  could make the idle reaper stop a working agent.
 - A `stayUp` browser that lost its colors never gets them back by itself, since it never stops, and heal kept trying
   in silence. Now there is one notice saying to restart it when its session can be interrupted. It is never repeated,
   and the browser is never restarted for it.
