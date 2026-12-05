@@ -78,6 +78,7 @@ class Housekeeper:
         back, orphaned servers stop, unused ports go back"""
         me, out = self.rb.me, {}
         out["browser"] = self.rb.run("browser-owner.py", "finish", me)[1]
+        out["office"] = self.rb.run("agent-office.py", "done", "--agent", me)[1]
         out["screen"] = self.rb.run("screen-owner.py", "release", me)[1]
         out["processes"] = self.rb.run("proc-owner.py", "reap", me)[1]
         out["documents"] = self.rb.run("agent-office.py", "sweep", "--scheduled")[1]

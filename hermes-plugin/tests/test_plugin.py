@@ -325,7 +325,7 @@ check("housekeeping: a session's start begins a job in this agent's own browser 
 fr = FakeRainbow()
 housekeeping.Housekeeper(fr).session_end("s1")
 check("housekeeping: a session's end closes the agent's browser (stayUp: its one tab stays), frees the screen, reaps orphaned servers and sweeps documents",
-      [c[:2] for c in fr.calls] == [["browser-owner.py", "finish"], ["screen-owner.py", "release"],
+      [c[:2] for c in fr.calls] == [["browser-owner.py", "finish"], ["agent-office.py", "done"], ["screen-owner.py", "release"],
                                     ["proc-owner.py", "reap"], ["agent-office.py", "sweep"]] and fr.calls[0][2] == "alpha", fr.calls)
 k = housekeeping.Housekeeper(FakeRainbow(housekeeping_minutes=0))
 k2 = housekeeping.Housekeeper(FakeRainbow())

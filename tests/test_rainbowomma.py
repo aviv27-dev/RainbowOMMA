@@ -3478,7 +3478,7 @@ hk = tmp / "hook-bin"; hk.mkdir()
 for f_ in ("rainbowomma-session-start", "rainbowomma-session-end"):
     shutil.copy(HERE / f_, hk / f_)
 hk_log = tmp / "hook-calls.txt"
-for f_ in ("browser-owner", "proc-owner"):
+for f_ in ("browser-owner", "proc-owner", "office-owner"):
     (hk / f_).write_text(f"#!/bin/sh\necho \"{f_} $@\" >> {hk_log}\n"); (hk / f_).chmod(0o755)
 hrun = lambda f_, agent: subprocess.run(["bash", str(hk / f_)], input='{"session_id": "s1"}', capture_output=True, text=True,   # noqa: E731
                                         env={k: v for k, v in dict(os.environ, RAINBOW_AGENT=agent).items() if v})
@@ -3486,7 +3486,8 @@ r_s0 = hrun("rainbowomma-session-start", ""); no_agent = hk_log.read_text() if h
 r_s1 = hrun("rainbowomma-session-start", "alpha"); r_e1 = hrun("rainbowomma-session-end", "alpha")
 check("session hooks (#55): start → job-start, end → finish (the browser closes, or stays on its one tab) then reap, as the agent; nothing without an agent name; never block (exit 0)",
       r_s0.returncode == r_s1.returncode == r_e1.returncode == 0 and no_agent == ""
-      and hk_log.read_text().splitlines() == ["browser-owner job-start alpha", "browser-owner finish alpha", "proc-owner reap alpha"], hk_log.read_text())
+      and hk_log.read_text().splitlines() == ["browser-owner job-start alpha", "browser-owner finish alpha", "office-owner done --agent alpha",
+                                              "proc-owner reap alpha"], hk_log.read_text())
 starts = {"claude-code/settings.json": "SessionStart", "factory-droid/hooks.json": "SessionStart", "gemini-cli/settings.json": "SessionStart",
           "copilot/copilot-cli.json": "sessionStart"}
 check("adapters (#55): Claude Code, Factory Droid, Gemini CLI and Copilot CLI run rainbowomma-session-start when a session starts",
@@ -3711,6 +3712,23 @@ s3 = fin.do_finish(sa, "alpha")[1]
 check("finish, stayUp, with a person at the Mac: the stay tab is opened in the background and nothing is activated — their window stays in front",
       s3["status"] == "stays-up" and sc3.created == ["https://portal.example/home"] and sc3.active == [] and sc3.closed == ["j1"], (s3, sc3.active))
 
+# ── office-owner done: an agent's session is over — its documents close (saved ones), never another's or an unsaved one ──
+ao.RUN = osa; state["fail"] = False; ao.PGREP = lambda app: None
+for f in ao.LEASES.glob("*.json"): f.unlink()
+dd_ = tmp / "done-docs"; dd_.mkdir()
+fs_, fu_, fo_ = dd_ / "saved.docx", dd_ / "unsaved.docx", dd_ / "other.docx"
+for f in (fs_, fu_, fo_): f.write_text("x")
+docs["Microsoft Word"] = {}
+ao.cmd_open("delta", str(fs_)); ao.cmd_open("delta", str(fu_)); ao.cmd_open("echo", str(fo_))
+docs["Microsoft Word"] = {str(fs_): True, str(fu_): False, str(fo_): True}
+for f in ao.LEASES.glob("*.json"):
+    d = json.loads(f.read_text()); d["openedAt"] = time.time() - 600; f.write_text(json.dumps(d))
+code, out = ao.cmd_done("delta")
+res = {Path(i["path"]).name: i["result"] for i in out["items"]}
+left = sorted(json.loads(f.read_text())["agent"] + ":" + Path(json.loads(f.read_text())["path"]).name for f in ao.LEASES.glob("*.json"))
+check("office-owner done: the agent's saved document closes, its unsaved one stays open (lease kept, said), another agent's is not touched",
+      code == 0 and res == {"saved.docx": "closed", "unsaved.docx": "unsaved"} and str(fu_) in docs["Microsoft Word"]
+      and str(fo_) in docs["Microsoft Word"] and left == ["delta:unsaved.docx", "echo:other.docx"], (out, left))
 # ── bookmarks: the human's, one-way, into every agent browser at its start (browsers.json "bookmarks": "all") ──
 hb_dir = tmp / "human-bm"; (hb_dir / "Profile 1").mkdir(parents=True)
 (hb_dir / "Local State").write_text(json.dumps({"profile": {"last_used": "Profile 1"}}))
