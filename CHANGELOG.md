@@ -87,6 +87,9 @@ you into every agent's browser, and an agent's Office documents close with its s
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `install.sh --with-menubar` wrote the menu bar script and said little about the SwiftBar it needs. Without SwiftBar,
+  there was no menu bar item and no Continue for a waiting agent. `rainbowomma-doctor` now names that, with
+  `brew install --cask swiftbar` and the plugin folder to choose.
 - `rainbowomma-doctor` and `heal` disagreed on the Dock group: the doctor only counted applets, while heal named the agents
   without one. Both now ask the same per-agent check, and the doctor names who is missing. Names are compared NFC, since
   a Mac file name can come back decomposed.
