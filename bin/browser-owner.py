@@ -1422,6 +1422,8 @@ def do_start(a, by):
 def do_stop(a, by, allow_reopen=False):
     if by != "human":
         return 2, {"status": "refused", "why": t("bo.only_human_stops", label=a["label"])}
+    if rainbow_hold.get(a["name"]):           # the person closed it: nothing is left to wait for
+        rainbow_hold.resume(a["name"])
     rows = processes()
     roots, tree = tree_of(a, rows)
     st = load(a)
@@ -1441,6 +1443,8 @@ def started_ago(st):
 
 
 def do_idle_stop(a, by):
+    if rainbow_hold.get(a["name"]):           # waiting for its person: quiet, not idle — and they may be fixing its page
+        return 2, {"status": "refused", "why": t("bo.held_kept", label=a["label"])}
     if not a.get("idleMinutes"):
         return 2, {"status": "refused", "why": t("bo.no_idle", label=a["label"])}
     if (by in a.get("peers", ()) and by != a["name"]) or by == "human":   # one agent never closes another agent's browser
@@ -1485,6 +1489,8 @@ def do_finish(a, by):
     rows = processes()
     if view(a, rows=rows)["status"] != "up":
         return 0, {"status": "not-running"}
+    if rainbow_hold.get(a["name"]):           # its person is fixing or checking its page: the browser stays as it is
+        return 0, {"status": "kept", "why": t("bo.held_kept", label=a["label"])}
     holders = _auth_holders()
     if holders is None or a["name"] in holders:
         return 0, {"status": "kept", "why": "holds a sign-in lock (auth-owner)" if holders else "auth leases unreadable"}
@@ -1619,7 +1625,9 @@ def auto_update(reg, rows=None, now=None, schedule=None):
         if v["status"] != "up" or not v["updatePending"]:
             continue
         why = None
-        if holders is None or name in holders:
+        if rainbow_hold.get(name):
+            why = "waiting for its person (held)"
+        elif holders is None or name in holders:
             why = "signing in (auth-owner)" if holders else "auth leases unreadable"
         else:
             try:
@@ -1804,6 +1812,9 @@ def auto_idle(reg, rows=None):
             continue
         if holders is None or name in holders:
             out.append({"agent": name, "idle": "busy", "why": "holds a sign-in lock (auth-owner)" if holders else "auth leases unreadable"})
+            continue
+        if rainbow_hold.get(name):
+            out.append({"agent": name, "idle": "busy", "why": "waiting for its person (held)"})
             continue
         try:
             last_at, last_what = activity(a, st)
