@@ -594,24 +594,32 @@ def human_bookmark_roots(human_dir=HUMAN_DIR):
     for name in ("Bookmarks", "AccountBookmarks"):
         try:
             roots = json.loads((folder / name).read_text(encoding="utf-8"))["roots"]
-            if isinstance(roots, dict):
-                got.append(roots)
         except (OSError, ValueError, KeyError, TypeError):
             continue
+        if isinstance(roots, dict) and isinstance(roots.get("bookmark_bar"), dict) and isinstance(roots.get("other"), dict):
+            got.append(roots)                    # a file with no bar and no "other" is not a bookmarks file: never a reason to wipe
     if not got:
-        raise ValueError(f"neither Bookmarks nor AccountBookmarks is readable in {folder.name}")
+        raise ValueError(f"neither Bookmarks nor AccountBookmarks in {folder.name} has a bookmarks bar")
+
+    def merge(a, b):
+        """b's children into a's (a copy): a folder in both is merged the same way, by guid — nothing of either is lost"""
+        out_ = dict(a, children=[dict(c) for c in a.get("children") or []])
+        by_guid = {c.get("guid"): c for c in out_["children"] if c.get("guid")}
+        for c in b.get("children") or []:
+            mine_ = by_guid.get(c.get("guid")) if c.get("guid") else None
+            if mine_ is None:
+                out_["children"].append(c)
+            elif mine_.get("type") == "folder" and c.get("type") == "folder":
+                out_["children"][out_["children"].index(mine_)] = merge(mine_, c)
+        return out_
+
     out = {}
     for key in ("bookmark_bar", "other", "synced"):
         base = None
         for roots in got:
             r = roots.get(key)
-            if not isinstance(r, dict):
-                continue
-            if base is None:
-                base = dict(r, children=list(r.get("children") or []))
-                continue
-            have = {c.get("guid") for c in base["children"]}
-            base["children"] += [c for c in r.get("children") or [] if c.get("guid") not in have]
+            if isinstance(r, dict):
+                base = merge(r, {}) if base is None else merge(base, r)
         if base is not None:
             out[key] = base
     return out
@@ -640,16 +648,24 @@ def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
             yield from walk(ch)
 
     human_guids = {n.get("guid") for r in roots_h.values() if isinstance(r, dict) for n in walk(r)}
-    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before
+    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before —
+
+    def collect(node):                                   # anywhere in the tree, also inside a folder that came from the human
+        for ch in node.get("children") or []:
+            if ch.get("guid") in came or ch.get("guid") in human_guids:
+                if ch.get("type") == "folder":
+                    collect(ch)
+            else:
+                own.append(ch)                           # an agent's own folder goes whole, with what is in it
+
     for key, root in (mine.get("roots") or {}).items():
         if not isinstance(root, dict):
             continue
-        for ch in root.get("children") or []:
+        for ch in list(root.get("children") or []):
             if ch.get("type") == "folder" and ch.get("name") == own_name and key == "other":
                 own_folder = ch
                 own += ch.get("children") or []
-            elif ch.get("guid") not in came and ch.get("guid") not in human_guids:
-                own.append(ch)
+        collect({"children": [c for c in root.get("children") or [] if c is not own_folder]})
     out = {"version": 1, "roots": {}}
     next_id = [1]
 
@@ -1406,6 +1422,8 @@ def do_start(a, by):
 def do_stop(a, by, allow_reopen=False):
     if by != "human":
         return 2, {"status": "refused", "why": t("bo.only_human_stops", label=a["label"])}
+    if rainbow_hold.get(a["name"]):           # the person closed it: nothing is left to wait for
+        rainbow_hold.resume(a["name"])
     rows = processes()
     roots, tree = tree_of(a, rows)
     st = load(a)
@@ -1425,6 +1443,8 @@ def started_ago(st):
 
 
 def do_idle_stop(a, by):
+    if rainbow_hold.get(a["name"]):           # waiting for its person: quiet, not idle — and they may be fixing its page
+        return 2, {"status": "refused", "why": t("bo.held_kept", label=a["label"])}
     if not a.get("idleMinutes"):
         return 2, {"status": "refused", "why": t("bo.no_idle", label=a["label"])}
     if (by in a.get("peers", ()) and by != a["name"]) or by == "human":   # one agent never closes another agent's browser
@@ -1469,6 +1489,8 @@ def do_finish(a, by):
     rows = processes()
     if view(a, rows=rows)["status"] != "up":
         return 0, {"status": "not-running"}
+    if rainbow_hold.get(a["name"]):           # its person is fixing or checking its page: the browser stays as it is
+        return 0, {"status": "kept", "why": t("bo.held_kept", label=a["label"])}
     holders = _auth_holders()
     if holders is None or a["name"] in holders:
         return 0, {"status": "kept", "why": "holds a sign-in lock (auth-owner)" if holders else "auth leases unreadable"}
@@ -1603,7 +1625,9 @@ def auto_update(reg, rows=None, now=None, schedule=None):
         if v["status"] != "up" or not v["updatePending"]:
             continue
         why = None
-        if holders is None or name in holders:
+        if rainbow_hold.get(name):
+            why = "waiting for its person (held)"
+        elif holders is None or name in holders:
             why = "signing in (auth-owner)" if holders else "auth leases unreadable"
         else:
             try:
@@ -1788,6 +1812,9 @@ def auto_idle(reg, rows=None):
             continue
         if holders is None or name in holders:
             out.append({"agent": name, "idle": "busy", "why": "holds a sign-in lock (auth-owner)" if holders else "auth leases unreadable"})
+            continue
+        if rainbow_hold.get(name):
+            out.append({"agent": name, "idle": "busy", "why": "waiting for its person (held)"})
             continue
         try:
             last_at, last_what = activity(a, st)
