@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script
 import rainbow_receipts  # noqa: E402
 import rainbow_presence  # noqa: E402
 import rainbow_tabs  # noqa: E402
+import rainbow_hold  # noqa: E402
 from rainbow_i18n import direction, t  # noqa: E402
 import rainbow_next  # noqa: E402
 
@@ -565,6 +566,98 @@ def paint(a, themed=False):
 HUMAN_DIR = HOME / "Library" / "Application Support" / "Google" / "Chrome"
 
 
+def bookmarks_mode(path=None):
+    """browsers.json "bookmarks" (top level): "all" — every agent browser gets the human's bookmarks, the bar included, at
+    each start; "none" (the default) — they are left alone"""
+    try:
+        got = json.loads(Path(path or REGISTRY).read_text(encoding="utf-8")).get("bookmarks")
+    except (OSError, ValueError, AttributeError):
+        got = None
+    return "all" if got == "all" else "none"
+
+
+def human_bookmarks_file(human_dir=HUMAN_DIR):
+    """the Bookmarks file of the human's own Chrome profile (the one Local State says was used last)"""
+    try:
+        last = json.loads((Path(human_dir) / "Local State").read_text(encoding="utf-8")).get("profile", {}).get("last_used") or "Default"
+    except (OSError, ValueError):
+        last = "Default"
+    return Path(human_dir) / last / "Bookmarks"
+
+
+def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
+    """the human's bookmarks into the agent's browser — ONLY while it is down (Chrome rewrites the file on exit). One-way:
+    the bar, "other" and "mobile" become exactly the human's (one they deleted is gone here too); what the agent bookmarked
+    itself is kept, in one folder of its own under "other". Never the other way. The bookmarks bar is shown.
+    → {"status": synced|unchanged|skipped, ...}; st keeps which ids came from the human (bookmarksFromHuman)"""
+    src = human_bookmarks_file(human_dir)
+    try:
+        human = json.loads(src.read_text(encoding="utf-8"))
+        roots_h = human["roots"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"status": "skipped", "why": f"the human's bookmarks are not readable ({src.name})"}
+    dst = Path(a["profile"]) / "Default" / "Bookmarks"
+    try:
+        mine = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else {"roots": {}}
+    except (OSError, ValueError):
+        return {"status": "skipped", "why": "the agent's own bookmarks file is not readable — left alone"}
+    came = set(st.get("bookmarksFromHuman") or [])
+    own_name = t("bo.own_bookmarks", label=a["label"])
+
+    def walk(node):
+        yield node
+        for ch in node.get("children") or []:
+            yield from walk(ch)
+
+    human_guids = {n.get("guid") for r in roots_h.values() if isinstance(r, dict) for n in walk(r)}
+    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before
+    for key, root in (mine.get("roots") or {}).items():
+        if not isinstance(root, dict):
+            continue
+        for ch in root.get("children") or []:
+            if ch.get("type") == "folder" and ch.get("name") == own_name and key == "other":
+                own_folder = ch
+                own += ch.get("children") or []
+            elif ch.get("guid") not in came and ch.get("guid") not in human_guids:
+                own.append(ch)
+    out = {"version": 1, "roots": {}}
+    next_id = [1]
+
+    def copy(node):
+        n = {k: v for k, v in node.items() if k not in ("id", "children", "meta_info", "sync_transaction_version")}
+        n["id"] = str(next_id[0]); next_id[0] += 1
+        if node.get("type") == "folder":
+            n["children"] = [copy(ch) for ch in node.get("children") or []]
+        return n
+
+    for key in ("bookmark_bar", "other", "synced"):
+        root = roots_h.get(key) if isinstance(roots_h.get(key), dict) else {"name": key, "type": "folder", "children": []}
+        out["roots"][key] = copy(root)
+    if own:
+        folder = {"type": "folder", "name": own_name, "guid": (own_folder or {}).get("guid") or str(__import__("uuid").uuid4()),
+                  "date_added": (own_folder or {}).get("date_added") or "0", "children": own}
+        out["roots"]["other"]["children"].append(copy(folder))
+    before = json.dumps({k: v for k, v in mine.items() if k != "checksum"}, sort_keys=True)
+    after = json.dumps(out, sort_keys=True)
+    st["bookmarksFromHuman"] = sorted(g for g in human_guids if g)
+    changed = []
+    if before != after:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(dst, json.dumps(out, ensure_ascii=False, indent=1))   # no checksum: Chrome computes its own
+        changed.append(str(dst))
+    pf = Path(a["profile"]) / "Default" / "Preferences"
+    try:
+        prefs = json.loads(pf.read_text(encoding="utf-8")) if pf.exists() else {}
+        if not prefs.get("bookmark_bar", {}).get("show_on_all_tabs"):
+            prefs.setdefault("bookmark_bar", {})["show_on_all_tabs"] = True
+            atomic_write(pf, json.dumps(prefs, ensure_ascii=False))
+            changed.append(str(pf))
+    except (OSError, ValueError):
+        pass
+    count = sum(1 for r in out["roots"].values() for n in walk(r) if n.get("type") == "url")
+    return {"status": "synced" if changed else "unchanged", "bookmarks": count, "own": len(own)}
+
+
 def human_conf():
     """$RAINBOW_HOME/human.json {"label", "color"} → dict ({} when missing or unreadable)"""
     try:
@@ -1081,6 +1174,9 @@ def do_open(a, url, by):
         u = None
     if not u or u.scheme not in ("http", "https") or not u.hostname:
         return 2, {"status": "refused", "why": "only an http(s) address opens in an agent's browser"}
+    h = rainbow_hold.get(a["name"]) if by != "human" else None
+    if h:
+        return 2, {"status": "held", "state": h["state"], "why": rainbow_hold.refusal(a["name"], h)}
     sites = auth_sites()
     if sites:
         ao = _auth_owner()
@@ -1093,36 +1189,43 @@ def do_open(a, url, by):
         code, res = do_start(a, by)
         if code or res.get("status") not in ("started", "already-up"):
             return code or 1, res
-    here = by != "human" and rainbow_presence.presence()["present"]
-    marker, st = job_marker(a), (load(a) if a.get("state") else {})
-    first = here and marker is not None and st.get("frontedFor") != marker
+    present = by != "human" and rainbow_presence.presence()["present"]
+    st = load(a) if a.get("state") else {}
     with cdp_for(a, timeout=10) as c:
         pages = rainbow_tabs.pages_of(c)
-        mini = here and bool(pages) and window_minimized(c, pages[0]["id"])
-        loud = by == "human" or not here or (first and not mini)
+        mini = bool(pages) and window_minimized(c, pages[0]["id"])
+        held = by != "human" and minimized_hold(st, mini)
+        loud = by == "human" or not (present or held)
         tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
         if tid and loud:
             c.call("Target.activateTarget", {"targetId": tid})
-    shown = by != "human" and loud and do_front(a)[0] == 0      # nobody here (#35), or the job's first open
-    if here and first and loud and a.get("state"):
-        st["frontedFor"] = marker
+    if tid:
+        st["workTab"] = tid                                     # the tab it works in: `front` shows this one
+    if a.get("state"):
         save(a, st)
-    why = ("" if not shown else " — brought to the front, nobody at the Mac" if not here else " — brought to the front once, the job's first open")
-    log(a, f"open by {by}: {u.hostname}{why}{' — in the background, its window is minimized' if mini else ''}")
-    return 0, {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown, **({"minimized": True} if mini else {})}
+    shown = by != "human" and loud and do_front(a)[0] == 0      # nobody at the Mac (#35): the agent that just acted is in front
+    why = (" — brought to the front, nobody at the Mac" if shown else " — in the background, its window minimized by a person"
+           if held else " — in the background, a person is at the Mac" if present else "")
+    log(a, f"open by {by}: {u.hostname}{why}")
+    out = {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown}
+    if held:
+        out.update(minimized=True, why=t("bo.minimized_hold", label=a["label"], mins=held))
+    return 0, out
 
 
-def job_marker(a):
-    """what "this job" is, for the once-per-job front: the job's start (job-start, the session hooks), else the browser's
-    last start. None when neither is known."""
-    try:
-        start = rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"])).get("start")
-    except Exception:
-        start = None
-    if start:
-        return f"job:{start}"
-    at = ((load(a) if a.get("state") else {}).get("lastStart") or {}).get("at")
-    return f"start:{at}" if at else None
+MINIMIZE_HOLD_S = 30 * 60      # a window a person minimized comes forward again by itself only after this long
+
+
+def minimized_hold(st, mini, now=None):
+    """a person minimized the agent's window (RainbowOMMA never does): for MINIMIZE_HOLD_S from when that was first seen it
+    stays down — not even nobody-at-the-Mac brings it back; only `front` (the agent asks the person first). → the minutes
+    left (0: no hold). Updates st (minimizedSeenAt)."""
+    if not mini:
+        st.pop("minimizedSeenAt", None)
+        return 0
+    st.setdefault("minimizedSeenAt", now_iso())
+    left = MINIMIZE_HOLD_S - (_iso_ago(st["minimizedSeenAt"]) or 0)
+    return max(0, int((left + 59) // 60))
 
 
 def window_minimized(c, target_id):
@@ -1139,8 +1242,26 @@ def do_front(a):
     if not roots:
         return 1, {"status": "down", "why": t("bo.front_down", label=a["label"])}
     restored = restore_windows(a)
+    work = show_work_tab(a)
     ok = set_front(roots[0])
-    return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored}
+    return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored,
+                              **({"tab": work} if work else {})}
+
+
+def show_work_tab(a):
+    """the tab the agent works in (the last one it opened, kept in its state) becomes the shown one — so whoever brings
+    the window forward sees what it is doing, not the first tab. → its id, or None"""
+    try:
+        tid = (load(a) if a.get("state") else {}).get("workTab")
+        if not tid:
+            return None
+        with cdp_for(a, timeout=5) as c:
+            if not any(p["id"] == tid for p in rainbow_tabs.pages_of(c)):
+                return None
+            c.call("Target.activateTarget", {"targetId": tid})
+            return tid
+    except Exception:
+        return None
 
 
 def give_focus_back(a, before, wait=4.0):
@@ -1237,13 +1358,15 @@ def do_start(a, by):
         return 2, {"status": "closed-by-person", "why": t("bo.closed_by_person", label=a["label"])}
     theme = ensure_theme(a, st) if not a.get("noTheme") else "off"
     painted = paint(a, themed=theme in ("installed", "kept"))
+    marks = sync_bookmarks(a, st) if bookmarks_mode() == "all" and not a.get("managedBy") else None
     away = by != "human" and not rainbow_presence.presence()["present"]     # nobody here: show the agent's window (#35)
     before = front_pid() if by != "human" and not away else None
     rc, text = launch(a)
     ok = rc == 0 and healthy(a, timeout=5)
     focus = ("front" if do_front(a)[0] == 0 else "unknown") if ok and away else give_focus_back(a, before) if ok and by != "human" else "human"
     tidied = tidy_tabs(a, "start") if ok and by != "human" else None    # the human opened it to look: nothing closes under them
-    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme}
+    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
+                       **({"bookmarks": marks.get("status")} if marks else {})}
     save(a, st)
     log(a, f"start by {by}: {'ok' if ok else 'FAILED'} {text[:200]}")
     return (0 if ok else 1), {"status": "started" if ok else "failed", "detail": text[:200], **({"tidy": tidied} if tidied else {})}
@@ -1343,7 +1466,13 @@ def finish_stay(a, by):
         closed = rainbow_tabs.close_tabs(c, [p["id"] for p in pages if not p.get("keep")], attached_too=True)   # the session is over:
         # a client still attached to a tab (its browser tool's leftover connection) doesn't keep that tab
         front = None
-        if stay and not here and not window_minimized(c, stay[0]["id"]):      # never over a person, never un-minimize
+        st_ = load(a) if a.get("state") else {}
+        held = minimized_hold(st_, bool(stay) and window_minimized(c, stay[0]["id"]))
+        if stay:
+            st_["workTab"] = stay[0]["id"]
+        if a.get("state"):
+            save(a, st_)
+        if stay and not here and not held:                   # never over a person, never a window a person just minimized
             try:
                 c.call("Target.activateTarget", {"targetId": stay[0]["id"]})
                 front = stay[0]["id"]
@@ -1933,9 +2062,13 @@ def tabs(reg, only=None, apply=None, scheduled=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
-                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence"])
+                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
+                                    "ask", "stuck", "resume", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
+    ap.add_argument("--why", default="", help="ask / stuck: what the agent needs from its person, in a line")
+    ap.add_argument("--worked", help="recovery SITE --worked FIX: that fix (reload, relogin …) got the agent past the page")
+    ap.add_argument("--failed", help="recovery SITE --failed FIX: that fix didn't")
     ap.add_argument("--grace", type=float, default=rainbow_tabs.JOB_GRACE_S, help="job-end: seconds before unkept tabs close by themselves")
     ap.add_argument("--by", default="agent", help="human | keepalive | host | <agent name>")
     ap.add_argument("--allow-reopen", action="store_true", help="stop: the human closes it now, the agents may open it again")
@@ -2027,6 +2160,17 @@ def main(argv=None):
         except Exception as exc:
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
+    if a.cmd == "holds":                                          # who waits for their person (the menu bar reads this)
+        print(rainbow_next.dumps({"holds": rainbow_hold.holds()}, ensure_ascii=False))
+        return 0
+    if a.cmd == "recovery":                                       # what fixed a stuck page on that site, for every agent
+        site = (a.agent or "").strip().lower()
+        if not site:
+            print(rainbow_next.dumps({"status": "failed", "why": "recovery SITE [--worked FIX | --failed FIX]"}))
+            return 1
+        out = rainbow_hold.record_recovery(site, a.worked or a.failed, bool(a.worked)) if (a.worked or a.failed) else rainbow_hold.recovery(site)
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd == "update" and (a.agent or "").strip().lower() == "all":    # the one button — the human's only
         if a.by.strip().lower() != "human":
             print(rainbow_next.dumps({"status": "refused", "why": t("bo.update_all_human")}, ensure_ascii=False))
@@ -2042,7 +2186,8 @@ def main(argv=None):
         print(rainbow_next.dumps({"status": "failed", "why": t("bo.unknown_agent", agent=repr(a.agent), names=", ".join(reg))}, ensure_ascii=False))
         return 1
     if a.cmd == "status":
-        out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0)
+        out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
+                                                                                    if rainbow_hold.get(ag["name"]) else {}))
         if out.get("status") == "up" and ag.get("idleMinutes") and not ag.get("managedBy"):
             try:                                 # the idle clock heal goes by: when it last worked here, and what that was
                 at, what = activity(ag, load(ag))
@@ -2078,6 +2223,19 @@ def main(argv=None):
             rainbow_receipts.write("browser-owner", "job-close", ag["name"], "job-start", "closed", tabs=len(out["closedFromLastJob"]))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
+    if a.cmd in ("ask", "stuck", "resume"):  # waiting for its person (rainbow_hold): the agent itself, or the person
+        if me and me != ag["name"]:
+            print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}, ensure_ascii=False))
+            return 2
+        if a.cmd == "resume":
+            was = rainbow_hold.resume(ag["name"])
+            out = {"status": "resumed" if was else "not-held", **({"was": was["state"]} if was else {})}
+        else:
+            h = rainbow_hold.hold(ag["name"], "needs-permission" if a.cmd == "ask" else "stuck", a.why, by=a.by)
+            out = {"status": "held", "state": h["state"], "next": t("bo.held_next", agent=ag["name"])}
+        rainbow_receipts.write("browser-owner", a.cmd, ag["name"], a.by, out["status"], why=a.why or None)
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd == "finish":                    # a session ended: off by default, or stayUp on its one tab
         if me and me != ag["name"]:
             code, out = 2, {"status": "refused", "why": t("bo.idle_not_yours", by=me, label=ag["label"])}

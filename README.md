@@ -199,12 +199,21 @@ is how many of its tabs stay (the most recently used first). Nothing closes or r
 the tidy pass, not the sweep.
 
 ### 🔐 No open DevTools port (optional: `"cdp": "pipe"`)
+In this mode the broker also keeps the tab the agent works in shown — a small extension it loads selects that tab
+from inside Chrome, so the window is never raised for it — and, while you are at the Mac, it holds back the agent's
+own "bring to front" commands and opens its new tabs in the background, whatever browser tool the agent uses.
+
 Chrome's DevTools port answers any program on the Mac that connects to it. Give an agent `"cdp": "pipe"` in
 `browsers.json` and its Chrome starts with `--remote-debugging-pipe` behind `cdp-broker`, the only one holding the pipe:
 RainbowOMMA's tools reach it through a socket only you can open (`$RAINBOW_HOME/cdp/<agent>/`), and its MCP server
 through the usual port — but only at a WebSocket path with the agent's own token, which `browser-owner mcp-config
 <agent>` puts in the entry (`--wsEndpoint`). `/json/*` on that port answers nobody. It keeps out other users, other
 programs and web pages; an agent running as you could still read the token file, which the guardrail refuses.
+
+Moving an agent to pipe mode: add `"cdp": "pipe"` to its row, stop its browser (`browser-owner stop <agent> --by human`),
+then point its tools at the broker — `browser-owner mcp-config <agent>` for an MCP server, `install.sh --adapter
+hermes` for Hermes (its `browser-cdp.<agent>.yaml` then holds the `ws://` address with the token) — and restart them.
+`rainbowomma-doctor` names a Hermes still pointing at the plain port.
 
 ### 💤 An agent's browser is off unless it's working
 By default an agent's Chrome closes when its session ends (`browser-owner finish <agent>`, run by the session-end hook),
@@ -216,6 +225,12 @@ An agent that must keep a warm session to one site (a portal you signed in to wi
 other tab closes and that tab comes to the front (opened again if it was closed). Never while the agent holds a sign-in
 lock; never a `managedBy` browser.
 
+### 🔖 Your bookmarks in every agent's browser (optional)
+`"bookmarks": "all"` at the top of `browsers.json`: every time an agent's browser starts, it gets your own Chrome's
+bookmarks — the bookmarks bar, shown, and the rest — without signing in to anything there. One-way: what you delete is
+gone from theirs at their next start; what an agent bookmarked itself is kept in a folder of its own. Never the other
+way. Default `"none"`: their bookmarks are left alone.
+
 ### 🧺 A job's tabs close when it ends — after asking
 Every job opens a few tabs, and pages open more. `browser-owner job-start alpha` when a job begins; `job-end alpha`
 when it's done lists the tabs the job opened (title, site) and asks: `job-keep alpha <id> …` keeps what the agent still
@@ -224,11 +239,16 @@ if nobody answers. Never the browser's last tab, never a tab another client driv
 MCP tools: `job_start`, `job_end`, `keep_tabs`, `close_job_tabs`.
 
 ### 👀 When nobody's at the Mac, the working agent is in front
-`browser-owner presence` answers one question for every tool: is the human here? (input in the last 2 minutes, a
-screen that isn't locked; when it can't tell, it says yes — focus is never taken on a guess). When nobody is, an agent
-that starts its browser or opens a page brings its window to the front with that tab, so whoever connects later — at
-the Mac or over screen sharing — sees what it is doing. When someone is, it stays in the background and their focus
-is given back, as always.
+`browser-owner presence` answers one question for every tool: is the human here? Yes while a remote-desktop session into
+the Mac is open — a headless Mac reached over RustDesk or Screen Sharing: looking without touching is still being there —
+or else with input in the last minute and a screen that isn't locked; when it can't tell, it says yes (focus is never
+taken on a guess). Set it in `browsers.json`: `"presence": {"idleSeconds": 60, "remote": ["rustdesk --cm", "/screensharingd"]}`
+— `remote` are pieces of a command line that exist only while someone is connected; list your own tool's.
+When nobody is there, the agent that just started its browser or opened a page comes to the front with that tab, so
+whoever connects later sees the last one that acted. When someone is, no agent window ever comes forward by itself:
+tabs open in the background and their focus is given back. A window a person minimized stays down for 30 minutes,
+even when nobody is there; an agent that needs it sooner asks in its chat, then `browser-owner front`. `front` shows
+the tab the agent works in, not the first one.
 
 ### 🧱 When one shared Mac isn't enough
 [docs/ISOLATION.md](docs/ISOLATION.md): when to give an agent its own macOS user, a VM (Lume, Tart) or a container, a

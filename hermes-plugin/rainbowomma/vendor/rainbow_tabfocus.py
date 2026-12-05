@@ -1,0 +1,67 @@
+"""rainbow_tabfocus — the tab an agent works in is the one its window shows, without raising the window.
+
+On macOS, CDP's Target.activateTarget (and Page.bringToFront) raise the browser window over whatever a person is looking
+at, so RainbowOMMA opens agent tabs in the background while someone is at the Mac — and the tab shown went stale. This
+small extension, loaded into the agent's own Chrome by cdp-broker (pipe mode: Extensions.loadUnpacked over the pipe),
+switches the shown tab from inside Chrome, which selects the tab in its window and nothing more:
+
+    a tab opens                        → it is shown
+    a page commits a navigation        → its tab is shown (an agent starting work in a tab; a reload — a keep-alive
+                                         refresh of a fixed tab — is not work and changes nothing)
+    the shown tab closes               → the tab worked in before it is shown, not Chrome's neighbour
+
+write(dir) puts the extension's two files there, rewritten at every start (nothing else ever loads from that folder).
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+MANIFEST = {
+    "manifest_version": 3,
+    "name": "RainbowOMMA tab focus",
+    "version": "1.0",
+    "description": "The tab the agent works in is the one shown (RainbowOMMA)",
+    "permissions": ["tabs", "webNavigation"],
+    "background": {"service_worker": "worker.js"},
+}
+
+WORKER = r"""// RainbowOMMA tab focus — the tab the agent works in is the shown one (see bin/rainbow_tabfocus.py)
+const recent = new Map();          // windowId → [tabId …], most recently worked in last
+let closingUntil = 0;              // Chrome activates a neighbour when the shown tab closes: that is not work
+function touch(windowId, tabId) {
+  const list = (recent.get(windowId) || []).filter(id => id !== tabId);
+  list.push(tabId);
+  recent.set(windowId, list.slice(-50));
+}
+function show(tabId) { chrome.tabs.update(tabId, {active: true}).catch(() => {}); }
+chrome.tabs.onCreated.addListener(tab => { touch(tab.windowId, tab.id); if (!tab.active) show(tab.id); });
+chrome.tabs.onActivated.addListener(({tabId, windowId}) => { if (Date.now() > closingUntil) touch(windowId, tabId); });
+chrome.webNavigation.onCommitted.addListener(d => {
+  if (d.frameId !== 0 || d.transitionType === "reload") return;
+  chrome.tabs.get(d.tabId).then(tab => { touch(tab.windowId, tab.id); if (!tab.active) show(tab.id); }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((tabId, info) => {
+  closingUntil = Date.now() + 300;
+  const list = (recent.get(info.windowId) || []).filter(id => id !== tabId);
+  recent.set(info.windowId, list);
+  if (info.isWindowClosing || !list.length) return;
+  setTimeout(() => show(list[list.length - 1]), 50);
+});
+"""
+
+
+def write(folder):
+    """the extension's files into folder (made if needed), exactly these two and nothing else → the folder"""
+    d = Path(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    for x in d.iterdir():                      # nothing but what is written here may load
+        if x.name not in ("manifest.json", "worker.js") and x.is_file():
+            x.unlink()
+    for name, body in (("manifest.json", json.dumps(MANIFEST, indent=1)), ("worker.js", WORKER)):
+        p = d / name
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, p)
+    return d

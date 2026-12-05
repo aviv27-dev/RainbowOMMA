@@ -89,6 +89,23 @@ Hermes `.env`). The page then opens in that agent's browser (`browser-owner open
 reported without falling back to the human's browser. Agent skills that call `open <url>` should call
 `browser-owner open <agent> <url>` instead — the guardrail refuses the former and says so.
 
+## Waiting for your person
+
+Three times an agent stops and asks its person — in its own chat, whatever that is (Telegram, the terminal, …):
+
+- **They stepped in.** The person clicked in the agent's browser (to free a stuck page, to sign it in). Its next
+  command that works the page is refused: *your person clicked in your browser*. A fix can take a while; until they
+  have fixed or checked it, the agent must not go on. Only a click counts — moving the mouse over the window doesn't.
+  (Pipe mode: cdp-broker sees it. `browser-owner open` refuses too.)
+- **It needs permission** for an action: `browser-owner ask <agent> --why "…"`.
+- **It is stuck**: `browser-owner stuck <agent> --why "…"`. Before that, `browser-owner recovery <site>`: a fix that
+  worked on that site before — for any agent — is tried without asking (`"askPerson": false`); after each try,
+  `recovery <site> --worked <fix>` or `--failed <fix>`. The person is told only when no fix is known yet, or it hasn't
+  worked by the third try.
+
+While it waits it reminds them. When they say go on, `browser-owner resume <agent>` — or they press **Continue** next
+to its name in the menu bar. Another agent can't lift it. `browser-owner holds` lists who waits.
+
 ## A job's tabs
 
 An agent that opens tabs for a job tells its owner when the job begins and ends: `browser-owner job-start <agent>` and

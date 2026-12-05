@@ -16,6 +16,7 @@ results = []
 def check(name, cond, info=""):
     results.append(bool(cond)); print(("✅ " if cond else "❌ ") + name + ("" if cond else f"  — {info}"))
 
+os.environ["RAINBOW_TEST_REMOTE"] = ""         # no remote-desktop session on the test machine, whatever runs there
 os.environ["RAINBOW_TRACK_ROOT"] = "off"      # the guard would register this test runner as an agent's root; one test turns it on
 SAFE_HOME = Path(tempfile.mkdtemp(prefix="rainbow-home-"))
 os.environ["RAINBOW_HOME"] = str(SAFE_HOME)   # a test run never shares a live lock, lease or state file with the real one
@@ -1317,6 +1318,19 @@ hp = fake_home / "Library" / "LaunchAgents" / "com.rainbowomma.heal.plist"
 check("install --with-heal: the heal job, every 30 minutes and at login, with absolute paths",
       r.returncode == 0 and hp.exists() and "~" not in hp.read_text() and f"{fake_home}/bin/browser-owner" in hp.read_text()
       and "<integer>1800</integer>" in hp.read_text(), r.stdout + r.stderr)
+old_job = fake_home / "Library" / "LaunchAgents" / "com.example.old-sweep.plist"
+import plistlib
+old_job.write_bytes(plistlib.dumps({"Label": "com.example.old-sweep", "ProgramArguments": ["/bin/bash", f"{fake_home}/bin/office-owner", "sweep", "--scheduled"]}))
+sp_new = fake_home / "Library" / "LaunchAgents" / "com.rainbowomma.agent-office-sweep.plist"
+sp_was = sp_new.read_bytes() if sp_new.exists() else None
+if sp_was is not None:
+    sp_new.unlink()
+r_dup = subprocess.run(["bash", installer, "--with-sweep", "--with-heal"], capture_output=True, text=True, env=ienv)
+check("install: a job already scheduled under another name (the same tool and command) is kept, and no second one is added; the others still are",
+      r_dup.returncode == 0 and not sp_new.exists() and "com.example.old-sweep" in r_dup.stdout and hp.exists(), r_dup.stdout[-800:] + r_dup.stderr)
+old_job.unlink()
+if sp_was is not None:
+    sp_new.write_bytes(sp_was)
 tray = (HERE.parent / "install" / "make-dock-tray.sh").read_text()
 check("Dock tray: the person's own Chrome closes the group (human.json color, or neutral grey)",
       "human-chrome.sh" in tray and "dock.human_name" in tray and "#B0BEC5" in tray)
@@ -2367,6 +2381,35 @@ for c_ in (ca, cb2):
         c_.__exit__()
     except OSError:
         pass
+# the tab the agent works in is shown, without raising its window over a person's (the broker + the tab-focus extension)
+fb = cbm.Broker(brow, tmp / "focus-home"); sent_b = []; fb.to_browser = lambda m: sent_b.append(m)
+class FakeClient:
+    def __init__(self):
+        self.got, self.open = [], True
+    def send(self, m):
+        self.got.append(m)
+fcl = FakeClient()
+fb._here = (time.time(), True)
+fb.from_client(fcl, {"id": 1, "method": "Target.activateTarget", "params": {"targetId": "T1"}})
+fb.from_client(fcl, {"id": 2, "method": "Page.bringToFront", "params": {}, "sessionId": "S1"})
+fb.from_client(fcl, {"id": 3, "method": "Target.createTarget", "params": {"url": "https://x.example/"}})
+here_sent = list(sent_b); sent_b.clear()
+fb._here = (time.time(), False)
+fb.from_client(fcl, {"id": 4, "method": "Target.activateTarget", "params": {"targetId": "T1"}})
+fb.from_client(fcl, {"id": 5, "method": "Target.createTarget", "params": {"url": "https://x.example/"}})
+away_sent = list(sent_b); sent_b.clear()
+check("broker, a person at the Mac: an agent's activateTarget / bringToFront is answered without reaching Chrome (they raise the window), and a new tab is made in the background",
+      fcl.got[:2] == [{"id": 1, "result": {}}, {"id": 2, "result": {}}]
+      and [m["method"] for m in here_sent] == ["Target.createTarget"] and here_sent[0]["params"] == {"url": "https://x.example/", "background": True}, (fcl.got, here_sent))
+check("broker, nobody at the Mac: both go to Chrome as sent",
+      [m["method"] for m in away_sent] == ["Target.activateTarget", "Target.createTarget"] and "background" not in away_sent[1]["params"], away_sent)
+fb.load_tab_focus()
+ext_dir = tmp / "focus-home" / "extensions" / "tab-focus"
+check("broker: at every start it loads the tab-focus extension over the pipe — a tab that opens or starts work is shown, a closed one gives way to the one worked in before; reloads aren't work",
+      sent_b and sent_b[-1]["method"] == "Extensions.loadUnpacked" and sent_b[-1]["params"]["path"] == str(ext_dir)
+      and sorted(x.name for x in ext_dir.iterdir()) == ["manifest.json", "worker.js"]
+      and json.loads((ext_dir / "manifest.json").read_text())["permissions"] == ["tabs", "webNavigation"]
+      and '"reload"' in (ext_dir / "worker.js").read_text() and "--enable-unsafe-extension-debugging" in cbm.chrome_argv(brow), sent_b)
 preg = json.loads(REG.read_text()); preg["agents"]["alpha"]["cdp"] = "pipe"; preg["agents"]["alpha"].pop("launcher", None); PREG = tmp / "pipe-reg.json"; PREG.write_text(json.dumps(preg))
 pa_ = bo.registry(PREG)["alpha"]
 pipe_cmd = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-pipe --no-first-run"
@@ -2716,6 +2759,16 @@ for idle, locked in ((5.0, False), (600.0, False), (None, None), (5.0, True)):
 rpz.IDLE = rpz.LOCKED = None
 check("presence (#35): recent input → here; none for minutes, or a locked screen → away; can't tell → here (never steal focus on a guess)",
       pz == [True, False, True, False], pz)
+rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: True
+rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --cm", "/usr/bin/ssh x"]
+pz_remote = rpz.presence()
+rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --service"]
+pz_service = rpz.presence()
+rpz.PS = None; rpz.IDLE = lambda: 75.0; rpz.LOCKED = lambda: False
+pz_75 = rpz.presence()
+rpz.IDLE = rpz.LOCKED = None
+check("presence: an open remote-desktop session (RustDesk's connection manager, Screen Sharing) is a person at the Mac, even idle; its background service alone is not; no input for over a minute is away",
+      pz_remote["present"] and "rustdesk --cm" in pz_remote["why"] and not pz_service["present"] and not pz_75["present"], (pz_remote, pz_service, pz_75))
 r_pz = subprocess.run(["bash", str(HERE / "browser-owner"), "presence"], capture_output=True, text=True, env=dict(genv, RAINBOW_TEST_IDLE_S="900"))
 check("browser-owner presence (#35): the same answer for every tool, as JSON", json.loads(r_pz.stdout)["present"] is False, r_pz.stdout)
 fp = FakeTabsCDP({"t0": ("https://docs.example/", 0.0, False)})
@@ -2734,27 +2787,49 @@ check("browser-owner open (#35): nobody at the Mac → the agent's window comes 
       away_open["front"] is True and here_open["front"] is False and fronts == ["alpha"]
       and [m for m, _ in away_calls] == ["Target.createTarget", "Target.activateTarget"] and "background" not in away_calls[0][1]
       and here_calls == [("Target.createTarget", {"url": "https://x.example/", "background": True})], (away_open, here_open, away_calls, here_calls))
-# the front rule a person at the Mac approved: once per job, at its first open; never un-minimize; later opens in the background
-pb.SHARED = tmp / "front-once"; pb.SHARED.mkdir()
-pa_s = dict(pa, state=str(tmp / "front-once.json"))
-pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 111, "before": [], "pending": {}, "kept": []})
-pb.rainbow_presence.IDLE = lambda: 3.0
-fronts.clear()
+# when an agent's window comes forward: never while a person is at the Mac; nobody there — the agent that just acted;
+# a window a person minimized stays down 30 min (only `front`, after asking, brings it sooner)
+pa_s = dict(pa, state=str(tmp / "front-rule.json"))
 def opened_calls():
     return [(m, prm) for m, prm, _ in fp.calls if m in ("Target.createTarget", "Target.activateTarget")]
+fronts.clear(); pb.rainbow_presence.IDLE = lambda: 3.0
 fp.calls.clear(); _, o1 = pb.do_open(pa_s, "https://x.example/1", "alpha"); c1 = opened_calls()
 fp.calls.clear(); _, o2 = pb.do_open(pa_s, "https://x.example/2", "alpha"); c2 = opened_calls()
-pb.rainbow_tabs.save_state(pb.rainbow_tabs.jobs_path(pb.SHARED, "alpha"), {"start": 222, "before": [], "pending": {}, "kept": []})
+check("browser-owner open, a person at the Mac: never forward — every open makes the tab in the background, nothing activated",
+      not o1["front"] and not o2["front"] and fronts == []
+      and c1 == [("Target.createTarget", {"url": "https://x.example/1", "background": True})]
+      and c2 == [("Target.createTarget", {"url": "https://x.example/2", "background": True})], (o1, c1, o2, c2))
+pb.rainbow_presence.IDLE = lambda: 900.0
 real_min = pb.window_minimized; pb.window_minimized = lambda c, tid: True
 fp.calls.clear(); _, o3 = pb.do_open(pa_s, "https://x.example/3", "alpha"); c3 = opened_calls()
-pb.window_minimized = real_min
+st_h = pb.load(pa_s); st_h["minimizedSeenAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 31 * 60)); pb.save(pa_s, st_h)
 fp.calls.clear(); _, o4 = pb.do_open(pa_s, "https://x.example/4", "alpha"); c4 = opened_calls()
-check("browser-owner open, a person at the Mac: the job's first open brings the window to the front once; later opens make the tab in the background",
-      o1["front"] is True and [m for m, _ in c1] == ["Target.createTarget", "Target.activateTarget"] and "background" not in c1[0][1]
-      and o2["front"] is False and c2 == [("Target.createTarget", {"url": "https://x.example/2", "background": True})], (o1, c1, o2, c2))
-check("browser-owner open: a minimized window stays minimized, even at a new job's first open (\"not now\") — the first open after it comes forward",
-      o3["front"] is False and o3.get("minimized") and c3 == [("Target.createTarget", {"url": "https://x.example/3", "background": True})]
-      and o4["front"] is True and fronts == ["alpha", "alpha"], (o3, c3, o4, fronts))
+pb.window_minimized = real_min
+fp.calls.clear(); _, o5 = pb.do_open(pa_s, "https://x.example/5", "alpha"); c5 = opened_calls()
+check("browser-owner open, nobody at the Mac: a window a person minimized stays down for 30 min (the answer says to ask before `front`); after that, and when not minimized, the acting agent comes forward",
+      not o3["front"] and o3.get("minimized") and "front" in o3["why"] and c3 == [("Target.createTarget", {"url": "https://x.example/3", "background": True})]
+      and o4["front"] and [m for m, _ in c4] == ["Target.createTarget", "Target.activateTarget"]
+      and o5["front"] and "minimizedSeenAt" not in pb.load(pa_s) and fronts == ["alpha", "alpha"]
+      and pb.load(pa_s)["workTab"] == o5["targetId"], (o3, c3, o4, c4, o5, fronts))
+class WorkCDP:
+    def __init__(self, ids):
+        self.ids, self.active = ids, []
+    def call(self, m, params=None, sid=None):
+        if m == "Target.getTargets":
+            return {"targetInfos": [{"targetId": i, "url": "https://x.example/", "type": "page"} for i in self.ids]}
+        if m == "Target.activateTarget":
+            self.active.append(params["targetId"])
+        return {}
+    def __enter__(self):
+        return self
+    def __exit__(self, *e):
+        return False
+wb = load("browser-owner.py"); wc = WorkCDP(["t1", "t2", "t3"]); wb.cdp_for = lambda a, timeout=5.0: wc
+wa = {"name": "alpha", "state": str(tmp / "work-tab.json")}
+wb.save(wa, {"workTab": "t2"}); w1 = wb.show_work_tab(wa)
+wb.save(wa, {"workTab": "gone"}); w2 = wb.show_work_tab(wa)
+check("front shows the tab the agent works in (the last one it opened), not the first tab; a tab it closed since is skipped",
+      w1 == "t2" and wc.active == ["t2"] and w2 is None, (w1, w2, wc.active))
 pb.rainbow_presence.IDLE = lambda: 1.0
 sb = load("browser-owner.py"); fronts2, gave = [], []
 sb.do_front = lambda a: fronts2.append(1) or (0, {"status": "front"})
@@ -3120,6 +3195,21 @@ bcdp = ah / ".rainbowomma" / "adapters" / "hermes" / "browser-cdp.bravo.yaml"
 check("install --adapter hermes (#78): browser.cdp_url written per agent with its own port",
       ra_.returncode == 0 and bcdp.exists() and "cdp_url: http://127.0.0.1:9223" in bcdp.read_text() and "browser-cdp.<agent>.yaml for alpha, bravo, charlie" in ra_.stdout,
       ra_.stdout[-500:] + ra_.stderr[-300:])
+ah2 = tmp / "hermes-pipe-home"; (ah2 / "bin").mkdir(parents=True)
+(ah2 / "bin" / "browsers.json").write_text(json.dumps({"agents": {"delta": {"label": "Delta", "port": 9230, "profile": str(ah2 / "p-delta"), "color": "#123456", "cdp": "pipe"}}}))
+ra2 = subprocess.run(["bash", str(HERE.parent / "install.sh"), "--bin", str(ah2 / "bin"), "--adapter", "hermes"], capture_output=True, text=True,
+                     env=dict(os.environ, HOME=str(ah2), RAINBOW_INSTALL_ANY_OS="1", RAINBOW_HOME=str(ah2 / ".rainbowomma")))
+dcdp = ah2 / ".rainbowomma" / "adapters" / "hermes" / "browser-cdp.delta.yaml"
+dtok = ah2 / ".rainbowomma" / "cdp" / "delta" / "token"
+check("install --adapter hermes, a pipe-mode agent: browser.cdp_url is the broker's WebSocket with the agent's token (made 0600), not a plain port",
+      ra2.returncode == 0 and dcdp.exists() and dtok.exists() and (dtok.stat().st_mode & 0o077) == 0
+      and f"cdp_url: ws://127.0.0.1:9230/devtools/browser/{dtok.read_text().strip()}" in dcdp.read_text(), ra2.stdout[-400:] + ra2.stderr[-400:])
+dmod = load("rainbowomma-doctor.py")
+preg_ = {"delta": {"port": 9230, "cdp": "pipe", "hermesConfig": "/x/config.yaml"}}
+fd_http = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: http://127.0.0.1:9230\n")
+fd_ws = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: ws://127.0.0.1:9230/devtools/browser/tok\n")
+check("doctor: a pipe-mode agent whose Hermes points at the plain port is named, with the fix; the broker's WebSocket is fine",
+      fd_http and not fd_http[0]["ok"] and "pipe" in fd_http[0]["what"] and fd_ws and fd_ws[0]["ok"], (fd_http, fd_ws))
 os.environ["RAINBOW_LANG"] = "he"
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
 
@@ -3434,7 +3524,7 @@ hk = tmp / "hook-bin"; hk.mkdir()
 for f_ in ("rainbowomma-session-start", "rainbowomma-session-end"):
     shutil.copy(HERE / f_, hk / f_)
 hk_log = tmp / "hook-calls.txt"
-for f_ in ("browser-owner", "proc-owner"):
+for f_ in ("browser-owner", "proc-owner", "office-owner"):
     (hk / f_).write_text(f"#!/bin/sh\necho \"{f_} $@\" >> {hk_log}\n"); (hk / f_).chmod(0o755)
 hrun = lambda f_, agent: subprocess.run(["bash", str(hk / f_)], input='{"session_id": "s1"}', capture_output=True, text=True,   # noqa: E731
                                         env={k: v for k, v in dict(os.environ, RAINBOW_AGENT=agent).items() if v})
@@ -3442,7 +3532,8 @@ r_s0 = hrun("rainbowomma-session-start", ""); no_agent = hk_log.read_text() if h
 r_s1 = hrun("rainbowomma-session-start", "alpha"); r_e1 = hrun("rainbowomma-session-end", "alpha")
 check("session hooks (#55): start → job-start, end → finish (the browser closes, or stays on its one tab) then reap, as the agent; nothing without an agent name; never block (exit 0)",
       r_s0.returncode == r_s1.returncode == r_e1.returncode == 0 and no_agent == ""
-      and hk_log.read_text().splitlines() == ["browser-owner job-start alpha", "browser-owner finish alpha", "proc-owner reap alpha"], hk_log.read_text())
+      and hk_log.read_text().splitlines() == ["browser-owner job-start alpha", "browser-owner finish alpha", "office-owner done --agent alpha",
+                                              "proc-owner reap alpha"], hk_log.read_text())
 starts = {"claude-code/settings.json": "SessionStart", "factory-droid/hooks.json": "SessionStart", "gemini-cli/settings.json": "SessionStart",
           "copilot/copilot-cli.json": "sessionStart"}
 check("adapters (#55): Claude Code, Factory Droid, Gemini CLI and Copilot CLI run rainbowomma-session-start when a session starts",
@@ -3672,6 +3763,109 @@ fin.cdp_for = lambda a, timeout=5.0: sc3
 s3 = fin.do_finish(sa, "alpha")[1]
 check("finish, stayUp, with a person at the Mac: the stay tab is opened in the background and nothing is activated — their window stays in front",
       s3["status"] == "stays-up" and sc3.created == ["https://portal.example/home"] and sc3.active == [] and sc3.closed == ["j1"], (s3, sc3.active))
+
+# ── office-owner done: an agent's session is over — its documents close (saved ones), never another's or an unsaved one ──
+ao.RUN = osa; state["fail"] = False; ao.PGREP = lambda app: None
+for f in ao.LEASES.glob("*.json"): f.unlink()
+dd_ = tmp / "done-docs"; dd_.mkdir()
+fs_, fu_, fo_ = dd_ / "saved.docx", dd_ / "unsaved.docx", dd_ / "other.docx"
+for f in (fs_, fu_, fo_): f.write_text("x")
+docs["Microsoft Word"] = {}
+ao.cmd_open("delta", str(fs_)); ao.cmd_open("delta", str(fu_)); ao.cmd_open("echo", str(fo_))
+docs["Microsoft Word"] = {str(fs_): True, str(fu_): False, str(fo_): True}
+for f in ao.LEASES.glob("*.json"):
+    d = json.loads(f.read_text()); d["openedAt"] = time.time() - 600; f.write_text(json.dumps(d))
+code, out = ao.cmd_done("delta")
+res = {Path(i["path"]).name: i["result"] for i in out["items"]}
+left = sorted(json.loads(f.read_text())["agent"] + ":" + Path(json.loads(f.read_text())["path"]).name for f in ao.LEASES.glob("*.json"))
+check("office-owner done: the agent's saved document closes, its unsaved one stays open (lease kept, said), another agent's is not touched",
+      code == 0 and res == {"saved.docx": "closed", "unsaved.docx": "unsaved"} and str(fu_) in docs["Microsoft Word"]
+      and str(fo_) in docs["Microsoft Word"] and left == ["delta:unsaved.docx", "echo:other.docx"], (out, left))
+# ── bookmarks: the human's, one-way, into every agent browser at its start (browsers.json "bookmarks": "all") ──
+hb_dir = tmp / "human-bm"; (hb_dir / "Profile 1").mkdir(parents=True)
+(hb_dir / "Local State").write_text(json.dumps({"profile": {"last_used": "Profile 1"}}))
+def bm(guid, name, url):
+    return {"type": "url", "guid": guid, "name": name, "url": url, "id": "9", "date_added": "1"}
+human_bm = {"checksum": "x", "version": 1, "roots": {
+    "bookmark_bar": {"type": "folder", "name": "Bookmarks bar", "guid": "bar", "id": "1", "children": [bm("h1", "Court", "https://court.example/"), bm("h2", "Bank", "https://bank.example/")]},
+    "other": {"type": "folder", "name": "Other", "guid": "oth", "id": "2", "children": []},
+    "synced": {"type": "folder", "name": "Mobile", "guid": "syn", "id": "3", "children": []}}}
+(hb_dir / "Profile 1" / "Bookmarks").write_text(json.dumps(human_bm))
+bma = {"name": "alpha", "label": "Alpha", "profile": str(tmp / "bm-alpha")}
+(Path(bma["profile"]) / "Default").mkdir(parents=True)
+(Path(bma["profile"]) / "Default" / "Bookmarks").write_text(json.dumps({"version": 1, "roots": {
+    "bookmark_bar": {"type": "folder", "name": "b", "children": [bm("a1", "Mine", "https://mine.example/")]},
+    "other": {"type": "folder", "name": "o", "children": []}, "synced": {"type": "folder", "name": "s", "children": []}}}))
+bst = {}
+b1 = bo.sync_bookmarks(bma, bst, hb_dir)
+ab = json.loads((Path(bma["profile"]) / "Default" / "Bookmarks").read_text())
+own_name = bo.t("bo.own_bookmarks", label="Alpha")
+b2 = bo.sync_bookmarks(bma, bst, hb_dir)
+human_bm["roots"]["bookmark_bar"]["children"] = [bm("h1", "Court", "https://court.example/")]
+(hb_dir / "Profile 1" / "Bookmarks").write_text(json.dumps(human_bm))
+b3 = bo.sync_bookmarks(bma, bst, hb_dir)
+ab3 = json.loads((Path(bma["profile"]) / "Default" / "Bookmarks").read_text())
+ids = [n["id"] for r in ab3["roots"].values() for n in [r] + r.get("children", [])]
+check("bookmarks: the human's bar lands in the agent's browser as is, the agent's own bookmark moves to its own folder, the bar is shown; a second start changes nothing",
+      b1["status"] == "synced" and [c["guid"] for c in ab["roots"]["bookmark_bar"]["children"]] == ["h1", "h2"]
+      and [c["name"] for c in ab["roots"]["other"]["children"]] == [own_name] and ab["roots"]["other"]["children"][0]["children"][0]["guid"] == "a1"
+      and json.loads((Path(bma["profile"]) / "Default" / "Preferences").read_text())["bookmark_bar"]["show_on_all_tabs"] is True
+      and "checksum" not in ab and b2["status"] == "unchanged", (b1, b2, ab))
+check("bookmarks: one the human deleted is gone from the agent at the next start; the agent's own stay; ids are unique",
+      [c["guid"] for c in ab3["roots"]["bookmark_bar"]["children"]] == ["h1"] and ab3["roots"]["other"]["children"][0]["children"][0]["guid"] == "a1"
+      and len(ids) == len(set(ids)) and b3["own"] == 1, (b3, ab3))
+check("bookmarks: off unless browsers.json says \"bookmarks\": \"all\"; an unreadable source changes nothing",
+      bo.bookmarks_mode(REG) == "none" and bo.sync_bookmarks(bma, {}, tmp / "no-such-chrome")["status"] == "skipped")
+# ── a held agent: the person clicked in its browser, or it asked / is stuck — it waits until they say go on ──
+rh = load("rainbow_hold.py")
+rh.CLICK = lambda: (3.0, 4242)
+iv = (rh.intervened([4242], 10.0), rh.intervened([4242], 1.0), rh.intervened([999], 10.0))
+rh.CLICK = lambda: (None, None)
+iv_none = rh.intervened([4242], 10.0)
+check("hold: a click in the agent's Chrome since its last command is the person stepping in; one before it, in another app, or unreadable is not",
+      iv == (True, False, False) and iv_none is False, iv)
+rh.hold("alpha", "intervened", "clicked", by="click")
+g1 = rh.get("alpha"); r1 = rh.refusal("alpha", g1); lifted = rh.resume("alpha")
+check("hold: held until resume — what it is told says to ask in its chat, remind, then `browser-owner resume`",
+      g1["state"] == "intervened" and "chat" in r1 and "remind" in r1 and "browser-owner resume alpha" in r1 and lifted["state"] == "intervened"
+      and rh.get("alpha") is None, (g1, r1))
+site = "portal-hold.example"
+rc0 = rh.recovery(site); rc1 = rh.record_recovery(site, "reload", True)
+rc2 = rh.record_recovery(site, "reload", False); rc3 = rh.record_recovery(site, "reload", False); rc4 = rh.record_recovery(site, "reload", False)
+check("stuck pages: the first time the person is asked; a fix that worked is the site's for every agent and tried silently; the person hears only after the third failed try",
+      rc0["askPerson"] and rc0["fix"] is None and rc1["fix"] == "reload" and not rc1["askPerson"] and not rc2["askPerson"] and not rc3["askPerson"]
+      and rc4["askPerson"] and rc4["tries"] == 3, (rc0, rc1, rc4))
+hb_ = cbm.Broker(brow, tmp / "hold-home"); hsent = []; hb_.to_browser = lambda m: hsent.append(m)
+class FakeProc:
+    pid = 4242
+hb_.proc = FakeProc(); hb_.last_cmd = time.time() - 30; hb_._here = (time.time(), False)
+cbm.rainbow_hold.CLICK = lambda: (5.0, 4242)
+hcl = FakeClient()
+hb_.from_client(hcl, {"id": 1, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
+hb_.from_client(hcl, {"id": 2, "method": "Target.getTargets", "params": {}})
+held_first = list(hcl.got); sent_first = [m["method"] for m in hsent]
+cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (500.0, 4242); hb_.click_checked = 0
+hb_.from_client(hcl, {"id": 3, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
+check("broker: after the person clicked in the agent's Chrome, its next command that works the page is refused with what to do (reads still go through); once resumed it goes on",
+      held_first and held_first[0]["id"] == 1 and "error" in held_first[0] and "browser-owner resume alpha" in held_first[0]["error"]["message"]
+      and sent_first == ["Target.getTargets"] and [m["method"] for m in hsent][-1] == "Page.navigate", (held_first, hsent))
+cbm.rainbow_hold.CLICK = None
+henv = dict(genv, RAINBOW_AGENT="alpha")
+def bo_cli(*args, env=None):
+    r = subprocess.run([sys.executable, "-I", str(HERE / "browser-owner.py"), *args], capture_output=True, text=True, env=env or genv, timeout=30)
+    return r.returncode, json.loads(r.stdout.strip().splitlines()[-1])
+c_ask = bo_cli("ask", "alpha", "--why", "may I pay the invoice?", env=henv)
+c_peer = bo_cli("resume", "alpha", env=dict(genv, RAINBOW_AGENT="bravo"))
+c_holds = bo_cli("holds")
+c_res = bo_cli("resume", "alpha", "--by", "human")
+check("browser-owner ask / resume: the agent marks itself waiting (the menu bar lists it); another agent can't lift it; its person can",
+      c_ask[1]["status"] == "held" and c_ask[1]["state"] == "needs-permission" and c_peer[0] == 2
+      and c_holds[1]["holds"]["alpha"]["why"] == "may I pay the invoice?" and c_res[1] == {"status": "resumed", "was": "needs-permission"}, (c_ask, c_peer, c_holds, c_res))
+hmb = load("rainbowomma-menubar.py")
+mt = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None,
+              {"alpha": {"state": "stuck", "why": "the page keeps loading"}})
+check("menu bar: a waiting agent shows why, and a Continue that resumes it as the person",
+      hmb.t("mb.held_stuck") in mt and "the page keeps loading" in mt and "param1=resume param2=alpha param3=--by param4=human" in mt, mt)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

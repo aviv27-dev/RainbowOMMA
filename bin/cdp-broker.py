@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +37,16 @@ try:
     import rainbow_presence  # noqa: E402
 except Exception:                # an activity stamp is never a reason for the broker not to run
     rainbow_presence = None
+try:
+    import rainbow_tabfocus  # noqa: E402
+except Exception:
+    rainbow_tabfocus = None
+try:
+    import rainbow_hold  # noqa: E402
+except Exception:
+    rainbow_hold = None
+CLICK_CHECK_EVERY_S = 2.0
+RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
 MAX_MSG = 32 * 1024 * 1024
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LOCAL_PATH = "/devtools/browser/rainbowomma"
@@ -98,6 +109,8 @@ class Broker:
         self.ids, self.mu = itertools.count(1), threading.Lock()
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
+        self._here = (0.0, True)
+        self.last_cmd, self.click_checked = time.time(), 0.0
 
     # ── Chrome ──
     def start_chrome(self):
@@ -160,9 +173,63 @@ class Broker:
             if c.open:
                 c.send(msg)
 
+    def person_here(self):
+        """is a person at the Mac (rainbow_presence) — asked at most every 5 s"""
+        now = time.time()
+        if now - self._here[0] > 5:
+            try:
+                self._here = (now, bool(rainbow_presence.presence()["present"])) if rainbow_presence else (now, False)
+            except Exception:
+                self._here = (now, True)
+        return self._here[1]
+
+    def held(self, method):
+        """the agent must wait for its person (rainbow_hold) → what it is told, else None. A command that is the agent
+        working (not a read or setup) after the person clicked in this Chrome since the agent last acted holds it."""
+        if not rainbow_hold or not (rainbow_presence and rainbow_presence.counts_as_activity(method)):
+            return None
+        name, now = self.a["name"], time.time()
+        h = rainbow_hold.get(name)
+        if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
+            self.click_checked = now
+            try:
+                if rainbow_hold.intervened([self.proc.pid], now - self.last_cmd):
+                    h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
+                    try:
+                        import rainbow_receipts
+                        rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
+                    except Exception:
+                        pass
+            except Exception:
+                h = None
+        if h:
+            return rainbow_hold.refusal(name, h)
+        self.last_cmd = now
+        return None
+
+    def load_tab_focus(self):
+        """the tab-focus extension into this Chrome (rainbow_tabfocus): the tab the agent works in is the one shown, with no
+        window raised. Its answer is RainbowOMMA's own (no client waits for it)."""
+        if not rainbow_tabfocus:
+            return
+        try:
+            folder = rainbow_tabfocus.write(self.shared / "extensions" / "tab-focus")
+            self.to_browser({"id": next(self.ids), "method": "Extensions.loadUnpacked", "params": {"path": str(folder)}})
+        except Exception:
+            pass
+
     def from_client(self, c, msg):
         if not isinstance(msg, dict) or "id" not in msg or not isinstance(msg.get("method"), str):
             return
+        held = self.held(msg["method"])
+        if held:
+            c.send({"id": msg["id"], "error": {"code": -32000, "message": held}})
+            return
+        if msg["method"] in RAISES and self.person_here():   # a person at the Mac: never raise this window over theirs —
+            c.send({"id": msg["id"], "result": {}})           # the tab-focus extension shows the tab without that
+            return
+        if msg["method"] == "Target.createTarget" and self.person_here():
+            msg = {**msg, "params": {**(msg.get("params") or {}), "background": True}}
         gid = next(self.ids)
         with self.mu:
             self.pending[gid] = (c, msg["id"])
@@ -279,6 +346,7 @@ def chrome_argv(a):
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
             "--disable-features=OptimizationGuideOnDeviceModel", "--no-first-run", "--no-default-browser-check",
             *([] if a.get("restoreTabs") == "none" else ["--restore-last-session"]), "--hide-crash-restore-bubble",
+            "--enable-unsafe-extension-debugging",          # the tab-focus extension loads over the pipe (Extensions.loadUnpacked)
             f"--window-name={a['label']}-CDP"]
 
 
@@ -300,6 +368,7 @@ def run(a, shared):
     tcp.listen(16)
     b = Broker(a, shared)
     b.start_chrome()
+    b.load_tab_focus()
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
     threading.Thread(target=b.serve, args=(tcp, False), daemon=True).start()
     try:

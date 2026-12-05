@@ -24,6 +24,25 @@ the tab in front is always the one the agent is working in. An agent that keeps 
 - Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
 
 ### Added
+- `office-owner done --agent NAME`: an agent's session is over. Every document it leased closes if it is saved (an
+  unsaved one stays open and is said), and an app office-owner launched quits once nothing is open in it, without the
+  10-minute wait. The session-end hook and the Hermes plugin run it right after `browser-owner finish`. A document or app
+  the human opened is never touched.
+- `"bookmarks": "all"` in `browsers.json`: every agent browser gets the human's bookmarks at each start, the bar shown,
+  with no sign-in there. It is one-way: one the human deleted is gone there too, and what the agent bookmarked itself is
+  kept in a folder of its own. The source is the human's own Chrome profile. The default, `"none"`, leaves them alone.
+- Waiting for the person (`bin/rainbow_hold.py`). If the person clicks in an agent's browser, its next command that
+  works the page is refused (cdp-broker, `browser-owner open`) until they say go on. The agent asks in its own chat,
+  reminds them, then runs `browser-owner resume`; the person can also press Continue in the menu bar. Only a click counts:
+  macOS's own last-mouse-down clock, which CDP input never moves. `browser-owner ask` / `stuck` mark it waiting for
+  permission or stuck; `holds` lists who waits. `browser-owner recovery SITE` remembers, for every agent, what got past a
+  stuck page there: a fix that worked is tried without asking, and the person hears only after the third failed try.
+- The tab an agent works in is the one its window shows, and showing it never raises the window (pipe mode,
+  `"cdp": "pipe"`). cdp-broker loads a small extension into the agent's Chrome at each start (`bin/rainbow_tabfocus.py`).
+  A tab that opens is shown; a tab where a page starts work (a navigation, not a keep-alive reload) is shown; when the
+  shown tab closes, the tab worked in before it comes back, not Chrome's neighbour. While a person is at the Mac, the
+  broker answers an agent's `Target.activateTarget` / `Page.bringToFront` itself (both raise the window on macOS) and
+  makes its new tabs in the background, so Hermes's own browser tools follow the rule too.
 - `keepTabs` in `browsers.json`: tabs that stay open, for a session a person must enter again with a smart card and
   PIN. Set it at the top level for every agent, or in an agent's row for that agent only: `match` is a host pattern, or
   an address pattern with `://`, and `keep` (default 1) is how many tabs stay. Nothing closes or reloads them: not a
@@ -35,10 +54,17 @@ the tab in front is always the one the agent is working in. An agent that keeps 
   the human is at the Mac. (#55)
 
 ### Changed
-- When an agent's window comes forward, with a person at the Mac: once per job, at its first `browser-owner open` (the
-  job is the session's `job-start`, else the browser's last start); every later open makes the tab in the background and
-  activates nothing; a window the person minimized stays minimized (not even a new job's first open restores it, nor
-  `finish` for a `stayUp` agent). `browser-owner front` still raises it, minimized or not. Nobody at the Mac: as before.
+- `install.sh --adapter hermes` writes a pipe-mode agent's `browser.cdp_url` as the broker's WebSocket with its token,
+  making the token if needed. Before, it wrote the plain port, which a pipe-mode browser doesn't answer.
+  `rainbowomma-doctor` names a pipe-mode agent whose Hermes still points at the plain port. The README says how to move
+  an agent to pipe mode.
+- When an agent's window comes forward. A person is at the Mac while a remote-desktop session is open (`presence.remote`
+  in `browsers.json`: by default RustDesk's connection manager and macOS Screen Sharing), or else with input in the last
+  minute (`presence.idleSeconds`, default 60; it was 120). While a person is there, no agent window comes forward by
+  itself: every `browser-owner open` makes its tab in the background and activates nothing (this replaces the
+  once-per-job front). Nobody there: the agent that just acted comes forward. A window a person minimized stays down for
+  30 minutes, even then; `open` says so, and the agent asks in its chat before `browser-owner front`. `front` shows the
+  tab the agent last opened, not the first tab.
 - An agent's browser is off unless it's working. The session-end hook (and the Hermes plugin) runs the new
   `browser-owner finish AGENT`, which closes the whole browser, and `restoreTabs` now defaults to `none`, so the next
   start opens a fresh window. Abandoned tabs are no longer in front, ahead of the tabs the agent is working in. It never
@@ -54,6 +80,9 @@ the tab in front is always the one the agent is working in. An agent that keeps 
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `install.sh --with-sweep` / `--with-heal` / `--with-tab-sweep` added a second job next to one an older install had
+  scheduled under another name, so the same work ran twice. A job whose command already runs that tool for that work
+  is now kept, and the installer says so.
 - `browser-owner open` raised the agent's window over the one a person at the Mac was watching, every time it opened
   a tab: creating and activating a tab bring a Chrome window forward on macOS, and only the explicit "to the front" step
   checked whether someone was there. With a person at the Mac the tab now opens in the background
