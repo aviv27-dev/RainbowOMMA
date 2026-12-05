@@ -26,6 +26,8 @@ you into every agent's browser, and an agent's Office documents close with its s
 - Reaching the Mac some other way than RustDesk or Screen Sharing: list your tool's process under `"presence": {"remote":
   [...]}`, or an idle remote session will count as nobody there.
 - Want your bookmarks in the agents' browsers: `"bookmarks": "all"` at the top of `browsers.json`.
+- The menu bar item (with Continue for an agent that waits) needs SwiftBar: `brew install --cask swiftbar`, then
+  `install.sh --with-menubar` and choose the plugin folder it names in SwiftBar.
 - Hermes Agent, only if you use the RainbowOMMA plugin (not the `rainbowomma-session-start` / `-end` hooks): restart it,
   so the plugin's new session start and end load. With the hooks, the new `finish` runs as soon as the tools are installed.
 - Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
