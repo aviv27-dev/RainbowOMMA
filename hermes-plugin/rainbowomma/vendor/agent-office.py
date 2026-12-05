@@ -850,8 +850,10 @@ def cmd_xlsx(agent, src, out=None, pdf=None, force=False):
                 pass
 
 
-def idle_quit(dry=False):
-    """quit an app ONLY if the owner launched it (the same process), idle ≥ 10 min, no lease or conversion on it, no documents"""
+def idle_quit(dry=False, idle_s=None):
+    """quit an app ONLY if the owner launched it (the same process), idle ≥ 10 min (idle_s: `done` passes 0 — the session
+    that used it is over), no lease or conversion on it, no documents"""
+    idle_s = IDLE_QUIT_S if idle_s is None else idle_s
     out, st = [], apps_state()
     for app, rec in list(st.items()):
         if app not in APPS or not isinstance(rec, dict):
@@ -870,7 +872,7 @@ def idle_quit(dry=False):
                 st[app] = {"launchedBy": "human", "seenAt": time.time(), "pid": pid}
                 continue
             rec["pid"] = pid
-        if time.time() - float(rec.get("lastActivity") or 0) < IDLE_QUIT_S:
+        if time.time() - float(rec.get("lastActivity") or 0) < idle_s:
             continue
         if inflight_for(app) or any(d["app"] == app for d in leases()):
             continue
@@ -924,6 +926,24 @@ def cmd_sweep(max_age_h=3.0, dry=False):
     return 0, {"status": "swept", "items": report, "apps": apps}
 
 
+def cmd_done(agent):
+    """an agent's session is over: every document it leased closes — a saved one; an unsaved one is left open and said
+    (never anyone's work lost) — and an app office-owner launched quits once nothing is open in it, without the 10-minute
+    wait. A document the human opened, or an app they started, is never touched."""
+    report = []
+    for d in [x for x in leases() if x.get("agent") == agent]:
+        d = reread(d)
+        if not d:
+            continue
+        res = _close_lease(d, "session end")
+        if res in ("unsaved", "unknown", "ambiguous") and not d.get("warned"):
+            d["warned"] = time.time()
+            write_lease(d)
+            log(f"left open at session end — {res}: {d['agent']} {d['app']} {d['path']}")
+        report.append({"path": d["path"], "app": d["app"], "result": res})
+    return 0, {"status": "done", "items": report, "apps": idle_quit(idle_s=0)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="agent-office")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -934,6 +954,8 @@ def main(argv=None):
     s = sub.add_parser("sweep"); s.add_argument("--max-age-h", type=float, default=3.0); s.add_argument("--dry-run", action="store_true")
     s.add_argument("--scheduled", action="store_true", help="the launchd run: print only what changed (stamped), rotate the logs")
     sub.add_parser("list")
+    dn = sub.add_parser("done", help="an agent's session is over: its documents close, apps the owner launched quit")
+    dn.add_argument("--agent", required=True)
     x = sub.add_parser("xlsx"); x.add_argument("--agent", required=True); x.add_argument("--out"); x.add_argument("--pdf")
     x.add_argument("--force", action="store_true"); x.add_argument("file")
     pd = sub.add_parser("pdf"); pd.add_argument("--agent", required=True); pd.add_argument("--out"); pd.add_argument("--force", action="store_true"); pd.add_argument("file")
@@ -967,6 +989,8 @@ def main(argv=None):
                 code, out = cmd_renew(a.agent.strip().lower(), a.file)
             elif a.cmd == "sweep":
                 code, out = cmd_sweep(a.max_age_h, a.dry_run)
+            elif a.cmd == "done":
+                code, out = cmd_done(a.agent.strip().lower())
             else:
                 code, out = 0, {"leases": [{k: v for k, v in d.items() if k != "_file"} for d in leases()]}
     except Exception as exc:
@@ -974,6 +998,10 @@ def main(argv=None):
     if a.cmd in ("open", "close"):
         rainbow_receipts.write("office-owner", a.cmd, a.agent.strip().lower(), a.agent.strip().lower(), out.get("status"),
                                file=a.file, why=out.get("why"))
+    elif a.cmd == "done":
+        for x in out.get("items", []) + out.get("apps", []):
+            rainbow_receipts.write("office-owner", "done", a.agent.strip().lower(), a.agent.strip().lower(), x.get("result"),
+                                   file=x.get("path"), app=x.get("app"))
     elif a.cmd == "sweep" and not a.dry_run:
         for x in out.get("items", []) + out.get("apps", []):
             if x.get("result") in ("closed", "quit", "dropped"):
