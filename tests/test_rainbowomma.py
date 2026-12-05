@@ -3867,5 +3867,28 @@ mt = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status"
 check("menu bar: a waiting agent shows why, and a Continue that resumes it as the person",
       hmb.t("mb.held_stuck") in mt and "the page keeps loading" in mt and "param1=resume param2=alpha param3=--by param4=human" in mt, mt)
 
+# a Chrome signed in to Google keeps its bookmarks in AccountBookmarks — with no Bookmarks file, or beside one
+ac_dir = tmp / "human-account-bm"; (ac_dir / "Default").mkdir(parents=True)
+(ac_dir / "Local State").write_text(json.dumps({"profile": {"last_used": ""}}))
+def acc(bar):
+    return {"version": 1, "roots": {"bookmark_bar": {"type": "folder", "name": "bar", "children": bar},
+                                    "other": {"type": "folder", "name": "o", "children": []}, "synced": {"type": "folder", "name": "s", "children": []}}}
+(ac_dir / "Default" / "AccountBookmarks").write_text(json.dumps(acc([bm("s1", "Synced", "https://synced.example/")])))
+aca = {"name": "alpha", "label": "Alpha", "profile": str(tmp / "bm-acc-alpha")}
+r_acc = bo.sync_bookmarks(aca, {}, ac_dir)
+bar_acc = [c["guid"] for c in json.loads((Path(aca["profile"]) / "Default" / "Bookmarks").read_text())["roots"]["bookmark_bar"]["children"]]
+(ac_dir / "Default" / "Bookmarks").write_text(json.dumps(acc([bm("l1", "Local", "https://local.example/"), bm("s1", "Synced", "https://synced.example/")])))
+r_both = bo.sync_bookmarks(aca, {}, ac_dir)
+bar_both = [c["guid"] for c in json.loads((Path(aca["profile"]) / "Default" / "Bookmarks").read_text())["roots"]["bookmark_bar"]["children"]]
+check("bookmarks: a Chrome signed in to Google (AccountBookmarks, no Bookmarks file) is copied too; with both, the local ones first, then the account's not already there",
+      r_acc["status"] == "synced" and bar_acc == ["s1"] and r_both["status"] == "synced" and bar_both == ["l1", "s1"], (r_acc, bar_acc, r_both, bar_both))
+
+dj = load("rainbowomma-doctor.py"); djl = tmp / "doctor-la"; djl.mkdir()
+import plistlib as _pl
+(djl / "com.example.old-heal.plist").write_bytes(_pl.dumps({"Label": "com.example.old-heal", "ProgramArguments": ["/bin/bash", "/x/bin/browser-owner", "heal", "--scheduled"]}))
+check("doctor: a job running the same work under another name counts as there (named), like install.sh; a missing one is still missing",
+      dj.job_scheduled(djl, "com.rainbowomma.heal") == "com.example.old-heal" and dj.job_scheduled(djl, "com.rainbowomma.agent-office-sweep") is False,
+      (dj.job_scheduled(djl, "com.rainbowomma.heal"),))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
