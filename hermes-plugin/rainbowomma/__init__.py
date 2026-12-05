@@ -28,7 +28,11 @@ PROMPT = (
     "with rainbow_lease_port for every server you start. Stop only your own processes, with rainbow_stop_process. "
     "Open Word/Excel/PDF documents with rainbow_open_document, save with rainbow_save_document and close them with "
     "rainbow_close_document when you are done; convert to PDF with rainbow_convert_to_pdf. Take the screen (rainbow_take_screen) before driving the "
-    "foreground and give it back. When a rainbow_* tool or the guard answers refused, that is final: ask the human."
+    "foreground and give it back. When a rainbow_* tool or the guard answers refused, that is final: ask the human. "
+    "When your browser answers that your person clicked in it, or you need their permission, or you are stuck: stop, ask "
+    "them in this chat, remind them while you wait, and only after they say go on run `browser-owner resume {me}`. For "
+    "a stuck page ask `browser-owner recovery <site>` first: a fix that worked before (a reload, signing in again) is "
+    "tried without asking; tell them only if it hasn't worked by the third try, and record each try with --worked / --failed."
 )
 
 

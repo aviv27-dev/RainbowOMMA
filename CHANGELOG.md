@@ -12,6 +12,12 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
 `"restoreTabs": "lastJob"`.
 
 ### Added
+- Waiting for the person (`bin/rainbow_hold.py`). If the person clicks in an agent's browser, its next command that
+  works the page is refused (cdp-broker, `browser-owner open`) until they say go on. The agent asks in its own chat,
+  reminds them, then runs `browser-owner resume`; the person can also press Continue in the menu bar. Only a click counts:
+  macOS's own last-mouse-down clock, which CDP input never moves. `browser-owner ask` / `stuck` mark it waiting for
+  permission or stuck; `holds` lists who waits. `browser-owner recovery SITE` remembers, for every agent, what got past a
+  stuck page there: a fix that worked is tried without asking, and the person hears only after the third failed try.
 - The tab an agent works in is the one its window shows, and showing it never raises the window (pipe mode,
   `"cdp": "pipe"`). cdp-broker loads a small extension into the agent's Chrome at each start (`bin/rainbow_tabfocus.py`).
   A tab that opens is shown; a tab where a page starts work (a navigation, not a keep-alive reload) is shown; when the

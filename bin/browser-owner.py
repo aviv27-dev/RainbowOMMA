@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script
 import rainbow_receipts  # noqa: E402
 import rainbow_presence  # noqa: E402
 import rainbow_tabs  # noqa: E402
+import rainbow_hold  # noqa: E402
 from rainbow_i18n import direction, t  # noqa: E402
 import rainbow_next  # noqa: E402
 
@@ -1076,6 +1077,9 @@ def do_open(a, url, by):
         u = None
     if not u or u.scheme not in ("http", "https") or not u.hostname:
         return 2, {"status": "refused", "why": "only an http(s) address opens in an agent's browser"}
+    h = rainbow_hold.get(a["name"]) if by != "human" else None
+    if h:
+        return 2, {"status": "held", "state": h["state"], "why": rainbow_hold.refusal(a["name"], h)}
     sites = auth_sites()
     if sites:
         ao = _auth_owner()
@@ -1959,9 +1963,13 @@ def tabs(reg, only=None, apply=None, scheduled=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
-                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence"])
+                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
+                                    "ask", "stuck", "resume", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
+    ap.add_argument("--why", default="", help="ask / stuck: what the agent needs from its person, in a line")
+    ap.add_argument("--worked", help="recovery SITE --worked FIX: that fix (reload, relogin …) got the agent past the page")
+    ap.add_argument("--failed", help="recovery SITE --failed FIX: that fix didn't")
     ap.add_argument("--grace", type=float, default=rainbow_tabs.JOB_GRACE_S, help="job-end: seconds before unkept tabs close by themselves")
     ap.add_argument("--by", default="agent", help="human | keepalive | host | <agent name>")
     ap.add_argument("--allow-reopen", action="store_true", help="stop: the human closes it now, the agents may open it again")
@@ -2053,6 +2061,17 @@ def main(argv=None):
         except Exception as exc:
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
+    if a.cmd == "holds":                                          # who waits for their person (the menu bar reads this)
+        print(rainbow_next.dumps({"holds": rainbow_hold.holds()}, ensure_ascii=False))
+        return 0
+    if a.cmd == "recovery":                                       # what fixed a stuck page on that site, for every agent
+        site = (a.agent or "").strip().lower()
+        if not site:
+            print(rainbow_next.dumps({"status": "failed", "why": "recovery SITE [--worked FIX | --failed FIX]"}))
+            return 1
+        out = rainbow_hold.record_recovery(site, a.worked or a.failed, bool(a.worked)) if (a.worked or a.failed) else rainbow_hold.recovery(site)
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd == "update" and (a.agent or "").strip().lower() == "all":    # the one button — the human's only
         if a.by.strip().lower() != "human":
             print(rainbow_next.dumps({"status": "refused", "why": t("bo.update_all_human")}, ensure_ascii=False))
@@ -2068,7 +2087,8 @@ def main(argv=None):
         print(rainbow_next.dumps({"status": "failed", "why": t("bo.unknown_agent", agent=repr(a.agent), names=", ".join(reg))}, ensure_ascii=False))
         return 1
     if a.cmd == "status":
-        out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0)
+        out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
+                                                                                    if rainbow_hold.get(ag["name"]) else {}))
         if out.get("status") == "up" and ag.get("idleMinutes") and not ag.get("managedBy"):
             try:                                 # the idle clock heal goes by: when it last worked here, and what that was
                 at, what = activity(ag, load(ag))
@@ -2104,6 +2124,19 @@ def main(argv=None):
             rainbow_receipts.write("browser-owner", "job-close", ag["name"], "job-start", "closed", tabs=len(out["closedFromLastJob"]))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
+    if a.cmd in ("ask", "stuck", "resume"):  # waiting for its person (rainbow_hold): the agent itself, or the person
+        if me and me != ag["name"]:
+            print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}, ensure_ascii=False))
+            return 2
+        if a.cmd == "resume":
+            was = rainbow_hold.resume(ag["name"])
+            out = {"status": "resumed" if was else "not-held", **({"was": was["state"]} if was else {})}
+        else:
+            h = rainbow_hold.hold(ag["name"], "needs-permission" if a.cmd == "ask" else "stuck", a.why, by=a.by)
+            out = {"status": "held", "state": h["state"], "next": t("bo.held_next", agent=ag["name"])}
+        rainbow_receipts.write("browser-owner", a.cmd, ag["name"], a.by, out["status"], why=a.why or None)
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd == "finish":                    # a session ended: off by default, or stayUp on its one tab
         if me and me != ag["name"]:
             code, out = 2, {"status": "refused", "why": t("bo.idle_not_yours", by=me, label=ag["label"])}
