@@ -3729,6 +3729,41 @@ left = sorted(json.loads(f.read_text())["agent"] + ":" + Path(json.loads(f.read_
 check("office-owner done: the agent's saved document closes, its unsaved one stays open (lease kept, said), another agent's is not touched",
       code == 0 and res == {"saved.docx": "closed", "unsaved.docx": "unsaved"} and str(fu_) in docs["Microsoft Word"]
       and str(fo_) in docs["Microsoft Word"] and left == ["delta:unsaved.docx", "echo:other.docx"], (out, left))
+# ── bookmarks: the human's, one-way, into every agent browser at its start (browsers.json "bookmarks": "all") ──
+hb_dir = tmp / "human-bm"; (hb_dir / "Profile 1").mkdir(parents=True)
+(hb_dir / "Local State").write_text(json.dumps({"profile": {"last_used": "Profile 1"}}))
+def bm(guid, name, url):
+    return {"type": "url", "guid": guid, "name": name, "url": url, "id": "9", "date_added": "1"}
+human_bm = {"checksum": "x", "version": 1, "roots": {
+    "bookmark_bar": {"type": "folder", "name": "Bookmarks bar", "guid": "bar", "id": "1", "children": [bm("h1", "Court", "https://court.example/"), bm("h2", "Bank", "https://bank.example/")]},
+    "other": {"type": "folder", "name": "Other", "guid": "oth", "id": "2", "children": []},
+    "synced": {"type": "folder", "name": "Mobile", "guid": "syn", "id": "3", "children": []}}}
+(hb_dir / "Profile 1" / "Bookmarks").write_text(json.dumps(human_bm))
+bma = {"name": "alpha", "label": "Alpha", "profile": str(tmp / "bm-alpha")}
+(Path(bma["profile"]) / "Default").mkdir(parents=True)
+(Path(bma["profile"]) / "Default" / "Bookmarks").write_text(json.dumps({"version": 1, "roots": {
+    "bookmark_bar": {"type": "folder", "name": "b", "children": [bm("a1", "Mine", "https://mine.example/")]},
+    "other": {"type": "folder", "name": "o", "children": []}, "synced": {"type": "folder", "name": "s", "children": []}}}))
+bst = {}
+b1 = bo.sync_bookmarks(bma, bst, hb_dir)
+ab = json.loads((Path(bma["profile"]) / "Default" / "Bookmarks").read_text())
+own_name = bo.t("bo.own_bookmarks", label="Alpha")
+b2 = bo.sync_bookmarks(bma, bst, hb_dir)
+human_bm["roots"]["bookmark_bar"]["children"] = [bm("h1", "Court", "https://court.example/")]
+(hb_dir / "Profile 1" / "Bookmarks").write_text(json.dumps(human_bm))
+b3 = bo.sync_bookmarks(bma, bst, hb_dir)
+ab3 = json.loads((Path(bma["profile"]) / "Default" / "Bookmarks").read_text())
+ids = [n["id"] for r in ab3["roots"].values() for n in [r] + r.get("children", [])]
+check("bookmarks: the human's bar lands in the agent's browser as is, the agent's own bookmark moves to its own folder, the bar is shown; a second start changes nothing",
+      b1["status"] == "synced" and [c["guid"] for c in ab["roots"]["bookmark_bar"]["children"]] == ["h1", "h2"]
+      and [c["name"] for c in ab["roots"]["other"]["children"]] == [own_name] and ab["roots"]["other"]["children"][0]["children"][0]["guid"] == "a1"
+      and json.loads((Path(bma["profile"]) / "Default" / "Preferences").read_text())["bookmark_bar"]["show_on_all_tabs"] is True
+      and "checksum" not in ab and b2["status"] == "unchanged", (b1, b2, ab))
+check("bookmarks: one the human deleted is gone from the agent at the next start; the agent's own stay; ids are unique",
+      [c["guid"] for c in ab3["roots"]["bookmark_bar"]["children"]] == ["h1"] and ab3["roots"]["other"]["children"][0]["children"][0]["guid"] == "a1"
+      and len(ids) == len(set(ids)) and b3["own"] == 1, (b3, ab3))
+check("bookmarks: off unless browsers.json says \"bookmarks\": \"all\"; an unreadable source changes nothing",
+      bo.bookmarks_mode(REG) == "none" and bo.sync_bookmarks(bma, {}, tmp / "no-such-chrome")["status"] == "skipped")
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

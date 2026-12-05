@@ -16,6 +16,9 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   unsaved one stays open and is said), and an app office-owner launched quits once nothing is open in it, without the
   10-minute wait. The session-end hook and the Hermes plugin run it right after `browser-owner finish`. A document or app
   the human opened is never touched.
+- `"bookmarks": "all"` in `browsers.json`: every agent browser gets the human's bookmarks at each start, the bar shown,
+  with no sign-in there. It is one-way: one the human deleted is gone there too, and what the agent bookmarked itself is
+  kept in a folder of its own. The source is the human's own Chrome profile. The default, `"none"`, leaves them alone.
 - `keepTabs` in `browsers.json`: tabs that stay open, for a session a person must enter again with a smart card and
   PIN. Set it at the top level for every agent, or in an agent's row for that agent only: `match` is a host pattern, or
   an address pattern with `://`, and `keep` (default 1) is how many tabs stay. Nothing closes or reloads them: not a
