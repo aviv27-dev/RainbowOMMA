@@ -199,6 +199,10 @@ is how many of its tabs stay (the most recently used first). Nothing closes or r
 the tidy pass, not the sweep.
 
 ### 🔐 No open DevTools port (optional: `"cdp": "pipe"`)
+In this mode the broker also keeps the tab the agent works in shown — a small extension it loads selects that tab
+from inside Chrome, so the window is never raised for it — and, while you are at the Mac, it holds back the agent's
+own "bring to front" commands and opens its new tabs in the background, whatever browser tool the agent uses.
+
 Chrome's DevTools port answers any program on the Mac that connects to it. Give an agent `"cdp": "pipe"` in
 `browsers.json` and its Chrome starts with `--remote-debugging-pipe` behind `cdp-broker`, the only one holding the pipe:
 RainbowOMMA's tools reach it through a socket only you can open (`$RAINBOW_HOME/cdp/<agent>/`), and its MCP server

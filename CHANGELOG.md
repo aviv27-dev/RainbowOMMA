@@ -12,6 +12,12 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
 `"restoreTabs": "lastJob"`.
 
 ### Added
+- The tab an agent works in is the one its window shows, and showing it never raises the window (pipe mode,
+  `"cdp": "pipe"`). cdp-broker loads a small extension into the agent's Chrome at each start (`bin/rainbow_tabfocus.py`).
+  A tab that opens is shown; a tab where a page starts work (a navigation, not a keep-alive reload) is shown; when the
+  shown tab closes, the tab worked in before it comes back, not Chrome's neighbour. While a person is at the Mac, the
+  broker answers an agent's `Target.activateTarget` / `Page.bringToFront` itself (both raise the window on macOS) and
+  makes its new tabs in the background, so Hermes's own browser tools follow the rule too.
 - `keepTabs` in `browsers.json`: tabs that stay open, for a session a person must enter again with a smart card and
   PIN. Set it at the top level for every agent, or in an agent's row for that agent only: `match` is a host pattern, or
   an address pattern with `://`, and `keep` (default 1) is how many tabs stay. Nothing closes or reloads them: not a

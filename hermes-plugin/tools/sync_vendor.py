@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BIN, VENDOR = ROOT / "bin", ROOT / "hermes-plugin" / "rainbowomma" / "vendor"
 FILES = ["agent-office.py", "auth-owner.py", "browser-owner.py", "cdp-broker.py", "port-owner.py", "proc-owner.py",
-         "screen-owner.py", "sim-owner.py", "rainbow_help.py", "rainbow_i18n.py", "rainbow_next.py", "rainbow_presence.py",
+         "screen-owner.py", "sim-owner.py", "rainbow_help.py", "rainbow_i18n.py", "rainbow_next.py", "rainbow_presence.py", "rainbow_tabfocus.py",
          "rainbow_receipts.py", "rainbow_tabs.py", "rainbowomma-approve.py", "rainbowomma-clip.py", "rainbowomma-guard.py",
          "rainbowomma-pause.py", "theme-frame.js"]
 

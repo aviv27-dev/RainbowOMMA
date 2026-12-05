@@ -2379,6 +2379,35 @@ for c_ in (ca, cb2):
         c_.__exit__()
     except OSError:
         pass
+# the tab the agent works in is shown, without raising its window over a person's (the broker + the tab-focus extension)
+fb = cbm.Broker(brow, tmp / "focus-home"); sent_b = []; fb.to_browser = lambda m: sent_b.append(m)
+class FakeClient:
+    def __init__(self):
+        self.got, self.open = [], True
+    def send(self, m):
+        self.got.append(m)
+fcl = FakeClient()
+fb._here = (time.time(), True)
+fb.from_client(fcl, {"id": 1, "method": "Target.activateTarget", "params": {"targetId": "T1"}})
+fb.from_client(fcl, {"id": 2, "method": "Page.bringToFront", "params": {}, "sessionId": "S1"})
+fb.from_client(fcl, {"id": 3, "method": "Target.createTarget", "params": {"url": "https://x.example/"}})
+here_sent = list(sent_b); sent_b.clear()
+fb._here = (time.time(), False)
+fb.from_client(fcl, {"id": 4, "method": "Target.activateTarget", "params": {"targetId": "T1"}})
+fb.from_client(fcl, {"id": 5, "method": "Target.createTarget", "params": {"url": "https://x.example/"}})
+away_sent = list(sent_b); sent_b.clear()
+check("broker, a person at the Mac: an agent's activateTarget / bringToFront is answered without reaching Chrome (they raise the window), and a new tab is made in the background",
+      fcl.got[:2] == [{"id": 1, "result": {}}, {"id": 2, "result": {}}]
+      and [m["method"] for m in here_sent] == ["Target.createTarget"] and here_sent[0]["params"] == {"url": "https://x.example/", "background": True}, (fcl.got, here_sent))
+check("broker, nobody at the Mac: both go to Chrome as sent",
+      [m["method"] for m in away_sent] == ["Target.activateTarget", "Target.createTarget"] and "background" not in away_sent[1]["params"], away_sent)
+fb.load_tab_focus()
+ext_dir = tmp / "focus-home" / "extensions" / "tab-focus"
+check("broker: at every start it loads the tab-focus extension over the pipe — a tab that opens or starts work is shown, a closed one gives way to the one worked in before; reloads aren't work",
+      sent_b and sent_b[-1]["method"] == "Extensions.loadUnpacked" and sent_b[-1]["params"]["path"] == str(ext_dir)
+      and sorted(x.name for x in ext_dir.iterdir()) == ["manifest.json", "worker.js"]
+      and json.loads((ext_dir / "manifest.json").read_text())["permissions"] == ["tabs", "webNavigation"]
+      and '"reload"' in (ext_dir / "worker.js").read_text() and "--enable-unsafe-extension-debugging" in cbm.chrome_argv(brow), sent_b)
 preg = json.loads(REG.read_text()); preg["agents"]["alpha"]["cdp"] = "pipe"; preg["agents"]["alpha"].pop("launcher", None); PREG = tmp / "pipe-reg.json"; PREG.write_text(json.dumps(preg))
 pa_ = bo.registry(PREG)["alpha"]
 pipe_cmd = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-pipe --no-first-run"
