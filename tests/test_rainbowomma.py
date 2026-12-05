@@ -1298,6 +1298,15 @@ r1 = bo.heal({"charlie": CHARLIE_A}); r2 = bo.heal({"charlie": CHARLIE_A})
 check("heal: an OPEN browser is never restarted — one notification (not one per pass), put back on its next start",
       inst == [1] and r1["agents"][0]["theme"] == "missing-open" and len(notes) == 1 and "צ׳רלי" in notes[0]
       and json.loads(Path(CHARLIE_A["state"]).read_text()).get("themeMissingSince"), (r1, notes))
+_st_c = json.loads(Path(CHARLIE_A["state"]).read_text())
+for k_ in ("themeMissingSince", "themeMissingRuns", "themeEscalatedAt"): _st_c.pop(k_, None)
+Path(CHARLIE_A["state"]).write_text(json.dumps(_st_c)); notes.clear()
+stay_c = dict(CHARLIE_A, stayUp={"url": "https://portal.example/", "host": "portal.example"})
+for _ in range(bo.THEME_ESCALATE_RUNS + 2):
+    rs_ = bo.heal({"charlie": stay_c})
+check("heal: a stayUp browser that lost its colors — one notice saying to restart it (it never stops by itself), never repeated, never restarted",
+      rs_["agents"][0]["theme"] == "missing-open" and len(notes) == 1 and "stayUp" in notes[0] and "stop charlie --by human" in notes[0]
+      and inst == [1], notes)
 bo.view = _vw; up[9224] = False
 r = bo.heal({"charlie": CHARLIE_A})
 check("heal: once it's closed the theme comes back and the 'missing' mark is cleared",
@@ -2760,9 +2769,12 @@ for idle, locked in ((5.0, False), (600.0, False), (None, None), (5.0, True)):
 rpz.IDLE = rpz.LOCKED = None
 check("presence (#35): recent input → here; none for minutes, or a locked screen → away; can't tell → here (never steal focus on a guess)",
       pz == [True, False, True, False], pz)
-rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: True
+rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: False
 rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --cm", "/usr/bin/ssh x"]
 pz_remote = rpz.presence()
+rpz.LOCKED = lambda: True; pz_locked = rpz.presence(); rpz.LOCKED = lambda: False
+rpz.PS = lambda: ["/bin/bash -c echo rustdesk --cm", "grep screensharingd"]
+pz_mention = rpz.presence()
 rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --service"]
 pz_service = rpz.presence()
 rpz.PS = None; rpz.IDLE = lambda: 75.0; rpz.LOCKED = lambda: False
@@ -2770,6 +2782,8 @@ pz_75 = rpz.presence()
 rpz.IDLE = rpz.LOCKED = None
 check("presence: an open remote-desktop session (RustDesk's connection manager, Screen Sharing) is a person at the Mac, even idle; its background service alone is not; no input for over a minute is away",
       pz_remote["present"] and "rustdesk --cm" in pz_remote["why"] and not pz_service["present"] and not pz_75["present"], (pz_remote, pz_service, pz_75))
+check("presence: only the program itself counts (RustDesk's own --cm, the screensharingd binary) — a command line that merely mentions them doesn't; a locked screen is away even while connected",
+      not pz_mention["present"] and not pz_locked["present"], (pz_mention, pz_locked))
 r_pz = subprocess.run(["bash", str(HERE / "browser-owner"), "presence"], capture_output=True, text=True, env=dict(genv, RAINBOW_TEST_IDLE_S="900"))
 check("browser-owner presence (#35): the same answer for every tool, as JSON", json.loads(r_pz.stdout)["present"] is False, r_pz.stdout)
 fp = FakeTabsCDP({"t0": ("https://docs.example/", 0.0, False)})
@@ -3205,7 +3219,7 @@ dtok = ah2 / ".rainbowomma" / "cdp" / "delta" / "token"
 check("install --adapter hermes, a pipe-mode agent: browser.cdp_url is the broker's WebSocket with the agent's token (made 0600), not a plain port",
       ra2.returncode == 0 and dcdp.exists() and dtok.exists() and (dtok.stat().st_mode & 0o077) == 0
       and f"cdp_url: ws://127.0.0.1:9230/devtools/browser/{dtok.read_text().strip()}" in dcdp.read_text(), ra2.stdout[-400:] + ra2.stderr[-400:])
-dmod = load("rainbowomma-doctor.py")
+dmod = load("rainbowomma-doctor.py"); dmod.TOKEN = lambda agent: "tok"
 preg_ = {"delta": {"port": 9230, "cdp": "pipe", "hermesConfig": "/x/config.yaml"}}
 fd_http = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: http://127.0.0.1:9230\n")
 fd_ws = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: ws://127.0.0.1:9230/devtools/browser/tok\n")
@@ -3838,6 +3852,7 @@ rc2 = rh.record_recovery(site, "reload", False); rc3 = rh.record_recovery(site, 
 check("stuck pages: the first time the person is asked; a fix that worked is the site's for every agent and tried silently; the person hears only after the third failed try",
       rc0["askPerson"] and rc0["fix"] is None and rc1["fix"] == "reload" and not rc1["askPerson"] and not rc2["askPerson"] and not rc3["askPerson"]
       and rc4["askPerson"] and rc4["tries"] == 3, (rc0, rc1, rc4))
+_hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
 hb_ = cbm.Broker(brow, tmp / "hold-home"); hsent = []; hb_.to_browser = lambda m: hsent.append(m)
 class FakeProc:
     pid = 4242
@@ -3948,6 +3963,151 @@ c_oh, r_oh = oh.do_open({"name": "alpha", "label": "Alpha", "port": 9222, "log":
 oh.rainbow_hold.resume("alpha")
 check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
       c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
+
+# review fixes: a held agent can't close the tab or browser being fixed; Continue isn't undone by the same old click;
+# a held agent's browser is never idle-stopped or closed by finish
+fh = cbm.Broker(brow, tmp / "held-close"); fsent = []; fh.to_browser = lambda m: fsent.append(m); fh.proc = FakeProc()
+cbm.rainbow_hold.hold("alpha", "stuck", "test")
+fcl2 = FakeClient()
+for i_, m_ in enumerate(["Page.navigate", "Input.dispatchMouseEvent", "Runtime.evaluate", "Target.closeTarget", "Browser.close", "Target.getTargets", "Page.enable"]):
+    fh.from_client(fcl2, {"id": i_, "method": m_, "params": {}})
+refused_ = sorted(g["id"] for g in fcl2.got if "error" in g)
+check("held: navigating, typing, running code, closing the tab or the browser are all refused; only reads and setup pass",
+      refused_ == [0, 1, 2, 3, 4] and [m["method"] for m in fsent] == ["Target.getTargets", "Page.enable"], (refused_, fsent))
+cbm.rainbow_hold.resume("alpha")
+rb_ = cbm.Broker(brow, tmp / "held-resume"); rsent = []; rb_.to_browser = lambda m: rsent.append(m); rb_.proc = FakeProc()
+rb_.quiet_since = time.time() - 60; rb_._here = (time.time(), False)
+cbm.rainbow_hold.CLICK = lambda: (20.0, 4242)        # the click that held it, 20 s ago — before Continue
+rcl = FakeClient(); rb_.from_client(rcl, {"id": 1, "method": "Page.navigate", "params": {}})
+cbm.rainbow_hold.CLICK = None
+check("resume: after Continue, the same old click (still the last mouse-down, its Chrome still in front) doesn't hold it again",
+      not rcl.got and [m["method"] for m in rsent] == ["Page.navigate"] and cbm.rainbow_hold.get("alpha") is None, (rcl.got, rsent))
+hf = load("browser-owner.py"); hf.SHARED = tmp / "held-finish"; hf.SHARED.mkdir()
+hf.view = lambda a, st=None, rows=None: {"status": "up"}; hf.processes = lambda: []
+hf.tree_of = lambda a, rows: ([1], [1, 2]); hk_ = []; hf.terminate_tree = lambda tree, grace=8.0: hk_.append(tree) or []
+hf.log = lambda a, m: None; hf.AUTH_LEASES = lambda: {}
+hfa = dict(CHARLIE_A, state=str(tmp / "held-finish.json"), peers=["charlie"], idleMinutes=5)
+hf.rainbow_hold.hold("charlie", "intervened", "clicked", by="click")
+f_held = hf.do_finish(hfa, "charlie"); i_held = hf.do_idle_stop(hfa, "auto-idle")
+s_held = hf.do_stop(hfa, "human")
+check("held: finish and idle-stop leave a waiting agent's browser as it is (said why); the person's own stop closes it and lifts the hold",
+      f_held[1]["status"] == "kept" and i_held[0] == 2 and len(hk_) == 1 and s_held[1]["status"] == "stopped"
+      and hf.rainbow_hold.get("charlie") is None, (f_held, i_held, s_held, hk_))
+
+# a second client's command during a slow click check waits for its answer — it is never let through meanwhile
+sb2 = cbm.Broker(brow, tmp / "held-race"); s2sent = []; sb2.to_browser = lambda m: s2sent.append(m); sb2.proc = FakeProc()
+sb2.quiet_since = time.time() - 60; sb2._here = (time.time(), False)
+_hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+def slow_click():
+    time.sleep(0.4); return (5.0, 4242)
+cbm.rainbow_hold.CLICK = slow_click
+ca2, cb3 = FakeClient(), FakeClient()
+th1 = threading.Thread(target=sb2.from_client, args=(ca2, {"id": 1, "method": "Page.navigate", "params": {}}))
+th2 = threading.Thread(target=sb2.from_client, args=(cb3, {"id": 2, "method": "Input.insertText", "params": {}}))
+th1.start(); time.sleep(0.05); th2.start(); th1.join(5); th2.join(5)
+cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("held: a command from a second client during the click check in flight waits for it, and is refused too — nothing slips through",
+      "error" in ca2.got[0] and "error" in cb3.got[0] and not s2sent, (ca2.got, cb3.got, s2sent))
+# bookmarks, from a code review: an agent's bookmark inside a folder that came from the person is kept; a folder in both
+# files is merged; a file with no bar is never a reason to wipe
+rv = tmp / "bm-review"; (rv / "Default").mkdir(parents=True)
+(rv / "Local State").write_text(json.dumps({"profile": {"last_used": "Default"}}))
+def fold(guid, name, kids):
+    return {"type": "folder", "guid": guid, "name": name, "children": kids}
+def roots_(bar):
+    return {"version": 1, "roots": {"bookmark_bar": fold("bar", "bar", bar), "other": fold("oth", "o", []), "synced": fold("syn", "s", [])}}
+(rv / "Default" / "Bookmarks").write_text(json.dumps(roots_([fold("F", "Work", [bm("w1", "W1", "https://w1.example/")])])))
+(rv / "Default" / "AccountBookmarks").write_text(json.dumps(roots_([fold("F", "Work", [bm("w2", "W2", "https://w2.example/")])])))
+rva = {"name": "alpha", "label": "Alpha", "profile": str(tmp / "bm-review-alpha")}; rst = {}
+bo.sync_bookmarks(rva, rst, rv)
+abm = Path(rva["profile"]) / "Default" / "Bookmarks"
+d1 = json.loads(abm.read_text())
+work = d1["roots"]["bookmark_bar"]["children"][0]
+check("bookmarks: a folder in both Bookmarks and AccountBookmarks is merged — the children of each are kept",
+      [c["guid"] for c in work["children"]] == ["w1", "w2"], work)
+work["children"].append(bm("mine1", "Mine", "https://mine.example/")); abm.write_text(json.dumps(d1))
+bo.sync_bookmarks(rva, rst, rv)
+d2 = json.loads(abm.read_text())
+own_f = [c for c in d2["roots"]["other"]["children"] if c["name"] == bo.t("bo.own_bookmarks", label="Alpha")]
+check("bookmarks: a bookmark the agent added inside a folder from the person survives the next start (in its own folder)",
+      own_f and [c["guid"] for c in own_f[0]["children"]] == ["mine1"], d2["roots"])
+before_ = abm.read_text()
+(rv / "Default" / "Bookmarks").write_text(json.dumps({"roots": {}})); (rv / "Default" / "AccountBookmarks").unlink()
+r_empty = bo.sync_bookmarks(rva, rst, rv)
+check("bookmarks: a source with no bookmarks bar (valid JSON, empty roots) is skipped — the agent's bookmarks are left as they are",
+      r_empty["status"] == "skipped" and abm.read_text() == before_, r_empty)
+# broker, from a code review: a client that stops reading never blocks the others; the token is never empty; a session
+# whose client left isn't broadcast
+import socket as _sk
+slow_a, slow_b = _sk.socketpair(); fast_a, fast_b = _sk.socketpair()
+slow_a.setsockopt(_sk.SOL_SOCKET, _sk.SO_SNDBUF, 4096)
+slow_c, fast_c = cbm.Client(slow_a), cbm.Client(fast_a)
+t_send = time.time()
+slow_c.send({"id": 1, "result": {"data": "x" * (2 * 1024 * 1024)}})      # a big result nobody reads
+fast_c.send({"id": 2, "result": {"ok": True}})
+fast_b.settimeout(3)
+got_fast = fast_b.recv(4096)
+check("broker: a client that stops reading (a 2 MiB result unread) holds up nobody — the next client's answer arrives at once, and the send itself never waited",
+      b'"ok": true' in got_fast and time.time() - t_send < 2, (time.time() - t_send, got_fast[:60]))
+for x_ in (slow_a, slow_b, fast_a, fast_b):
+    x_.close()
+tk_home = tmp / "token-home"
+cbm.folder(tk_home, "alpha").mkdir(parents=True); cbm.token_path(tk_home, "alpha").write_text("")
+tk1 = cbm.ensure_token(tk_home, "alpha"); tk2 = cbm.ensure_token(tk_home, "alpha")
+check("broker: an empty token file (a crash in the middle, an older version) is replaced, never handed out; the token then stays the same",
+      tk1 and tk1 == tk2 and (cbm.token_path(tk_home, "alpha").stat().st_mode & 0o077) == 0, (tk1, tk2))
+eb = cbm.Broker(brow, tmp / "events-home"); ec = FakeClient(); eb.clients = {ec}
+eb.from_browser({"method": "Page.frameNavigated", "sessionId": "GONE", "params": {}})
+eb.from_browser({"method": "Target.targetCreated", "params": {}})
+check("broker: an event of a session no client owns (its client left) is dropped, not broadcast; browser-wide events still go to everyone",
+      [m["method"] for m in ec.got] == ["Target.targetCreated"], ec.got)
+
+rpa = load("rainbow_presence.py"); act_home = tmp / "act-home"
+_old_home = os.environ.get("RAINBOW_HOME"); os.environ["RAINBOW_HOME"] = str(act_home)
+try:
+    ths = [threading.Thread(target=rpa.stamp_activity, args=(f"agent{i}", "cdp: Page.navigate", 1000.0 + i)) for i in range(12)]
+    for th in ths: th.start()
+    for th in ths: th.join(5)
+    stamped = json.loads((act_home / "state" / "browser-activity.json").read_text())
+finally:
+    os.environ["RAINBOW_HOME"] = _old_home
+check("activity stamps: twelve agents stamping at once — none is lost (the file is written under a lock)",
+      sorted(stamped) == sorted(f"agent{i}" for i in range(12)), sorted(stamped))
+# the rest of the review: the installer keeps a tool you edited; a job file must be a real job; a pipe address must carry
+# the agent's own token; closing a background tab changes nothing in the tab-focus extension
+edited = fake_home / "bin" / "port-owner"; edited.write_text(edited.read_text() + "\n# my local change\n")
+r_ed = subprocess.run(["bash", installer], capture_output=True, text=True,
+                      env=dict(os.environ, HOME=str(fake_home), RAINBOW_INSTALL_ANY_OS="1", RAINBOW_INSTALL_NO_LAUNCHCTL="1"))
+saved_ = sorted(Path(os.environ["RAINBOW_HOME"]).glob("backup/*/port-owner")) + sorted((fake_home / ".rainbowomma").glob("backup/*/port-owner"))
+saved_ = [x for x in saved_ if "# my local change" in x.read_text()]
+check("install: a tool this installer put in place and you edited since is saved first (yours), not overwritten silently",
+      r_ed.returncode == 0 and "your own port-owner" in r_ed.stdout and saved_ and "# my local change" in saved_[0].read_text(),
+      (r_ed.returncode, [ln for ln in r_ed.stdout.splitlines() if "tools into" in ln or "your own" in ln], saved_))
+jd2 = load("rainbowomma-doctor.py"); jl2 = tmp / "doctor-la2"; jl2.mkdir()
+(jl2 / "com.rainbowomma.heal.plist").write_text("not even a plist")
+check("doctor: a file with the job's name that isn't a real job for that work doesn't count as scheduled",
+      jd2.job_scheduled(jl2, "com.rainbowomma.heal") is False)
+jd2.TOKEN = lambda agent: "s3cret"
+oks = [jd2.pipe_url_ok(u_, "alpha", 9230) for u_ in ("ws://127.0.0.1:9230/devtools/browser/s3cret", "http://127.0.0.1:9230/devtools/browser/s3cret",
+                                                    "ws://127.0.0.1:9230/devtools/browser/wrong", "ws://127.0.0.1:9231/devtools/browser/s3cret")]
+check("doctor: a pipe-mode address passes only as ws:// to the agent's own port with its own token; the token is never shown",
+      oks == [True, False, False, False] and "s3cret" not in jd2.redact("ws://127.0.0.1:9230/devtools/browser/s3cret"), oks)
+node_ = shutil.which("node")
+if node_:
+    tf_ = load("rainbow_tabfocus.py")
+    harness = """
+const L = {}; const calls = [];
+const ev = n => ({addListener: f => { L[n] = f; }});
+const chrome = {tabs: {onCreated: ev('c'), onActivated: ev('a'), onRemoved: ev('r'),
+  update: (id) => { calls.push(id); return Promise.resolve(); }, get: () => Promise.resolve({})}, webNavigation: {onCommitted: ev('n')}};
+""" + tf_.WORKER + """
+L.a({tabId: 1, windowId: 9}); L.a({tabId: 2, windowId: 9}); L.a({tabId: 3, windowId: 9});
+L.r(1, {windowId: 9, isWindowClosing: false});          // a background tab closes: nothing
+setTimeout(() => { L.r(3, {windowId: 9, isWindowClosing: false}); setTimeout(() => console.log(JSON.stringify(calls)), 120); }, 400);
+"""
+    r_node = subprocess.run([node_, "-e", harness], capture_output=True, text=True, timeout=20)
+    check("tab focus: a background tab closing changes nothing; the shown tab closing brings back the one worked in before it",
+          r_node.stdout.strip() == "[2]", (r_node.stdout, r_node.stderr[-300:]))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

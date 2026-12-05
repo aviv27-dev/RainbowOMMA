@@ -15,6 +15,7 @@ to (others are broadcast). When Chrome exits the broker exits; when the broker i
 from __future__ import annotations
 
 import base64
+import collections
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -26,6 +27,7 @@ import select
 import socket
 import struct
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -73,33 +75,95 @@ def read_token(shared, agent):
 
 
 def ensure_token(shared, agent):
-    """the agent's token, made once (0600, in a 0700 folder) — an MCP config made with it keeps working after a restart"""
+    """the agent's token, made once (0600, in a 0700 folder) — an MCP config made with it keeps working after a restart.
+    Written whole to a temporary file, then linked into place (create-if-absent): a second caller at the same moment, or a
+    crash midway, never leaves or reads an empty token; an empty file left by an older version is replaced."""
     d = folder(shared, agent)
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
-    try:
-        fd = os.open(str(token_path(shared, agent)), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(secrets.token_urlsafe(24))
-    except FileExistsError:
-        pass
+    p = token_path(shared, agent)
+    for _ in range(3):
+        cur = read_token(shared, agent)
+        if cur:
+            return cur
+        fd, tmp = tempfile.mkstemp(dir=str(d), prefix=".token.")
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(secrets.token_urlsafe(24))
+            try:
+                os.link(tmp, p)                  # atomic, and only if there is no token yet
+            except FileExistsError:
+                if not read_token(shared, agent):
+                    os.replace(tmp, p)           # an empty one, from a crash: take its place
+                    tmp = None
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
     return read_token(shared, agent)
 
 
 class Client:
-    """one WebSocket client of the broker (an MCP server, browser-owner …)"""
+    """one WebSocket client of the broker (an MCP server, browser-owner …). What it is sent goes to its own bounded queue,
+    written by its own thread with a deadline: a client that stops reading never holds up Chrome's pipe or the others —
+    past MAX_QUEUED bytes waiting, or a write stuck for WRITE_TIMEOUT_S, it is dropped."""
+    MAX_QUEUED = 64 * 1024 * 1024
+    WRITE_TIMEOUT_S = 30.0
+
     def __init__(self, sock):
         self.sock, self.lock, self.open = sock, threading.Lock(), True
+        self.q, self.queued, self.cv = collections.deque(), 0, threading.Condition()
+        threading.Thread(target=self._writer, daemon=True).start()
+
+    @staticmethod
+    def frame(data, op=0x81):
+        n = len(data)
+        return bytes([op]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n) if n < 65536
+                              else bytes([127]) + struct.pack(">Q", n)) + data
 
     def send(self, obj):
-        data = json.dumps(obj).encode()
-        n = len(data)
-        hdr = bytes([0x81]) + (bytes([n]) if n < 126 else bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n))
-        with self.lock:
+        self.send_raw(self.frame(json.dumps(obj).encode()))
+
+    def send_raw(self, frame):
+        with self.cv:
+            if not self.open:
+                return
+            if self.queued + len(frame) > self.MAX_QUEUED:
+                self._drop()
+                return
+            self.q.append(frame)
+            self.queued += len(frame)
+            self.cv.notify()
+
+    def _drop(self):
+        self.open = False
+        self.q.clear()
+        self.cv.notify_all()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)   # its reader sees the end and cleans up
+        except OSError:
+            pass
+
+    def _writer(self):
+        while True:
+            with self.cv:
+                while self.open and not self.q:
+                    self.cv.wait()
+                if not self.open:
+                    return
+                frame = self.q.popleft()
+                self.queued -= len(frame)
             try:
-                self.sock.sendall(hdr + data)
+                with self.lock:
+                    self.sock.settimeout(self.WRITE_TIMEOUT_S)
+                    self.sock.sendall(frame)
             except OSError:
-                self.open = False
+                with self.cv:
+                    self._drop()
+                return
 
 
 class Broker:
@@ -110,6 +174,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
+        self.hold_lock = threading.Lock()
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
     # ── Chrome ──
@@ -169,6 +234,8 @@ class Broker:
             if child_sid and parent:
                 self.owner[child_sid] = parent
         target = self.owner.get(sid) if sid else None
+        if sid and target is None:
+            return                                        # a session nobody here owns (its client is gone): dropped
         for c in ([target] if target else list(self.clients)):
             if c.open:
                 c.send(msg)
@@ -188,26 +255,29 @@ class Broker:
         working (not a read or setup) after the person clicked in this Chrome holds it. A click counts when it came after the
         last check that found none (quiet_since) — not after the last command: a working agent sends several a second, and
         a click seconds ago would never be newer than that."""
-        if not rainbow_hold or not (rainbow_presence and rainbow_presence.counts_as_activity(method)):
+        if not rainbow_hold or rainbow_hold.allowed_while_held(method):
             return None
-        name, now = self.a["name"], time.time()
-        h = rainbow_hold.get(name)
-        if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
-            self.click_checked = now
-            try:
-                if rainbow_hold.intervened([self.proc.pid], now - self.quiet_since):
-                    h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
-                    try:
-                        import rainbow_receipts
-                        rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
-                    except Exception:
-                        pass
-                else:
-                    self.quiet_since = now
-            except Exception:
-                h = None
-        if h:
-            return rainbow_hold.refusal(name, h)
+        name = self.a["name"]
+        with self.hold_lock:                      # one decision at a time: a second client waits for the check in flight
+            h = rainbow_hold.get(name)            # (the pipe's own lock is never held across it)
+            now = time.time()
+            if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
+                since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
+                try:
+                    if rainbow_hold.intervened([self.proc.pid], now - since):
+                        h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
+                        try:
+                            import rainbow_receipts
+                            rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
+                        except Exception:
+                            pass
+                    else:
+                        self.quiet_since = now
+                except Exception:
+                    h = None
+                self.click_checked = time.time()
+            if h:
+                return rainbow_hold.refusal(name, h)
         return None
 
     def load_tab_focus(self):
@@ -291,7 +361,11 @@ class Broker:
                 c.open = False
                 self.clients.discard(c)
                 for sid in [s for s, o in list(self.owner.items()) if o is c]:
-                    self.owner.pop(sid, None)
+                    self.owner.pop(sid, None)                 # its sessions end with it: no one else gets their events
+                    try:
+                        self.to_browser({"id": next(self.ids), "method": "Target.detachFromTarget", "params": {"sessionId": sid}})
+                    except OSError:
+                        pass
                 with self.mu:
                     for gid in [g for g, (o, _) in self.pending.items() if o is c]:
                         self.pending.pop(gid, None)
@@ -304,7 +378,7 @@ class Broker:
                 pass
 
     def ws_loop(self, c, rest):
-        buf, frag = rest, b""
+        buf, frag = rest, bytearray()
 
         def need(n):
             nonlocal buf
@@ -329,17 +403,18 @@ class Broker:
             if op == 8:
                 return
             if op == 9 and len(data) < 126:                 # ping → pong
-                with c.lock:
-                    c.sock.sendall(bytes([0x8A, len(data)]) + data)
+                c.send_raw(bytes([0x8A, len(data)]) + data)
                 continue
             if op in (0, 1):
+                if len(frag) + len(data) > MAX_MSG:          # the whole message, not one frame, is capped
+                    raise OSError("too large")
                 frag += data
                 if b1 & 0x80:
                     try:
-                        self.from_client(c, json.loads(frag.decode("utf-8")))
+                        self.from_client(c, json.loads(bytes(frag).decode("utf-8")))
                     except ValueError:
                         pass
-                    frag = b""
+                    frag = bytearray()
 
 
 def chrome_argv(a):

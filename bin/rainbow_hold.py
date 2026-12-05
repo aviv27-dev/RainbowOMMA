@@ -24,6 +24,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -97,12 +98,36 @@ def hold(agent, state, why="", by=""):
 
 
 def resume(agent):
-    """→ the hold that was lifted, or None"""
+    """→ the hold that was lifted, or None. When it was lifted is kept (resumed_at): the click that held the agent is
+    still the last mouse-down, and must not hold it again"""
     with _Lock("holds.json"):
         d = _read("holds.json")
         h = d.pop(agent, None)
+        acks = d.get("_resumed") if isinstance(d.get("_resumed"), dict) else {}
+        acks[agent] = time.time()
+        d["_resumed"] = acks
         _write("holds.json", d)
-    return h if isinstance(h, dict) else None
+    return h if isinstance(h, dict) and h.get("state") in STATES else None
+
+
+def resumed_at(agent):
+    """when the agent's last hold was lifted (epoch seconds), or 0"""
+    acks = _read("holds.json").get("_resumed")
+    try:
+        return float((acks or {}).get(agent) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+# what a held agent may still send: reading and setting up a connection — never navigating, typing, running code, or
+# closing the tab or browser the person is fixing
+ALLOWED_WHILE_HELD = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|attachToTarget|detachFromTarget|setDiscoverTargets|"
+                                r"setAutoAttach|getBrowserContexts)|Browser\.(?:getVersion|getWindowForTarget)|SystemInfo\.getInfo|"
+                                r"[A-Za-z]+\.(?:enable|disable))$")
+
+
+def allowed_while_held(method):
+    return bool(ALLOWED_WHILE_HELD.match(str(method or "")))
 
 
 def click_and_front():
