@@ -1979,8 +1979,7 @@ def heal(reg):
         prev = json.loads(CHROME_VER_FILE.read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError):
         pass
-    apps = sorted(p.name for p in DOCK_APPS.glob("*.app")) if DOCK_APPS.exists() else []
-    missing_apps = [x["label"] for x in reg.values() if apps and not any(f"· {x['label']} —" in n for n in apps)]
+    missing_apps = dock_missing(reg)
     if ver and ver != prev:
         atomic_write(CHROME_VER_FILE, json.dumps({"version": ver, "at": now_iso(), "previous": prev}, ensure_ascii=False))
         if prev:
@@ -1988,6 +1987,16 @@ def heal(reg):
             notify("RainbowOMMA", t("bo.heal_chrome_ok", ver=ver) if not bad else t("bo.heal_chrome_check", ver=ver, names=", ".join(bad)))
     return {"status": "healed", "chrome": ver, "chromeChanged": bool(prev and ver != prev), "agents": out, "dockMissing": missing_apps,
             "idle": idle, "updates": updates, "swap": swap, "jobTabs": jobs}
+
+
+def dock_missing(reg, folder=None):
+    """the agents without their applet in the Dock group (make-dock-tray.sh: "<n> · <label> — …"); [] when there is no group.
+    Names are compared NFC — a Mac file name can come back decomposed. The doctor asks the same."""
+    import unicodedata
+    folder = DOCK_APPS if folder is None else Path(folder)
+    apps = [unicodedata.normalize("NFC", p.name) for p in folder.glob("*.app")] if folder.exists() else []
+    return [x["label"] for x in reg.values()
+            if apps and not any(unicodedata.normalize("NFC", f"· {x['label']} —") in n for n in apps)]
 
 
 def _broker():
