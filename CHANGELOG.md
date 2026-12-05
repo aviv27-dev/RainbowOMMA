@@ -68,6 +68,12 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- Holds, from a code review: a held agent could still close the tab or browser being fixed. It may now send only reads
+  and connection setup, and everything else is refused. A second client's command during a click check waits for its
+  answer. After Continue, the click that held the agent no longer holds it again. Idle-stop, finish and the update
+  restart leave a waiting agent's browser alone; the person's own stop closes it and lifts the hold.
+- Presence: a remote session counts only when the program itself runs (RustDesk's own `--cm`, the `screensharingd`
+  binary), not any command line that mentions them. A locked screen is away even while connected.
 - A person's click held an agent only while it was quiet. A working agent sends several commands a second, and the
   broker compared the click to the last command, so a click seconds ago never counted. It now compares the click to the
   last check that found none: a busy agent is held within 2 s. `browser-owner open` caught by such a hold answers `held`

@@ -2758,9 +2758,12 @@ for idle, locked in ((5.0, False), (600.0, False), (None, None), (5.0, True)):
 rpz.IDLE = rpz.LOCKED = None
 check("presence (#35): recent input → here; none for minutes, or a locked screen → away; can't tell → here (never steal focus on a guess)",
       pz == [True, False, True, False], pz)
-rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: True
+rpz.IDLE = lambda: 900.0; rpz.LOCKED = lambda: False
 rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --cm", "/usr/bin/ssh x"]
 pz_remote = rpz.presence()
+rpz.LOCKED = lambda: True; pz_locked = rpz.presence(); rpz.LOCKED = lambda: False
+rpz.PS = lambda: ["/bin/bash -c echo rustdesk --cm", "grep screensharingd"]
+pz_mention = rpz.presence()
 rpz.PS = lambda: ["/Applications/RustDesk.app/Contents/MacOS/RustDesk --service"]
 pz_service = rpz.presence()
 rpz.PS = None; rpz.IDLE = lambda: 75.0; rpz.LOCKED = lambda: False
@@ -2768,6 +2771,8 @@ pz_75 = rpz.presence()
 rpz.IDLE = rpz.LOCKED = None
 check("presence: an open remote-desktop session (RustDesk's connection manager, Screen Sharing) is a person at the Mac, even idle; its background service alone is not; no input for over a minute is away",
       pz_remote["present"] and "rustdesk --cm" in pz_remote["why"] and not pz_service["present"] and not pz_75["present"], (pz_remote, pz_service, pz_75))
+check("presence: only the program itself counts (RustDesk's own --cm, the screensharingd binary) — a command line that merely mentions them doesn't; a locked screen is away even while connected",
+      not pz_mention["present"] and not pz_locked["present"], (pz_mention, pz_locked))
 r_pz = subprocess.run(["bash", str(HERE / "browser-owner"), "presence"], capture_output=True, text=True, env=dict(genv, RAINBOW_TEST_IDLE_S="900"))
 check("browser-owner presence (#35): the same answer for every tool, as JSON", json.loads(r_pz.stdout)["present"] is False, r_pz.stdout)
 fp = FakeTabsCDP({"t0": ("https://docs.example/", 0.0, False)})
@@ -3830,6 +3835,7 @@ rc2 = rh.record_recovery(site, "reload", False); rc3 = rh.record_recovery(site, 
 check("stuck pages: the first time the person is asked; a fix that worked is the site's for every agent and tried silently; the person hears only after the third failed try",
       rc0["askPerson"] and rc0["fix"] is None and rc1["fix"] == "reload" and not rc1["askPerson"] and not rc2["askPerson"] and not rc3["askPerson"]
       and rc4["askPerson"] and rc4["tries"] == 3, (rc0, rc1, rc4))
+_hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
 hb_ = cbm.Broker(brow, tmp / "hold-home"); hsent = []; hb_.to_browser = lambda m: hsent.append(m)
 class FakeProc:
     pid = 4242
@@ -3940,6 +3946,51 @@ c_oh, r_oh = oh.do_open({"name": "alpha", "label": "Alpha", "port": 9222, "log":
 oh.rainbow_hold.resume("alpha")
 check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
       c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
+
+# review fixes: a held agent can't close the tab or browser being fixed; Continue isn't undone by the same old click;
+# a held agent's browser is never idle-stopped or closed by finish
+fh = cbm.Broker(brow, tmp / "held-close"); fsent = []; fh.to_browser = lambda m: fsent.append(m); fh.proc = FakeProc()
+cbm.rainbow_hold.hold("alpha", "stuck", "test")
+fcl2 = FakeClient()
+for i_, m_ in enumerate(["Page.navigate", "Input.dispatchMouseEvent", "Runtime.evaluate", "Target.closeTarget", "Browser.close", "Target.getTargets", "Page.enable"]):
+    fh.from_client(fcl2, {"id": i_, "method": m_, "params": {}})
+refused_ = sorted(g["id"] for g in fcl2.got if "error" in g)
+check("held: navigating, typing, running code, closing the tab or the browser are all refused; only reads and setup pass",
+      refused_ == [0, 1, 2, 3, 4] and [m["method"] for m in fsent] == ["Target.getTargets", "Page.enable"], (refused_, fsent))
+cbm.rainbow_hold.resume("alpha")
+rb_ = cbm.Broker(brow, tmp / "held-resume"); rsent = []; rb_.to_browser = lambda m: rsent.append(m); rb_.proc = FakeProc()
+rb_.quiet_since = time.time() - 60; rb_._here = (time.time(), False)
+cbm.rainbow_hold.CLICK = lambda: (20.0, 4242)        # the click that held it, 20 s ago — before Continue
+rcl = FakeClient(); rb_.from_client(rcl, {"id": 1, "method": "Page.navigate", "params": {}})
+cbm.rainbow_hold.CLICK = None
+check("resume: after Continue, the same old click (still the last mouse-down, its Chrome still in front) doesn't hold it again",
+      not rcl.got and [m["method"] for m in rsent] == ["Page.navigate"] and cbm.rainbow_hold.get("alpha") is None, (rcl.got, rsent))
+hf = load("browser-owner.py"); hf.SHARED = tmp / "held-finish"; hf.SHARED.mkdir()
+hf.view = lambda a, st=None, rows=None: {"status": "up"}; hf.processes = lambda: []
+hf.tree_of = lambda a, rows: ([1], [1, 2]); hk_ = []; hf.terminate_tree = lambda tree, grace=8.0: hk_.append(tree) or []
+hf.log = lambda a, m: None; hf.AUTH_LEASES = lambda: {}
+hfa = dict(CHARLIE_A, state=str(tmp / "held-finish.json"), peers=["charlie"], idleMinutes=5)
+hf.rainbow_hold.hold("charlie", "intervened", "clicked", by="click")
+f_held = hf.do_finish(hfa, "charlie"); i_held = hf.do_idle_stop(hfa, "auto-idle")
+s_held = hf.do_stop(hfa, "human")
+check("held: finish and idle-stop leave a waiting agent's browser as it is (said why); the person's own stop closes it and lifts the hold",
+      f_held[1]["status"] == "kept" and i_held[0] == 2 and len(hk_) == 1 and s_held[1]["status"] == "stopped"
+      and hf.rainbow_hold.get("charlie") is None, (f_held, i_held, s_held, hk_))
+
+# a second client's command during a slow click check waits for its answer — it is never let through meanwhile
+sb2 = cbm.Broker(brow, tmp / "held-race"); s2sent = []; sb2.to_browser = lambda m: s2sent.append(m); sb2.proc = FakeProc()
+sb2.quiet_since = time.time() - 60; sb2._here = (time.time(), False)
+_hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+def slow_click():
+    time.sleep(0.4); return (5.0, 4242)
+cbm.rainbow_hold.CLICK = slow_click
+ca2, cb3 = FakeClient(), FakeClient()
+th1 = threading.Thread(target=sb2.from_client, args=(ca2, {"id": 1, "method": "Page.navigate", "params": {}}))
+th2 = threading.Thread(target=sb2.from_client, args=(cb3, {"id": 2, "method": "Input.insertText", "params": {}}))
+th1.start(); time.sleep(0.05); th2.start(); th1.join(5); th2.join(5)
+cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("held: a command from a second client during the click check in flight waits for it, and is refused too — nothing slips through",
+      "error" in ca2.got[0] and "error" in cb3.got[0] and not s2sent, (ca2.got, cb3.got, s2sent))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
