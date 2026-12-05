@@ -3193,6 +3193,21 @@ bcdp = ah / ".rainbowomma" / "adapters" / "hermes" / "browser-cdp.bravo.yaml"
 check("install --adapter hermes (#78): browser.cdp_url written per agent with its own port",
       ra_.returncode == 0 and bcdp.exists() and "cdp_url: http://127.0.0.1:9223" in bcdp.read_text() and "browser-cdp.<agent>.yaml for alpha, bravo, charlie" in ra_.stdout,
       ra_.stdout[-500:] + ra_.stderr[-300:])
+ah2 = tmp / "hermes-pipe-home"; (ah2 / "bin").mkdir(parents=True)
+(ah2 / "bin" / "browsers.json").write_text(json.dumps({"agents": {"delta": {"label": "Delta", "port": 9230, "profile": str(ah2 / "p-delta"), "color": "#123456", "cdp": "pipe"}}}))
+ra2 = subprocess.run(["bash", str(HERE.parent / "install.sh"), "--bin", str(ah2 / "bin"), "--adapter", "hermes"], capture_output=True, text=True,
+                     env=dict(os.environ, HOME=str(ah2), RAINBOW_INSTALL_ANY_OS="1", RAINBOW_HOME=str(ah2 / ".rainbowomma")))
+dcdp = ah2 / ".rainbowomma" / "adapters" / "hermes" / "browser-cdp.delta.yaml"
+dtok = ah2 / ".rainbowomma" / "cdp" / "delta" / "token"
+check("install --adapter hermes, a pipe-mode agent: browser.cdp_url is the broker's WebSocket with the agent's token (made 0600), not a plain port",
+      ra2.returncode == 0 and dcdp.exists() and dtok.exists() and (dtok.stat().st_mode & 0o077) == 0
+      and f"cdp_url: ws://127.0.0.1:9230/devtools/browser/{dtok.read_text().strip()}" in dcdp.read_text(), ra2.stdout[-400:] + ra2.stderr[-400:])
+dmod = load("rainbowomma-doctor.py")
+preg_ = {"delta": {"port": 9230, "cdp": "pipe", "hermesConfig": "/x/config.yaml"}}
+fd_http = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: http://127.0.0.1:9230\n")
+fd_ws = dmod.hermes_findings(preg_, read=lambda p_: "browser:\n  cdp_url: ws://127.0.0.1:9230/devtools/browser/tok\n")
+check("doctor: a pipe-mode agent whose Hermes points at the plain port is named, with the fix; the broker's WebSocket is fine",
+      fd_http and not fd_http[0]["ok"] and "pipe" in fd_http[0]["what"] and fd_ws and fd_ws[0]["ok"], (fd_http, fd_ws))
 os.environ["RAINBOW_LANG"] = "he"
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
 

@@ -210,6 +210,11 @@ through the usual port — but only at a WebSocket path with the agent's own tok
 <agent>` puts in the entry (`--wsEndpoint`). `/json/*` on that port answers nobody. It keeps out other users, other
 programs and web pages; an agent running as you could still read the token file, which the guardrail refuses.
 
+Moving an agent to pipe mode: add `"cdp": "pipe"` to its row, stop its browser (`browser-owner stop <agent> --by human`),
+then point its tools at the broker — `browser-owner mcp-config <agent>` for an MCP server, `install.sh --adapter
+hermes` for Hermes (its `browser-cdp.<agent>.yaml` then holds the `ws://` address with the token) — and restart them.
+`rainbowomma-doctor` names a Hermes still pointing at the plain port.
+
 ### 💤 An agent's browser is off unless it's working
 By default an agent's Chrome closes when its session ends (`browser-owner finish <agent>`, run by the session-end hook),
 and its next start opens a fresh window: last session's abandoned tabs never come back, so the tab in front is always
