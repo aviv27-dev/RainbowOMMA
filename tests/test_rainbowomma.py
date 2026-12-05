@@ -16,6 +16,7 @@ results = []
 def check(name, cond, info=""):
     results.append(bool(cond)); print(("✅ " if cond else "❌ ") + name + ("" if cond else f"  — {info}"))
 
+os.environ["RAINBOW_SWIFTBAR_DIR"] = tempfile.mkdtemp(prefix="rainbow-swiftbar-")   # never the host's SwiftBar plugin folder
 os.environ["RAINBOW_TEST_REMOTE"] = ""         # no remote-desktop session on the test machine, whatever runs there
 os.environ["RAINBOW_TRACK_ROOT"] = "off"      # the guard would register this test runner as an agent's root; one test turns it on
 SAFE_HOME = Path(tempfile.mkdtemp(prefix="rainbow-home-"))
@@ -1579,8 +1580,8 @@ check("menu bar: a dot per agent in its color (filled when up), open/front and c
       and "param1=close param2=alpha" in txt and "param1=close param2=bravo" not in txt and "10:15 alpha: port-owner lease" in txt, txt)
 check("menu bar: pause all agents with ⌘⌥⌃P; while paused the title says so and the item resumes",
       "param1=on" in txt and "shortcut=CMD+OPTION+CTRL+P" in txt and txt_p.startswith("⏸") and "param1=off" in txt_p, txt_p[:200])
-r = subprocess.run(["bash", installer, "--with-menubar"], capture_output=True, text=True, env=ienv)
 plug = fake_home / ".rainbowomma" / "swiftbar" / "rainbowomma.10s.sh"
+r = subprocess.run(["bash", installer, "--with-menubar"], capture_output=True, text=True, env=dict(ienv, RAINBOW_SWIFTBAR_DIR=str(plug.parent)))
 check("install --with-menubar: the SwiftBar plugin, pointing at the installed menu-bar tool",
       r.returncode == 0 and plug.exists() and "rainbowomma-menubar" in plug.read_text() and os.access(plug, os.X_OK), r.stdout + r.stderr)
 
@@ -3832,7 +3833,7 @@ check("stuck pages: the first time the person is asked; a fix that worked is the
 hb_ = cbm.Broker(brow, tmp / "hold-home"); hsent = []; hb_.to_browser = lambda m: hsent.append(m)
 class FakeProc:
     pid = 4242
-hb_.proc = FakeProc(); hb_.last_cmd = time.time() - 30; hb_._here = (time.time(), False)
+hb_.proc = FakeProc(); hb_.quiet_since = time.time() - 30; hb_._here = (time.time(), False)
 cbm.rainbow_hold.CLICK = lambda: (5.0, 4242)
 hcl = FakeClient()
 hb_.from_client(hcl, {"id": 1, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
@@ -3902,6 +3903,43 @@ mb_ok = mbd.menubar_state(mbr, apps=(str(fake_sb),))
 check("doctor: the menu bar script without SwiftBar is named (it shows nothing on its own), with the brew line and the folder to choose",
       mb_none["plugin"] is None and mb_plugin["plugin"] and not mb_plugin["swiftbar"] and mb_ok["swiftbar"]
       and "brew install --cask swiftbar" in mbd.t("dr.menubar_fix", folder="x"), (mb_none, mb_plugin, mb_ok))
+
+# a WORKING agent is held too: commands every 0.2 s, the person clicks 1 s in — held at the next check (≤ 2 s)
+wb_ = cbm.Broker(brow, tmp / "hold-busy"); wsent = []; wb_.to_browser = lambda m: wsent.append(m)
+wb_.proc = FakeProc(); wb_._here = (time.time(), False); cbm.rainbow_hold.resume("alpha")
+t0_ = [time.time()]; clock_ = {"now": t0_[0], "click_at": None}
+real_time_ = cbm.time.time
+cbm.time.time = lambda: clock_["now"]
+cbm.rainbow_hold.CLICK = lambda: ((clock_["now"] - clock_["click_at"]) if clock_["click_at"] else 9999.0, 4242)
+wcl = FakeClient(); held_at = None
+try:
+    for k in range(20):                                   # 4 s of work, a command every 0.2 s
+        clock_["now"] = t0_[0] + 0.2 * k
+        if k == 5:
+            clock_["click_at"] = clock_["now"]            # the person clicks 1 s in
+        wb_.from_client(wcl, {"id": 100 + k, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
+        if held_at is None and wcl.got and "error" in wcl.got[-1]:
+            held_at = 0.2 * k
+finally:
+    cbm.time.time = real_time_; cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("broker: an agent that is busy (a command every 0.2 s) is held within 2 s of the person's click — a click is compared to the last clean check, not to the last command",
+      held_at is not None and 1.0 <= held_at <= 3.0, (held_at, wcl.got[-3:]))
+
+oh = load("browser-owner.py"); oh.healthy = lambda a, timeout=2.0: True; oh.auth_sites = lambda path=None: []
+class HeldCDP:
+    def __enter__(self):
+        oh.rainbow_hold.hold("alpha", "intervened", "clicked", by="click"); return self
+    def __exit__(self, *e):
+        return False
+    def call(self, m, params=None, sid=None):
+        if m == "Target.getTargets":
+            return {"targetInfos": []}
+        raise OSError("cdp Target.createTarget: RainbowOMMA: wait")
+oh.cdp_for = lambda a, timeout=5.0: HeldCDP()
+c_oh, r_oh = oh.do_open({"name": "alpha", "label": "Alpha", "port": 9222, "log": str(tmp / "oh.log")}, "https://x.example/", "alpha")
+oh.rainbow_hold.resume("alpha")
+check("browser-owner open, held by the broker mid-call: a clean held answer (exit 2, what to do), not an unexpected error",
+      c_oh == 2 and r_oh["status"] == "held" and "browser-owner resume alpha" in r_oh["why"], (c_oh, r_oh))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
