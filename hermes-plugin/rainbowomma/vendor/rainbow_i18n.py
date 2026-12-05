@@ -65,6 +65,7 @@ M = {
     "mb.held_needs-permission": {"en": "waiting for your permission", "he": "ממתינה לאישור שלך"},
     "mb.held_stuck": {"en": "stuck", "he": "תקועה"},
     "mb.resume_agent": {"en": "Continue", "he": "המשך"},
+    "dr.dock_missing": {"en": "no applet for {names} — the group was built before they were added", "he": "אין יישומון ל־{names} — הקבוצה נבנתה לפני שנוספו"},
     "bo.managed": {"en": "{label}'s browser is managed by {by} — report only here", "he": "הדפדפן של {label} מנוהל על ידי {by} — כאן רק דיווח"},
     "bo.no_registry": {"en": "no browsers.json at {path} — run install.sh, or copy examples/browsers.example.json there",
                        "he": "אין browsers.json ב-{path} — להריץ את install.sh, או להעתיק לשם את examples/browsers.example.json"},

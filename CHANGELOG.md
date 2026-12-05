@@ -68,6 +68,9 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `rainbowomma-doctor` and `heal` disagreed on the Dock group: the doctor only counted applets, while heal named the agents
+  without one. Both now ask the same per-agent check, and the doctor names who is missing. Names are compared NFC, since
+  a Mac file name can come back decomposed.
 - `"bookmarks": "all"` copied nothing from a Chrome signed in to Google: it keeps the account's bookmarks in
   `AccountBookmarks`, often with no `Bookmarks` file at all. Both are read now: per root, the local ones first, then the
   account's that aren't already there.
