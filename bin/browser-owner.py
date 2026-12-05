@@ -585,17 +585,47 @@ def human_bookmarks_file(human_dir=HUMAN_DIR):
     return Path(human_dir) / last / "Bookmarks"
 
 
+def human_bookmark_roots(human_dir=HUMAN_DIR):
+    """the human's bookmark roots {bookmark_bar, other, synced}. A Chrome signed in to Google keeps the account's bookmarks
+    in AccountBookmarks (same shape), beside Bookmarks — or instead of it. Both are read: per root, the local ones first,
+    then the account's not already there (by guid). Raises ValueError when neither is readable."""
+    folder = human_bookmarks_file(human_dir).parent
+    got = []
+    for name in ("Bookmarks", "AccountBookmarks"):
+        try:
+            roots = json.loads((folder / name).read_text(encoding="utf-8"))["roots"]
+            if isinstance(roots, dict):
+                got.append(roots)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if not got:
+        raise ValueError(f"neither Bookmarks nor AccountBookmarks is readable in {folder.name}")
+    out = {}
+    for key in ("bookmark_bar", "other", "synced"):
+        base = None
+        for roots in got:
+            r = roots.get(key)
+            if not isinstance(r, dict):
+                continue
+            if base is None:
+                base = dict(r, children=list(r.get("children") or []))
+                continue
+            have = {c.get("guid") for c in base["children"]}
+            base["children"] += [c for c in r.get("children") or [] if c.get("guid") not in have]
+        if base is not None:
+            out[key] = base
+    return out
+
+
 def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
-    """the human's bookmarks into the agent's browser — ONLY while it is down (Chrome rewrites the file on exit). One-way:
+    """the human's bookmarks (Bookmarks, and a signed-in Chrome's AccountBookmarks) into the agent's browser — ONLY while it is down (Chrome rewrites the file on exit). One-way:
     the bar, "other" and "mobile" become exactly the human's (one they deleted is gone here too); what the agent bookmarked
     itself is kept, in one folder of its own under "other". Never the other way. The bookmarks bar is shown.
     → {"status": synced|unchanged|skipped, ...}; st keeps which ids came from the human (bookmarksFromHuman)"""
-    src = human_bookmarks_file(human_dir)
     try:
-        human = json.loads(src.read_text(encoding="utf-8"))
-        roots_h = human["roots"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return {"status": "skipped", "why": f"the human's bookmarks are not readable ({src.name})"}
+        roots_h = human_bookmark_roots(human_dir)
+    except ValueError as exc:
+        return {"status": "skipped", "why": f"the human's bookmarks are not readable: {exc}"}
     dst = Path(a["profile"]) / "Default" / "Bookmarks"
     try:
         mine = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else {"roots": {}}

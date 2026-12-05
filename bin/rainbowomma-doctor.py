@@ -96,7 +96,8 @@ def run_checks(launch_agents=None):
     out.append(check(t("dr.cua"), bool(cua), cua or "", t("dr.cua_fix"), needed=False))
     la = Path(launch_agents or os.path.expanduser("~/Library/LaunchAgents"))
     for label, flag in (("com.rainbowomma.agent-office-sweep", "--with-sweep"), ("com.rainbowomma.heal", "--with-heal")):
-        out.append(check(t("dr.job", label=label), (la / f"{label}.plist").exists(), "", t("dr.job_fix", flag=flag), needed=False))
+        other = job_scheduled(la, label)
+        out.append(check(t("dr.job", label=label), bool(other), "" if other in (True, None) else str(other), t("dr.job_fix", flag=flag), needed=False))
     guard_users = [f for f in ("~/.claude/settings.json", "~/.codex/hooks.json", "~/.gemini/settings.json", "~/.cursor/hooks.json")
                    if "rainbowomma-guard" in _read(f)]
     out.append(check(t("dr.guard"), bool(guard_users), ", ".join(guard_users), t("dr.guard_fix"), needed=False))
@@ -163,6 +164,31 @@ def yaml_children(block):
     if name:
         kids[name] = "\n".join(buf)
     return kids
+
+
+JOB_WORK = {"com.rainbowomma.heal": ({"browser-owner"}, "heal"), "com.rainbowomma.tabs": ({"browser-owner"}, "tabs"),
+            "com.rainbowomma.agent-office-sweep": ({"agent-office", "office-owner"}, "sweep")}
+
+
+def job_scheduled(la, label):
+    """the job is there: True under its own name, the other label when the same work runs under another name (an install
+    from before the jobs had these names — install.sh keeps it too), or False"""
+    la = Path(la)
+    if (la / f"{label}.plist").exists():
+        return True
+    tools, cmd = JOB_WORK.get(label, (set(), None))
+    if not cmd or not la.is_dir():
+        return False
+    import plistlib
+    for f in sorted(la.glob("*.plist")):
+        try:
+            d = plistlib.loads(f.read_bytes())
+        except Exception:
+            continue
+        args = [str(x) for x in (d.get("ProgramArguments") or [d.get("Program") or ""])]
+        if {Path(x).name.removesuffix(".py") for x in args} & tools and cmd in args:
+            return d.get("Label") or f.stem
+    return False
 
 
 def hermes_findings(reg, read=None):
