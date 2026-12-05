@@ -3893,5 +3893,15 @@ dchk = [c for c in dd_.checks({"a": {"label": "Alpha"}, "b": {"label": "Bravo"}}
 check("Dock group: an agent without its applet is named — the same answer in heal and in the doctor; a name the Mac stored decomposed still matches",
       dm_ == ["Bravo"], (dm_, dchk))
 
+mbd = load("rainbowomma-doctor.py"); mbr = tmp / "mb-home"; (mbr / "swiftbar").mkdir(parents=True)
+mb_none = mbd.menubar_state(mbr, apps=())
+(mbr / "swiftbar" / "rainbowomma.10s.sh").write_text("#!/bin/bash\n")
+fake_sb = tmp / "SwiftBar.app"
+mb_plugin = mbd.menubar_state(mbr, apps=(str(fake_sb),)); fake_sb.mkdir()
+mb_ok = mbd.menubar_state(mbr, apps=(str(fake_sb),))
+check("doctor: the menu bar script without SwiftBar is named (it shows nothing on its own), with the brew line and the folder to choose",
+      mb_none["plugin"] is None and mb_plugin["plugin"] and not mb_plugin["swiftbar"] and mb_ok["swiftbar"]
+      and "brew install --cask swiftbar" in mbd.t("dr.menubar_fix", folder="x"), (mb_none, mb_plugin, mb_ok))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)
