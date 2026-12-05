@@ -220,6 +220,12 @@ An agent that must keep a warm session to one site (a portal you signed in to wi
 other tab closes and that tab comes to the front (opened again if it was closed). Never while the agent holds a sign-in
 lock; never a `managedBy` browser.
 
+### 🔖 Your bookmarks in every agent's browser (optional)
+`"bookmarks": "all"` at the top of `browsers.json`: every time an agent's browser starts, it gets your own Chrome's
+bookmarks — the bookmarks bar, shown, and the rest — without signing in to anything there. One-way: what you delete is
+gone from theirs at their next start; what an agent bookmarked itself is kept in a folder of its own. Never the other
+way. Default `"none"`: their bookmarks are left alone.
+
 ### 🧺 A job's tabs close when it ends — after asking
 Every job opens a few tabs, and pages open more. `browser-owner job-start alpha` when a job begins; `job-end alpha`
 when it's done lists the tabs the job opened (title, site) and asks: `job-keep alpha <id> …` keeps what the agent still
