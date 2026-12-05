@@ -118,6 +118,9 @@ def run_checks(launch_agents=None):
                      t("dr.dock_detail", n=len(apps), agents=len(reg)) + ("" if docked is None else " · " + t("dr.dock_in" if docked else "dr.dock_out"))
                      + (" · " + t("dr.dock_missing", names=", ".join(missing)) if missing else ""),
                      t("dr.dock_fix"), needed=False))
+    mb = menubar_state()
+    if mb["plugin"]:                                      # the menu bar item was installed: is there a SwiftBar to show it?
+        out.append(check(t("dr.menubar"), mb["swiftbar"], str(mb["plugin"]), t("dr.menubar_fix", folder=mb["plugin"].parent), needed=False))
     stays = sorted(n for n, a in reg.items() if not a.get("idleMinutes") and not a.get("managedBy") and not a.get("stayUp"))
     out.append(check(t("dr.idle_policy"), not stays, t("dr.idle_stays", names=", ".join(stays)) if stays else t("dr.idle_all"),
                      t("dr.idle_fix"), needed=False))
@@ -169,6 +172,24 @@ def yaml_children(block):
     if name:
         kids[name] = "\n".join(buf)
     return kids
+
+
+SWIFTBAR_APPS = ("/Applications/SwiftBar.app", "~/Applications/SwiftBar.app")
+
+
+def menubar_state(root=None, apps=SWIFTBAR_APPS):
+    """{"plugin": the RainbowOMMA menu bar script install.sh --with-menubar wrote (its own folder, or SwiftBar's plugin
+    folder) or None, "swiftbar": SwiftBar is installed} — the script alone shows nothing: SwiftBar runs it"""
+    root = Path(os.path.expanduser(root or os.environ.get("RAINBOW_HOME") or "~/.rainbowomma"))
+    folders = [root / "swiftbar"]
+    try:
+        pd = subprocess.run(["defaults", "read", "com.ameba.SwiftBar", "PluginDirectory"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if pd:
+            folders.insert(0, Path(os.path.expanduser(pd)))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    plugin = next((f for d in folders if d.is_dir() for f in sorted(d.glob("rainbowomma.*.sh"))), None)
+    return {"plugin": plugin, "swiftbar": any(Path(os.path.expanduser(a)).exists() for a in apps)}
 
 
 JOB_WORK = {"com.rainbowomma.heal": ({"browser-owner"}, "heal"), "com.rainbowomma.tabs": ({"browser-owner"}, "tabs"),
