@@ -45,6 +45,9 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `install.sh --with-sweep` / `--with-heal` / `--with-tab-sweep` added a second job next to one an older install had
+  scheduled under another name, so the same work ran twice. A job whose command already runs that tool for that work
+  is now kept, and the installer says so.
 - `browser-owner open` raised the agent's window over the one a person at the Mac was watching, every time it opened
   a tab: creating and activating a tab bring a Chrome window forward on macOS, and only the explicit "to the front" step
   checked whether someone was there. With a person at the Mac the tab now opens in the background
