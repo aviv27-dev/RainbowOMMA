@@ -566,6 +566,98 @@ def paint(a, themed=False):
 HUMAN_DIR = HOME / "Library" / "Application Support" / "Google" / "Chrome"
 
 
+def bookmarks_mode(path=None):
+    """browsers.json "bookmarks" (top level): "all" — every agent browser gets the human's bookmarks, the bar included, at
+    each start; "none" (the default) — they are left alone"""
+    try:
+        got = json.loads(Path(path or REGISTRY).read_text(encoding="utf-8")).get("bookmarks")
+    except (OSError, ValueError, AttributeError):
+        got = None
+    return "all" if got == "all" else "none"
+
+
+def human_bookmarks_file(human_dir=HUMAN_DIR):
+    """the Bookmarks file of the human's own Chrome profile (the one Local State says was used last)"""
+    try:
+        last = json.loads((Path(human_dir) / "Local State").read_text(encoding="utf-8")).get("profile", {}).get("last_used") or "Default"
+    except (OSError, ValueError):
+        last = "Default"
+    return Path(human_dir) / last / "Bookmarks"
+
+
+def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
+    """the human's bookmarks into the agent's browser — ONLY while it is down (Chrome rewrites the file on exit). One-way:
+    the bar, "other" and "mobile" become exactly the human's (one they deleted is gone here too); what the agent bookmarked
+    itself is kept, in one folder of its own under "other". Never the other way. The bookmarks bar is shown.
+    → {"status": synced|unchanged|skipped, ...}; st keeps which ids came from the human (bookmarksFromHuman)"""
+    src = human_bookmarks_file(human_dir)
+    try:
+        human = json.loads(src.read_text(encoding="utf-8"))
+        roots_h = human["roots"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"status": "skipped", "why": f"the human's bookmarks are not readable ({src.name})"}
+    dst = Path(a["profile"]) / "Default" / "Bookmarks"
+    try:
+        mine = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else {"roots": {}}
+    except (OSError, ValueError):
+        return {"status": "skipped", "why": "the agent's own bookmarks file is not readable — left alone"}
+    came = set(st.get("bookmarksFromHuman") or [])
+    own_name = t("bo.own_bookmarks", label=a["label"])
+
+    def walk(node):
+        yield node
+        for ch in node.get("children") or []:
+            yield from walk(ch)
+
+    human_guids = {n.get("guid") for r in roots_h.values() if isinstance(r, dict) for n in walk(r)}
+    own, own_folder = [], None                           # what the agent saved itself: not from the human, now or before
+    for key, root in (mine.get("roots") or {}).items():
+        if not isinstance(root, dict):
+            continue
+        for ch in root.get("children") or []:
+            if ch.get("type") == "folder" and ch.get("name") == own_name and key == "other":
+                own_folder = ch
+                own += ch.get("children") or []
+            elif ch.get("guid") not in came and ch.get("guid") not in human_guids:
+                own.append(ch)
+    out = {"version": 1, "roots": {}}
+    next_id = [1]
+
+    def copy(node):
+        n = {k: v for k, v in node.items() if k not in ("id", "children", "meta_info", "sync_transaction_version")}
+        n["id"] = str(next_id[0]); next_id[0] += 1
+        if node.get("type") == "folder":
+            n["children"] = [copy(ch) for ch in node.get("children") or []]
+        return n
+
+    for key in ("bookmark_bar", "other", "synced"):
+        root = roots_h.get(key) if isinstance(roots_h.get(key), dict) else {"name": key, "type": "folder", "children": []}
+        out["roots"][key] = copy(root)
+    if own:
+        folder = {"type": "folder", "name": own_name, "guid": (own_folder or {}).get("guid") or str(__import__("uuid").uuid4()),
+                  "date_added": (own_folder or {}).get("date_added") or "0", "children": own}
+        out["roots"]["other"]["children"].append(copy(folder))
+    before = json.dumps({k: v for k, v in mine.items() if k != "checksum"}, sort_keys=True)
+    after = json.dumps(out, sort_keys=True)
+    st["bookmarksFromHuman"] = sorted(g for g in human_guids if g)
+    changed = []
+    if before != after:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(dst, json.dumps(out, ensure_ascii=False, indent=1))   # no checksum: Chrome computes its own
+        changed.append(str(dst))
+    pf = Path(a["profile"]) / "Default" / "Preferences"
+    try:
+        prefs = json.loads(pf.read_text(encoding="utf-8")) if pf.exists() else {}
+        if not prefs.get("bookmark_bar", {}).get("show_on_all_tabs"):
+            prefs.setdefault("bookmark_bar", {})["show_on_all_tabs"] = True
+            atomic_write(pf, json.dumps(prefs, ensure_ascii=False))
+            changed.append(str(pf))
+    except (OSError, ValueError):
+        pass
+    count = sum(1 for r in out["roots"].values() for n in walk(r) if n.get("type") == "url")
+    return {"status": "synced" if changed else "unchanged", "bookmarks": count, "own": len(own)}
+
+
 def human_conf():
     """$RAINBOW_HOME/human.json {"label", "color"} → dict ({} when missing or unreadable)"""
     try:
@@ -1261,13 +1353,15 @@ def do_start(a, by):
         return 2, {"status": "closed-by-person", "why": t("bo.closed_by_person", label=a["label"])}
     theme = ensure_theme(a, st) if not a.get("noTheme") else "off"
     painted = paint(a, themed=theme in ("installed", "kept"))
+    marks = sync_bookmarks(a, st) if bookmarks_mode() == "all" and not a.get("managedBy") else None
     away = by != "human" and not rainbow_presence.presence()["present"]     # nobody here: show the agent's window (#35)
     before = front_pid() if by != "human" and not away else None
     rc, text = launch(a)
     ok = rc == 0 and healthy(a, timeout=5)
     focus = ("front" if do_front(a)[0] == 0 else "unknown") if ok and away else give_focus_back(a, before) if ok and by != "human" else "human"
     tidied = tidy_tabs(a, "start") if ok and by != "human" else None    # the human opened it to look: nothing closes under them
-    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme}
+    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
+                       **({"bookmarks": marks.get("status")} if marks else {})}
     save(a, st)
     log(a, f"start by {by}: {'ok' if ok else 'FAILED'} {text[:200]}")
     return (0 if ok else 1), {"status": "started" if ok else "failed", "detail": text[:200], **({"tidy": tidied} if tidied else {})}

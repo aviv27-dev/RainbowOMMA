@@ -66,7 +66,7 @@ H = {
             ("open | close | renew --agent NAME FILE", "help.office-owner.1", "office-owner open --agent alpha --app word ~/Reports/draft.docx"),
             ("pdf --agent NAME FILE.docx [--out FILE.pdf] [--force]", "help.office-owner.2", "office-owner pdf --agent alpha ~/Reports/draft.docx"),
             ("xlsx --agent NAME BOOK.xlsx [--out OTHER.xlsx] [--pdf SHEET.pdf]", "help.office-owner.3", "office-owner xlsx --agent alpha ~/Reports/book.xlsx"),
-            ("sweep [--max-age-h 3] [--dry-run] · list · apps", "help.office-owner.4", "office-owner apps"),
+            ("sweep [--max-age-h 3] [--dry-run] · done --agent A · list · apps", "help.office-owner.4", "office-owner apps"),
         ],
         "exits": [(0, "help.office-owner.x0"), (3, "help.office-owner.x3"), (2, "help.office-owner.x2"), (1, "help.office-owner.x1")], "more": "docs/DESIGN.md §4",
     },

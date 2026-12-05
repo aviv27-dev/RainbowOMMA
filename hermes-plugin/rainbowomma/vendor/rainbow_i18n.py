@@ -58,6 +58,7 @@ M = {
                                 "`browser-owner front`",
                           "he": "החלון של {label} מוזער על ידי אדם: הטאב נפתח ברקע, והחלון נשאר ממוזער עוד {mins} דק׳ — אם "
                                 "חייבים להראות לו עכשיו, בקש/י רשות בצ׳אט ואז `browser-owner front`"},
+    "bo.own_bookmarks": {"en": "{label}'s own", "he": "של {label}"},
     "bo.held_next": {"en": "ask your person in your chat and remind them while you wait; when they say go on: browser-owner resume {agent}",
                      "he": "בקש/י מהאדם שלך בצ׳אט, ותזכר/י בזמן ההמתנה; כשהוא אומר להמשיך: browser-owner resume {agent}"},
     "mb.held_intervened": {"en": "stopped: you clicked in its browser", "he": "עצרה: לחצת בדפדפן שלה"},

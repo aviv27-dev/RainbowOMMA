@@ -12,6 +12,13 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
 `"restoreTabs": "lastJob"`.
 
 ### Added
+- `office-owner done --agent NAME`: an agent's session is over. Every document it leased closes if it is saved (an
+  unsaved one stays open and is said), and an app office-owner launched quits once nothing is open in it, without the
+  10-minute wait. The session-end hook and the Hermes plugin run it right after `browser-owner finish`. A document or app
+  the human opened is never touched.
+- `"bookmarks": "all"` in `browsers.json`: every agent browser gets the human's bookmarks at each start, the bar shown,
+  with no sign-in there. It is one-way: one the human deleted is gone there too, and what the agent bookmarked itself is
+  kept in a folder of its own. The source is the human's own Chrome profile. The default, `"none"`, leaves them alone.
 - Waiting for the person (`bin/rainbow_hold.py`). If the person clicks in an agent's browser, its next command that
   works the page is refused (cdp-broker, `browser-owner open`) until they say go on. The agent asks in its own chat,
   reminds them, then runs `browser-owner resume`; the person can also press Continue in the menu bar. Only a click counts:
