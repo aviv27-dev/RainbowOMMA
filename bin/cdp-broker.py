@@ -41,6 +41,11 @@ try:
     import rainbow_tabfocus  # noqa: E402
 except Exception:
     rainbow_tabfocus = None
+try:
+    import rainbow_hold  # noqa: E402
+except Exception:
+    rainbow_hold = None
+CLICK_CHECK_EVERY_S = 2.0
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
 MAX_MSG = 32 * 1024 * 1024
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -105,6 +110,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
+        self.last_cmd, self.click_checked = time.time(), 0.0
 
     # ── Chrome ──
     def start_chrome(self):
@@ -177,6 +183,30 @@ class Broker:
                 self._here = (now, True)
         return self._here[1]
 
+    def held(self, method):
+        """the agent must wait for its person (rainbow_hold) → what it is told, else None. A command that is the agent
+        working (not a read or setup) after the person clicked in this Chrome since the agent last acted holds it."""
+        if not rainbow_hold or not (rainbow_presence and rainbow_presence.counts_as_activity(method)):
+            return None
+        name, now = self.a["name"], time.time()
+        h = rainbow_hold.get(name)
+        if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
+            self.click_checked = now
+            try:
+                if rainbow_hold.intervened([self.proc.pid], now - self.last_cmd):
+                    h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
+                    try:
+                        import rainbow_receipts
+                        rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
+                    except Exception:
+                        pass
+            except Exception:
+                h = None
+        if h:
+            return rainbow_hold.refusal(name, h)
+        self.last_cmd = now
+        return None
+
     def load_tab_focus(self):
         """the tab-focus extension into this Chrome (rainbow_tabfocus): the tab the agent works in is the one shown, with no
         window raised. Its answer is RainbowOMMA's own (no client waits for it)."""
@@ -190,6 +220,10 @@ class Broker:
 
     def from_client(self, c, msg):
         if not isinstance(msg, dict) or "id" not in msg or not isinstance(msg.get("method"), str):
+            return
+        held = self.held(msg["method"])
+        if held:
+            c.send({"id": msg["id"], "error": {"code": -32000, "message": held}})
             return
         if msg["method"] in RAISES and self.person_here():   # a person at the Mac: never raise this window over theirs —
             c.send({"id": msg["id"], "result": {}})           # the tab-focus extension shows the tab without that

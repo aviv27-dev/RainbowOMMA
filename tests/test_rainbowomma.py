@@ -3808,6 +3808,56 @@ check("bookmarks: one the human deleted is gone from the agent at the next start
       and len(ids) == len(set(ids)) and b3["own"] == 1, (b3, ab3))
 check("bookmarks: off unless browsers.json says \"bookmarks\": \"all\"; an unreadable source changes nothing",
       bo.bookmarks_mode(REG) == "none" and bo.sync_bookmarks(bma, {}, tmp / "no-such-chrome")["status"] == "skipped")
+# ── a held agent: the person clicked in its browser, or it asked / is stuck — it waits until they say go on ──
+rh = load("rainbow_hold.py")
+rh.CLICK = lambda: (3.0, 4242)
+iv = (rh.intervened([4242], 10.0), rh.intervened([4242], 1.0), rh.intervened([999], 10.0))
+rh.CLICK = lambda: (None, None)
+iv_none = rh.intervened([4242], 10.0)
+check("hold: a click in the agent's Chrome since its last command is the person stepping in; one before it, in another app, or unreadable is not",
+      iv == (True, False, False) and iv_none is False, iv)
+rh.hold("alpha", "intervened", "clicked", by="click")
+g1 = rh.get("alpha"); r1 = rh.refusal("alpha", g1); lifted = rh.resume("alpha")
+check("hold: held until resume — what it is told says to ask in its chat, remind, then `browser-owner resume`",
+      g1["state"] == "intervened" and "chat" in r1 and "remind" in r1 and "browser-owner resume alpha" in r1 and lifted["state"] == "intervened"
+      and rh.get("alpha") is None, (g1, r1))
+site = "portal-hold.example"
+rc0 = rh.recovery(site); rc1 = rh.record_recovery(site, "reload", True)
+rc2 = rh.record_recovery(site, "reload", False); rc3 = rh.record_recovery(site, "reload", False); rc4 = rh.record_recovery(site, "reload", False)
+check("stuck pages: the first time the person is asked; a fix that worked is the site's for every agent and tried silently; the person hears only after the third failed try",
+      rc0["askPerson"] and rc0["fix"] is None and rc1["fix"] == "reload" and not rc1["askPerson"] and not rc2["askPerson"] and not rc3["askPerson"]
+      and rc4["askPerson"] and rc4["tries"] == 3, (rc0, rc1, rc4))
+hb_ = cbm.Broker(brow, tmp / "hold-home"); hsent = []; hb_.to_browser = lambda m: hsent.append(m)
+class FakeProc:
+    pid = 4242
+hb_.proc = FakeProc(); hb_.last_cmd = time.time() - 30; hb_._here = (time.time(), False)
+cbm.rainbow_hold.CLICK = lambda: (5.0, 4242)
+hcl = FakeClient()
+hb_.from_client(hcl, {"id": 1, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
+hb_.from_client(hcl, {"id": 2, "method": "Target.getTargets", "params": {}})
+held_first = list(hcl.got); sent_first = [m["method"] for m in hsent]
+cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (500.0, 4242); hb_.click_checked = 0
+hb_.from_client(hcl, {"id": 3, "method": "Page.navigate", "params": {"url": "https://x.example/"}, "sessionId": "S"})
+check("broker: after the person clicked in the agent's Chrome, its next command that works the page is refused with what to do (reads still go through); once resumed it goes on",
+      held_first and held_first[0]["id"] == 1 and "error" in held_first[0] and "browser-owner resume alpha" in held_first[0]["error"]["message"]
+      and sent_first == ["Target.getTargets"] and [m["method"] for m in hsent][-1] == "Page.navigate", (held_first, hsent))
+cbm.rainbow_hold.CLICK = None
+henv = dict(genv, RAINBOW_AGENT="alpha")
+def bo_cli(*args, env=None):
+    r = subprocess.run([sys.executable, "-I", str(HERE / "browser-owner.py"), *args], capture_output=True, text=True, env=env or genv, timeout=30)
+    return r.returncode, json.loads(r.stdout.strip().splitlines()[-1])
+c_ask = bo_cli("ask", "alpha", "--why", "may I pay the invoice?", env=henv)
+c_peer = bo_cli("resume", "alpha", env=dict(genv, RAINBOW_AGENT="bravo"))
+c_holds = bo_cli("holds")
+c_res = bo_cli("resume", "alpha", "--by", "human")
+check("browser-owner ask / resume: the agent marks itself waiting (the menu bar lists it); another agent can't lift it; its person can",
+      c_ask[1]["status"] == "held" and c_ask[1]["state"] == "needs-permission" and c_peer[0] == 2
+      and c_holds[1]["holds"]["alpha"]["why"] == "may I pay the invoice?" and c_res[1] == {"status": "resumed", "was": "needs-permission"}, (c_ask, c_peer, c_holds, c_res))
+hmb = load("rainbowomma-menubar.py")
+mt = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None,
+              {"alpha": {"state": "stuck", "why": "the page keeps loading"}})
+check("menu bar: a waiting agent shows why, and a Continue that resumes it as the person",
+      hmb.t("mb.held_stuck") in mt and "the page keeps loading" in mt and "param1=resume param2=alpha param3=--by param4=human" in mt, mt)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

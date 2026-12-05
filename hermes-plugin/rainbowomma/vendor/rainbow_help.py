@@ -36,6 +36,8 @@ H = {
             ("tabs [AGENT] [--apply] · job-start | job-end | job-keep | job-close | finish AGENT", "help.browser-owner.6", "browser-owner job-start alpha"),
             ("mcp-config AGENT [--tool devtools|playwright] [--format json|claude]", "help.browser-owner.7", "browser-owner mcp-config alpha --format claude"),
             ("heal | human-theme | human-paint | presence", "help.browser-owner.8", "browser-owner presence"),
+            ("ask | stuck AGENT [--why …] · resume AGENT · holds · recovery SITE [--worked FIX | --failed FIX]", "help.browser-owner.9",
+             "browser-owner recovery portal.example"),
         ],
         "exits": [(0, "help.x.ok"), (2, "help.x.refused"), (1, "help.x.failed")], "more": "docs/DESIGN.md §3",
     },

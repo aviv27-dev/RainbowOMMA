@@ -53,7 +53,7 @@ def clean(x):
     return re.sub(r"[\x00-\x1f\x7f|]+", " ", str(x if x is not None else ""))
 
 
-def menu(agents, paused, receipts, screen=None):
+def menu(agents, paused, receipts, screen=None, holds=None):
     lines = []
     if paused:
         lines.append(f"⏸ {t('mb.paused_title')}")
@@ -62,7 +62,12 @@ def menu(agents, paused, receipts, screen=None):
     lines.append("---")
     for a in agents:
         color = a["color"] if re.fullmatch(r"#[0-9A-Fa-f]{6}", str(a.get("color"))) else "#757575"
-        lines.append(f"{clean(a['label'])} — {clean(a['status'])} | color={color}")
+        h = (holds or {}).get(a["agent"])
+        lines.append(f"{clean(a['label'])} — {clean(a['status'])}" + (f" · ⏳ {clean(t('mb.held_' + h['state']))}" if h else "") + f" | color={color}")
+        if h:
+            if h.get("why"):
+                lines.append(f"--{clean(h['why'])[:80]} | color=#757575")
+            lines.append(f"--▶ {t('mb.resume_agent')} | " + action("browser-owner", "resume", a["agent"], "--by", "human"))
         lines.append(f"--{t('mb.front') if a.get('up') else t('mb.open')} | " + action("desk-browser.sh", "open", a["agent"]))
         if a.get("up"):
             lines.append(f"--{t('mb.close')} | " + action("desk-browser.sh", "close", a["agent"]))
@@ -92,7 +97,7 @@ def menu(agents, paused, receipts, screen=None):
 def main():
     listing = run_json("browser-owner", "list").get("agents", [])
     paused = (rainbow_receipts.path().parent.parent / "state" / "paused.json").exists()     # $RAINBOW_HOME/state
-    print(menu(listing, paused, rainbow_receipts.read(n=8), run_json("screen-owner", "who")))
+    print(menu(listing, paused, rainbow_receipts.read(n=8), run_json("screen-owner", "who"), run_json("browser-owner", "holds").get("holds")))
     return 0
 
 
