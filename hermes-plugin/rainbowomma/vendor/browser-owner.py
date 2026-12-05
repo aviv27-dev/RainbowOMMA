@@ -1971,15 +1971,17 @@ def heal(reg):
             continue
         v = view(a, st=st, rows=rows)
         if v["roots"] or v.get("profileBusy"):
+            stays = bool(a.get("stayUp"))           # a stayUp browser never stops by itself: its next start is the person's
             if not st.get("themeMissingSince"):
                 st["themeMissingSince"] = now_iso()
-                notify("RainbowOMMA", t("bo.heal_missing_open", label=a["label"]))
-                log(a, "heal: theme missing while the browser is open — put back on the next start")
+                notify("RainbowOMMA", t("bo.heal_missing_stays" if stays else "bo.heal_missing_open", label=a["label"], agent=name))
+                log(a, "heal: theme missing while the browser is open — " + ("it stays up: told the person, once, to restart it"
+                                                                             if stays else "put back on the next start"))
             st["themeMissingRuns"] = int(st.get("themeMissingRuns") or 0) + 1
             st["themePending"] = True            # re-applied at the next stop — the idle one included
             gone = _iso_ago(st["themeMissingSince"]) or 0
             again = _iso_ago(st.get("themeEscalatedAt"))
-            if st["themeMissingRuns"] >= THEME_ESCALATE_RUNS and (again is None or again >= 86400):
+            if not stays and st["themeMissingRuns"] >= THEME_ESCALATE_RUNS and (again is None or again >= 86400):
                 st["themeEscalatedAt"] = now_iso()
                 notify("RainbowOMMA", t("bo.heal_missing_still", label=a["label"], hours=int(gone // 3600)))
                 log(a, f"heal: theme still missing after {int(gone // 3600)} h of open browser — told the human again")
