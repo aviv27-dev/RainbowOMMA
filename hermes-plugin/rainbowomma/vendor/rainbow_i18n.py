@@ -70,6 +70,8 @@ M = {
                    "he": "לפריט בשורת התפריטים (סוכנות, השהיה, \"המשך\" לסוכנת שממתינה) יש SwiftBar שמציג אותו"},
     "dr.menubar_fix": {"en": "brew install --cask swiftbar — then, in SwiftBar, choose {folder} as its plugin folder",
                        "he": "brew install --cask swiftbar — ואז ב־SwiftBar לבחור את {folder} כתיקיית התוספים"},
+    "bo.held_kept": {"en": "{label} is waiting for its person (held) — its browser stays as it is until they say go on",
+                     "he": "{label} ממתינה לאדם שלה — הדפדפן שלה נשאר כמו שהוא עד שיגיד להמשיך"},
     "bo.managed": {"en": "{label}'s browser is managed by {by} — report only here", "he": "הדפדפן של {label} מנוהל על ידי {by} — כאן רק דיווח"},
     "bo.no_registry": {"en": "no browsers.json at {path} — run install.sh, or copy examples/browsers.example.json there",
                        "he": "אין browsers.json ב-{path} — להריץ את install.sh, או להעתיק לשם את examples/browsers.example.json"},

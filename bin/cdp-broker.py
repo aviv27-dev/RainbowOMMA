@@ -110,6 +110,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
+        self.hold_lock = threading.Lock()
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
     # ── Chrome ──
@@ -188,26 +189,29 @@ class Broker:
         working (not a read or setup) after the person clicked in this Chrome holds it. A click counts when it came after the
         last check that found none (quiet_since) — not after the last command: a working agent sends several a second, and
         a click seconds ago would never be newer than that."""
-        if not rainbow_hold or not (rainbow_presence and rainbow_presence.counts_as_activity(method)):
+        if not rainbow_hold or rainbow_hold.allowed_while_held(method):
             return None
-        name, now = self.a["name"], time.time()
-        h = rainbow_hold.get(name)
-        if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
-            self.click_checked = now
-            try:
-                if rainbow_hold.intervened([self.proc.pid], now - self.quiet_since):
-                    h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
-                    try:
-                        import rainbow_receipts
-                        rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
-                    except Exception:
-                        pass
-                else:
-                    self.quiet_since = now
-            except Exception:
-                h = None
-        if h:
-            return rainbow_hold.refusal(name, h)
+        name = self.a["name"]
+        with self.hold_lock:                      # one decision at a time: a second client waits for the check in flight
+            h = rainbow_hold.get(name)            # (the pipe's own lock is never held across it)
+            now = time.time()
+            if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
+                since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
+                try:
+                    if rainbow_hold.intervened([self.proc.pid], now - since):
+                        h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
+                        try:
+                            import rainbow_receipts
+                            rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
+                        except Exception:
+                            pass
+                    else:
+                        self.quiet_since = now
+                except Exception:
+                    h = None
+                self.click_checked = time.time()
+            if h:
+                return rainbow_hold.refusal(name, h)
         return None
 
     def load_tab_focus(self):
