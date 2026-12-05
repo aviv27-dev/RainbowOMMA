@@ -53,6 +53,11 @@ M = {
     "bo.tree_changed": {"en": "the processes changed during the check ({before} → {after}) — not closing; try again",
                         "he": "התהליכים השתנו בזמן הבדיקה ({before} → {after}) — לא סוגרים; לנסות שוב"},
     "bo.unknown_agent": {"en": "unknown agent: {agent} — registered: {names}", "he": "סוכן לא רשום: {agent} — רשומים: {names}"},
+    "bo.minimized_hold": {"en": "{label}'s window was minimized by a person: the tab opened in the background, and the window "
+                                "stays down for {mins} more min — if they must see it now, ask them in your chat, then "
+                                "`browser-owner front`",
+                          "he": "החלון של {label} מוזער על ידי אדם: הטאב נפתח ברקע, והחלון נשאר ממוזער עוד {mins} דק׳ — אם "
+                                "חייבים להראות לו עכשיו, בקש/י רשות בצ׳אט ואז `browser-owner front`"},
     "bo.managed": {"en": "{label}'s browser is managed by {by} — report only here", "he": "הדפדפן של {label} מנוהל על ידי {by} — כאן רק דיווח"},
     "bo.no_registry": {"en": "no browsers.json at {path} — run install.sh, or copy examples/browsers.example.json there",
                        "he": "אין browsers.json ב-{path} — להריץ את install.sh, או להעתיק לשם את examples/browsers.example.json"},

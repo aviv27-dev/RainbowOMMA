@@ -8,7 +8,15 @@ the cursor proxy, screen-owner), instead of a copy each.
                       from someone typing. (The sensitive-sites rule reads idle_seconds() itself and treats unknown as
                       absent — each caller decides what "can't tell" means for it.)
 
-RAINBOW_TEST_IDLE_S fakes the idle time in tests; RAINBOW_HUMAN_PRESENT_S (default 120) is how recent input counts as here.
+    remote_session()  a remote-desktop session into this Mac is open (a process in presence.remote) — its name, or None
+
+A person is AT THE MAC when a remote-desktop session is open (a headless Mac reached over RustDesk, Screen Sharing …:
+looking without touching is still being there), or else when the screen isn't locked and there was input in the last
+presence.idleSeconds (default 60). browsers.json, top level, all optional:
+    "presence": {"idleSeconds": 60, "remote": ["rustdesk --cm", "/screensharingd"]}
+— "remote" are pieces of a process's command line that exist only while someone is connected (RustDesk's connection
+manager, macOS's per-connection Screen Sharing daemon); list your own tool's. RAINBOW_TEST_IDLE_S fakes the idle time in
+tests; RAINBOW_HUMAN_PRESENT_S overrides idleSeconds.
 
 An AGENT's activity in its own browser, for idle-stop (#91): the last command it sent there (a navigation, code it ran,
 a download …) — not a connection held open without commands. Written by whatever sees the command go by (cdp-broker in
@@ -30,6 +38,47 @@ from pathlib import Path
 
 IDLE = None                      # tests replace it: () -> seconds or None
 LOCKED = None                    # tests replace it: () -> True / False / None
+PS = None                        # tests replace it: () -> [command line, …]
+DEFAULT_IDLE_S = 60
+DEFAULT_REMOTE = ("rustdesk --cm", "/screensharingd")
+
+
+def config():
+    """browsers.json "presence" (beside this file, or BROWSER_OWNER_REGISTRY) → {"idleSeconds", "remote"}; defaults when absent"""
+    path = os.environ.get("BROWSER_OWNER_REGISTRY") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "browsers.json")
+    try:
+        got = json.loads(Path(path).read_text(encoding="utf-8")).get("presence") or {}
+    except (OSError, ValueError, AttributeError):
+        got = {}
+    got = got if isinstance(got, dict) else {}
+    try:
+        idle = float(os.environ.get("RAINBOW_HUMAN_PRESENT_S") or got.get("idleSeconds") or DEFAULT_IDLE_S)
+    except (TypeError, ValueError):
+        idle = DEFAULT_IDLE_S
+    remote = got.get("remote")
+    remote = [str(x) for x in remote if str(x).strip()] if isinstance(remote, list) else list(DEFAULT_REMOTE)
+    return {"idleSeconds": max(5.0, idle), "remote": remote}
+
+
+def remote_session(patterns=None):
+    """a remote-desktop session into this Mac is open: the first presence.remote piece found in a running command line"""
+    patterns = config()["remote"] if patterns is None else patterns
+    if not patterns:
+        return None
+    try:
+        if PS:
+            lines = PS()
+        elif "RAINBOW_TEST_REMOTE" in os.environ:                # tests: the command lines that exist ("" = none)
+            lines = [x for x in os.environ["RAINBOW_TEST_REMOTE"].split("\n") if x]
+        else:
+            lines = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=5).stdout.splitlines()
+    except Exception:
+        return None
+    low = [ln.lower() for ln in lines]
+    for pat in patterns:                                    # case doesn't matter: RustDesk's binary is "RustDesk"
+        if any(pat.lower() in ln for ln in low):
+            return pat
+    return None
 
 
 def idle_seconds():
@@ -62,7 +111,11 @@ def screen_locked():
 
 
 def presence():
-    limit = float(os.environ.get("RAINBOW_HUMAN_PRESENT_S") or 120)
+    cfg = config()
+    limit = cfg["idleSeconds"]
+    remote = remote_session(cfg["remote"])
+    if remote:
+        return {"present": True, "why": f"remote session open ({remote})"}
     if screen_locked():
         return {"present": False, "why": "screen locked"}
     idle = idle_seconds()
