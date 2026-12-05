@@ -2,7 +2,7 @@
 """RainbowOMMA tests — fake process table, fake osascript, fake Chrome; never a real browser or app.
 Run: python3 tests/test_rainbowomma.py
 """
-import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "bin"
@@ -3279,10 +3279,12 @@ def doc_dock(apps):
     r_ = subprocess.run(["bash", str(HERE / "rainbowomma-doctor"), "--json"], capture_output=True, text=True,
                         env=dict(os.environ, BROWSER_OWNER_REGISTRY=str(REG), RAINBOW_LANG="en", RAINBOW_DOCK_APPS=str(dk)))
     return next((c for c in json.loads(r_.stdout)["checks"] if c["check"].startswith("the agents' group in the Dock")), None)
-dk_none, dk_two = doc_dock([]), doc_dock(["1 Alpha", "2 Bravo"])
-check("doctor (#77): the agents' named Dock group — missing is optional, with the way to build it; built, it counts the applets",
+dk_none, dk_two = doc_dock([]), doc_dock(["1 · אלפא — agent browser", "2 · בראבו — agent browser"])
+dk_all = doc_dock(["3 · צ׳רלי — agent browser"])
+check("doctor (#77): the agents' named Dock group — missing is optional, with the way to build it; built, it counts the applets, and names an agent without one (as heal does)",
       dk_none and not dk_none["ok"] and not dk_none["needed"] and "make-dock-tray.sh" in dk_none["fix"] and "docs/DOCK.md" in dk_none["fix"]
-      and dk_two and (dk_two["ok"] or sys.platform == "darwin") and dk_two["detail"].startswith("2 applets for"), (dk_none, dk_two))
+      and dk_two and not dk_two["ok"] and dk_two["detail"].startswith("2 applets for") and "צ׳רלי" in dk_two["detail"]
+      and dk_all and (dk_all["ok"] or sys.platform == "darwin") and dk_all["detail"].startswith("3 applets for"), (dk_none, dk_two, dk_all))
 check("docs (#77): the Dock options are written down with what each needs measured, and the fallback in use",
       all(x in (HERE.parent / "docs" / "DOCK.md").read_text() for x in ("Chrome Safe Storage", "--password-store=basic", "APFS clone", "Gatekeeper",
                                                                         "NSDockTile", "--window-name", "make-dock-tray.sh")))
@@ -3889,6 +3891,15 @@ import plistlib as _pl
 check("doctor: a job running the same work under another name counts as there (named), like install.sh; a missing one is still missing",
       dj.job_scheduled(djl, "com.rainbowomma.heal") == "com.example.old-heal" and dj.job_scheduled(djl, "com.rainbowomma.agent-office-sweep") is False,
       (dj.job_scheduled(djl, "com.rainbowomma.heal"),))
+
+dkf = tmp / "dock-nfd"; dkf.mkdir()
+(dkf / unicodedata.normalize("NFD", "1 · צ׳רלי — דפדפן סוכן.app")).mkdir()
+(dkf / "2 · Alpha — agent browser.app").mkdir()
+dm_ = bo.dock_missing({"a": {"label": "Alpha"}, "c": {"label": "צ׳רלי"}, "b": {"label": "Bravo"}}, dkf)
+dd_ = load("rainbowomma-doctor.py"); dd_.MAC = False
+dchk = [c for c in dd_.checks({"a": {"label": "Alpha"}, "b": {"label": "Bravo"}}) if c["check"] == dd_.t("dr.dock")] if hasattr(dd_, "checks") else None
+check("Dock group: an agent without its applet is named — the same answer in heal and in the doctor; a name the Mac stored decomposed still matches",
+      dm_ == ["Bravo"], (dm_, dchk))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

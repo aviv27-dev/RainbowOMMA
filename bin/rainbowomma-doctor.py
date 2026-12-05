@@ -110,8 +110,13 @@ def run_checks(launch_agents=None):
                                                  text=True, timeout=10).stdout
         except (OSError, subprocess.SubprocessError):
             docked = None
-    out.append(check(t("dr.dock"), bool(apps) and docked is not False,
-                     t("dr.dock_detail", n=len(apps), agents=len(reg)) + ("" if docked is None else " · " + t("dr.dock_in" if docked else "dr.dock_out")),
+    try:                                                  # the same per-agent check heal makes, so the two never disagree
+        missing = _load("rainbow_browser_owner_dock", "browser-owner.py").dock_missing(reg, tray)
+    except Exception:
+        missing = []
+    out.append(check(t("dr.dock"), bool(apps) and docked is not False and not missing,
+                     t("dr.dock_detail", n=len(apps), agents=len(reg)) + ("" if docked is None else " · " + t("dr.dock_in" if docked else "dr.dock_out"))
+                     + (" · " + t("dr.dock_missing", names=", ".join(missing)) if missing else ""),
                      t("dr.dock_fix"), needed=False))
     stays = sorted(n for n, a in reg.items() if not a.get("idleMinutes") and not a.get("managedBy") and not a.get("stayUp"))
     out.append(check(t("dr.idle_policy"), not stays, t("dr.idle_stays", names=", ".join(stays)) if stays else t("dr.idle_all"),
