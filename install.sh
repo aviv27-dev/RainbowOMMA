@@ -172,6 +172,33 @@ end "$WORD" "readable by you only"
 job() {   # job <label> <what> — write the launchd job from install/<label>.plist with absolute paths, and load it
   local label="$1" what="$2" plist="$AGENTS_DIR/$1.plist"
   begin "$what job $label"
+  # the same work already scheduled under another name (an install from before the jobs had these names): no second job
+  local other
+  other="$(python3 -I - "$AGENTS_DIR" "$label" <<'PY'
+import plistlib, sys
+from pathlib import Path
+agents, label = Path(sys.argv[1]), sys.argv[2]
+want = {"com.rainbowomma.heal": ({"browser-owner"}, "heal"), "com.rainbowomma.tabs": ({"browser-owner"}, "tabs"),
+        "com.rainbowomma.agent-office-sweep": ({"agent-office", "office-owner"}, "sweep")}.get(label)
+if want and agents.is_dir():
+    for f in sorted(agents.glob("*.plist")):
+        if f.stem == label:
+            continue
+        try:
+            d = plistlib.loads(f.read_bytes())
+        except Exception:
+            continue
+        args = [str(x) for x in (d.get("ProgramArguments") or [d.get("Program") or ""])]
+        tools = {Path(a).name.removesuffix(".py") for a in args}
+        if tools & want[0] and want[1] in args:
+            print(f"{d.get('Label') or f.stem} ({f})")
+            break
+PY
+)"
+  if [ -n "$other" ]; then
+    end kept "already scheduled as $other — not adding a second job (remove that one first to get $label)"
+    return
+  fi
   JOBS="${JOBS:+$JOBS, }$label"
   if [ "$DRY" = 1 ]; then end would "write $plist, with absolute paths, and load it"; return; fi
   mkdir -p "$AGENTS_DIR"

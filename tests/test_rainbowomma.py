@@ -1316,6 +1316,19 @@ hp = fake_home / "Library" / "LaunchAgents" / "com.rainbowomma.heal.plist"
 check("install --with-heal: the heal job, every 30 minutes and at login, with absolute paths",
       r.returncode == 0 and hp.exists() and "~" not in hp.read_text() and f"{fake_home}/bin/browser-owner" in hp.read_text()
       and "<integer>1800</integer>" in hp.read_text(), r.stdout + r.stderr)
+old_job = fake_home / "Library" / "LaunchAgents" / "com.example.old-sweep.plist"
+import plistlib
+old_job.write_bytes(plistlib.dumps({"Label": "com.example.old-sweep", "ProgramArguments": ["/bin/bash", f"{fake_home}/bin/office-owner", "sweep", "--scheduled"]}))
+sp_new = fake_home / "Library" / "LaunchAgents" / "com.rainbowomma.agent-office-sweep.plist"
+sp_was = sp_new.read_bytes() if sp_new.exists() else None
+if sp_was is not None:
+    sp_new.unlink()
+r_dup = subprocess.run(["bash", installer, "--with-sweep", "--with-heal"], capture_output=True, text=True, env=ienv)
+check("install: a job already scheduled under another name (the same tool and command) is kept, and no second one is added; the others still are",
+      r_dup.returncode == 0 and not sp_new.exists() and "com.example.old-sweep" in r_dup.stdout and hp.exists(), r_dup.stdout[-800:] + r_dup.stderr)
+old_job.unlink()
+if sp_was is not None:
+    sp_new.write_bytes(sp_was)
 tray = (HERE.parent / "install" / "make-dock-tray.sh").read_text()
 check("Dock tray: the person's own Chrome closes the group (human.json color, or neutral grey)",
       "human-chrome.sh" in tray and "dock.human_name" in tray and "#B0BEC5" in tray)
