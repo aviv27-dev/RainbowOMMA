@@ -182,12 +182,14 @@ def menubar_state(root=None, apps=SWIFTBAR_APPS):
     folder) or None, "swiftbar": SwiftBar is installed} — the script alone shows nothing: SwiftBar runs it"""
     root = Path(os.path.expanduser(root or os.environ.get("RAINBOW_HOME") or "~/.rainbowomma"))
     folders = [root / "swiftbar"]
-    try:
-        pd = subprocess.run(["defaults", "read", "com.ameba.SwiftBar", "PluginDirectory"], capture_output=True, text=True, timeout=5).stdout.strip()
-        if pd:
-            folders.insert(0, Path(os.path.expanduser(pd)))
-    except (OSError, subprocess.SubprocessError):
-        pass
+    pd = os.environ.get("RAINBOW_SWIFTBAR_DIR")           # tests (and anyone) name the plugin folder; else SwiftBar's own setting
+    if pd is None:
+        try:
+            pd = subprocess.run(["defaults", "read", "com.ameba.SwiftBar", "PluginDirectory"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pd = ""
+    if pd:
+        folders.insert(0, Path(os.path.expanduser(pd)))
     plugin = next((f for d in folders if d.is_dir() for f in sorted(d.glob("rainbowomma.*.sh"))), None)
     return {"plugin": plugin, "swiftbar": any(Path(os.path.expanduser(a)).exists() for a in apps)}
 

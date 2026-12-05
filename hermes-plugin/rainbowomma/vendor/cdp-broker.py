@@ -110,7 +110,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
-        self.last_cmd, self.click_checked = time.time(), 0.0
+        self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
     # ── Chrome ──
     def start_chrome(self):
@@ -185,7 +185,9 @@ class Broker:
 
     def held(self, method):
         """the agent must wait for its person (rainbow_hold) → what it is told, else None. A command that is the agent
-        working (not a read or setup) after the person clicked in this Chrome since the agent last acted holds it."""
+        working (not a read or setup) after the person clicked in this Chrome holds it. A click counts when it came after the
+        last check that found none (quiet_since) — not after the last command: a working agent sends several a second, and
+        a click seconds ago would never be newer than that."""
         if not rainbow_hold or not (rainbow_presence and rainbow_presence.counts_as_activity(method)):
             return None
         name, now = self.a["name"], time.time()
@@ -193,18 +195,19 @@ class Broker:
         if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
             self.click_checked = now
             try:
-                if rainbow_hold.intervened([self.proc.pid], now - self.last_cmd):
+                if rainbow_hold.intervened([self.proc.pid], now - self.quiet_since):
                     h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
                     try:
                         import rainbow_receipts
                         rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
                     except Exception:
                         pass
+                else:
+                    self.quiet_since = now
             except Exception:
                 h = None
         if h:
             return rainbow_hold.refusal(name, h)
-        self.last_cmd = now
         return None
 
     def load_tab_focus(self):

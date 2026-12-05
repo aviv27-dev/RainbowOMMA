@@ -89,6 +89,13 @@ you into every agent's browser, and an agent's Office documents close with its s
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- A person's click held an agent only while it was quiet. A working agent sends several commands a second, and the
+  broker compared the click to the last command, so a click seconds ago never counted. It now compares the click to the
+  last check that found none: a busy agent is held within 2 s. `browser-owner open` caught by such a hold answers `held`
+  with what to do, not an unexpected error.
+- The test suite read the host's SwiftBar plugin folder, and on a Mac with SwiftBar it overwrote the live menu bar
+  script. `RAINBOW_SWIFTBAR_DIR` (honored by `install.sh` and the doctor) now names the folder, and the suite sets its
+  own.
 - `install.sh --with-menubar` wrote the menu bar script and said little about the SwiftBar it needs. Without SwiftBar,
   there was no menu bar item and no Continue for a waiting agent. `rainbowomma-doctor` now names that, with
   `brew install --cask swiftbar` and the plugin folder to choose.

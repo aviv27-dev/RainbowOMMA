@@ -1221,14 +1221,20 @@ def do_open(a, url, by):
             return code or 1, res
     present = by != "human" and rainbow_presence.presence()["present"]
     st = load(a) if a.get("state") else {}
-    with cdp_for(a, timeout=10) as c:
-        pages = rainbow_tabs.pages_of(c)
-        mini = bool(pages) and window_minimized(c, pages[0]["id"])
-        held = by != "human" and minimized_hold(st, mini)
-        loud = by == "human" or not (present or held)
-        tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
-        if tid and loud:
-            c.call("Target.activateTarget", {"targetId": tid})
+    try:
+        with cdp_for(a, timeout=10) as c:
+            pages = rainbow_tabs.pages_of(c)
+            mini = bool(pages) and window_minimized(c, pages[0]["id"])
+            held = by != "human" and minimized_hold(st, mini)
+            loud = by == "human" or not (present or held)
+            tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
+            if tid and loud:
+                c.call("Target.activateTarget", {"targetId": tid})
+    except OSError:
+        h = rainbow_hold.get(a["name"]) if by != "human" else None   # the broker held it just now (the person clicked in it)
+        if h:
+            return 2, {"status": "held", "state": h["state"], "why": rainbow_hold.refusal(a["name"], h)}
+        raise
     if tid:
         st["workTab"] = tid                                     # the tab it works in: `front` shows this one
     if a.get("state"):
