@@ -68,6 +68,11 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   `RAINBOW_TEST_SWAP` in the heal and doctor checks, so a stray Chrome or a full swap doesn't turn them red.
 
 ### Fixed
+- `"bookmarks": "all"` copied nothing from a Chrome signed in to Google: it keeps the account's bookmarks in
+  `AccountBookmarks`, often with no `Bookmarks` file at all. Both are read now: per root, the local ones first, then the
+  account's that aren't already there.
+- `rainbowomma-doctor` listed the sweep and heal jobs as missing when they ran under another name, though `install.sh`
+  kept them; it now names the job that does the work.
 - `install.sh --with-sweep` / `--with-heal` / `--with-tab-sweep` added a second job next to one an older install had
   scheduled under another name, so the same work ran twice. A job whose command already runs that tool for that work
   is now kept, and the installer says so.
