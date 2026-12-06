@@ -7,9 +7,30 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
-**Before upgrading:** an agent's browser now closes when its session ends and opens fresh. An agent whose browser must
-stay up on one site gets `"stayUp": "https://…"` in its row; one that should bring its last session back gets
-`"restoreTabs": "lastJob"`.
+## [0.6.0] — 2026-12-06
+
+Agents stay out of your way. An agent's browser is off unless it's working, and it opens fresh, so the tab in front is
+always the one it works in. No agent window comes forward by itself while you are at the Mac (a remote-desktop session
+counts), and one you minimized stays down. A click in an agent's browser stops it until you say go on, in its chat or
+with Continue in the menu bar. Tabs a person must sign in to again with a smart card are kept, your bookmarks can follow
+you into every agent's browser, and an agent's Office documents close with its session.
+
+### Action needed
+- An agent's browser now closes when its session ends, and opens fresh. One that must stay up on one site: add
+  `"stayUp": "https://…"` to its row in `browsers.json`. One that should bring its last session back: add
+  `"restoreTabs": "lastJob"`.
+- Tabs a person must enter again (a smart card and its PIN): list their sites under `"keepTabs"` in `browsers.json`.
+- Move your agents to pipe mode (`"cdp": "pipe"` in each row) for the working tab in front, the no-jump rule for every
+  browser tool, and the stop-on-click. Then run `install.sh --adapter hermes` again (Hermes) or `browser-owner mcp-config`
+  (an MCP server) and restart them; `rainbowomma-doctor` names what still points at the old port.
+- Reaching the Mac some other way than RustDesk or Screen Sharing: list your tool's process under `"presence": {"remote":
+  [...]}`, or an idle remote session will count as nobody there.
+- Want your bookmarks in the agents' browsers: `"bookmarks": "all"` at the top of `browsers.json`.
+- The menu bar item (with Continue for an agent that waits) needs SwiftBar: `brew install --cask swiftbar`, then
+  `install.sh --with-menubar` and choose the plugin folder it names in SwiftBar.
+- Hermes Agent, only if you use the RainbowOMMA plugin (not the `rainbowomma-session-start` / `-end` hooks): restart it,
+  so the plugin's new session start and end load. With the hooks, the new `finish` runs as soon as the tools are installed.
+- Rebuild the desktop icons (`install/make-desktop-apps.sh`) for your icon to take your name and color.
 
 ### Added
 - `office-owner done --agent NAME`: an agent's session is over. Every document it leased closes if it is saved (an
@@ -126,6 +147,9 @@ stay up on one site gets `"stayUp": "https://…"` in its row; one that should b
   checked whether someone was there. With a person at the Mac the tab now opens in the background
   (`Target.createTarget` with `background`) and nothing is activated; `finish` for a `stayUp` agent does the same.
   Nobody there: as before, the agent's window and tab come to the front.
+- `browser-owner human-paint` said `painted` for a Chrome signed in to Google, whose account theme puts its own color
+  back at the next start. It now writes nothing there and says to pick the color once in Chrome (⋮ → Customize Chrome),
+  where it is saved with the account.
 - `finish` for a `stayUp` agent left a tab open when a client was still attached to it (a browser tool's leftover
   connection from the session that just ended). Now only the kept tabs stay.
 - Hermes agents' tabs stayed open after a session: the plugin closed the session's job at its end, but never started
@@ -536,6 +560,7 @@ First public release.
 - Desktop open/close icons, the human's Chrome theme, and `kill-chrome.sh` that spares every agent browser.
 - Tests on macOS in CI (fakes only — never a real browser or app).
 
+[0.6.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.6.0
 [0.5.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.5.0
 [0.4.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.4.0
 [0.3.1]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.3.1
