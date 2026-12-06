@@ -7,7 +7,7 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
-## [0.6.0] — 2026-12-05
+## [0.6.0] — 2026-12-06
 
 Agents stay out of your way. An agent's browser is off unless it's working, and it opens fresh, so the tab in front is
 always the one it works in. No agent window comes forward by itself while you are at the Mac (a remote-desktop session
