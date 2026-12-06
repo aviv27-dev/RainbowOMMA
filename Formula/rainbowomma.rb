@@ -5,8 +5,8 @@
 class Rainbowomma < Formula
   desc "One Mac, Many Agents: a colored Chrome, ports, processes and a guard per AI agent"
   homepage "https://github.com/aviv27-dev/RainbowOMMA"
-  url "https://github.com/aviv27-dev/RainbowOMMA/archive/refs/tags/v0.5.0.tar.gz"
-  sha256 "cd58304262c7c2b16f0a805a70ab84b55fe03defd8ee7b4385ed477f762f5cb3"
+  url "https://github.com/aviv27-dev/RainbowOMMA/archive/refs/tags/v0.6.0.tar.gz"
+  sha256 "4cce142e70ee18a21e832d548a4731f44ae7f5f96bbee0c24f81e564dcd8d221"
   license "Apache-2.0"
 
   depends_on :macos     # and a python3: Homebrew's, or the developer tools' (xcode-select --install) — install.sh checks
