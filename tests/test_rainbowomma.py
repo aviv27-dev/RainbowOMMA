@@ -905,8 +905,9 @@ ao.subprocess, ao.RUN = _sub, _run
 check("open fails → no 'launched by the owner' record is left behind", code == 1 and "word" not in ao.apps_state(), (out, ao.apps_state()))
 # 7: a theme install leaves no file descriptors behind
 bo3 = load("browser-owner.py")
+_theme_argv = []
 class _NoChrome:
-    def __init__(self, *a, **k): pass
+    def __init__(self, *a, **k): _theme_argv.append(list(a[0]) if a else [])
     def terminate(self): pass
     def wait(self, timeout=None): return 0
     def kill(self): pass
@@ -917,6 +918,8 @@ t0 = time.time()
 ok, why = bo3.install_theme({"profile": str(tmp / "fd-profile")}, tmp, timeout=3)
 check("install_theme: no file descriptor leaks, and a Chrome that never answers is seen at once (EOF), not after the timeout",
       not ok and len(os.listdir(fd_dir)) == n0 and time.time() - t0 < 2, (n0, len(os.listdir(fd_dir)), why))
+check("install_theme: its pipe Chrome does not set navigator.webdriver (--disable-blink-features=AutomationControlled)",
+      _theme_argv and "--remote-debugging-pipe" in _theme_argv[-1] and "--disable-blink-features=AutomationControlled" in _theme_argv[-1], _theme_argv)
 # 8: the theme install's own clean quit is told apart, without hiding the real lastStop
 qp = tmp / "q-profile"; (qp / "Default").mkdir(parents=True, exist_ok=True)
 (qp / "Default" / "Preferences").write_text(json.dumps({"profile": {"exit_type": "Normal"}}))
@@ -2420,6 +2423,8 @@ check("broker: at every start it loads the tab-focus extension over the pipe —
       and sorted(x.name for x in ext_dir.iterdir()) == ["manifest.json", "worker.js"]
       and json.loads((ext_dir / "manifest.json").read_text())["permissions"] == ["tabs", "webNavigation"]
       and '"reload"' in (ext_dir / "worker.js").read_text() and "--enable-unsafe-extension-debugging" in cbm.chrome_argv(brow), sent_b)
+check("broker: the agent's pipe Chrome does not set navigator.webdriver, so Google lets the person sign in (a port never set it)",
+      "--remote-debugging-pipe" in cbm.chrome_argv(brow) and "--disable-blink-features=AutomationControlled" in cbm.chrome_argv(brow), cbm.chrome_argv(brow))
 preg = json.loads(REG.read_text()); preg["agents"]["alpha"]["cdp"] = "pipe"; preg["agents"]["alpha"].pop("launcher", None); PREG = tmp / "pipe-reg.json"; PREG.write_text(json.dumps(preg))
 pa_ = bo.registry(PREG)["alpha"]
 pipe_cmd = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-pipe --no-first-run"
