@@ -7,6 +7,12 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
+### Fixed
+- Google refused to let you sign in to an agent's browser in pipe mode ("this browser or app may not be secure"):
+  Chrome treats `--remote-debugging-pipe` as automation and sets `navigator.webdriver`. The pipe launches now add
+  `--disable-blink-features=AutomationControlled`, so a pipe browser looks like a port one did. Restart an agent's
+  browser (or let it close after its job) to pick this up.
+
 ## [0.6.0] — 2026-12-06
 
 Agents stay out of your way. An agent's browser is off unless it's working, and it opens fresh, so the tab in front is

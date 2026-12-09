@@ -421,6 +421,7 @@ def chrome_argv(a):
     """the agent's Chrome on a pipe — the same flags as on a port, without the port"""
     app = Path(a.get("chrome_app") or "/Applications/Google Chrome.app")
     return [str(app / "Contents" / "MacOS" / app.name[:-4]), f"--user-data-dir={a['profile']}", "--remote-debugging-pipe",
+            "--disable-blink-features=AutomationControlled",  # else the pipe sets navigator.webdriver and Google refuses sign-in
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
             "--disable-features=OptimizationGuideOnDeviceModel", "--no-first-run", "--no-default-browser-check",
             *([] if a.get("restoreTabs") == "none" else ["--restore-last-session"]), "--hide-crash-restore-bubble",
