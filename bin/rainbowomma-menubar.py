@@ -3,8 +3,9 @@
 
 SwiftBar (https://swiftbar.app) runs the plugin install.sh --with-menubar writes, every 10 seconds; this prints its menu:
     the title     one dot per agent — filled when its browser is up — or ⏸ while the human paused all agents
-    the menu      each agent: its status, open / bring to front, close · pause / resume all agents (⌘⌥⌃P)
-                  · take over the screen / hand it back
+    the menu      waiting for you: each held agent, why, and its own Continue
+                  · browsers: each agent's status, open / bring to front, close
+                  · you: pause / resume all agents (⌘⌥⌃P), take over the screen / hand it back, the panel
                   · the latest receipts · the doctor
 Read-only: every action in the menu runs the same tool the human could run in a terminal.
 """
@@ -53,25 +54,46 @@ def clean(x):
     return re.sub(r"[\x00-\x1f\x7f|]+", " ", str(x if x is not None else ""))
 
 
+def header(text, symbol):
+    """a section title: grey, not clickable, with an SF Symbol (macOS 11+; older SwiftBar shows the text alone)"""
+    return f"{clean(text)} | sfimage={symbol} color=#757575 size=12"
+
+
 def menu(agents, paused, receipts, screen=None, holds=None):
+    """the held agents first (each with its own Continue), then the browsers, then what the human controls"""
     lines = []
     if paused:
         lines.append(f"⏸ {t('mb.paused_title')}")
     else:
         lines.append(" ".join(ansi_dot(a["color"], a.get("up")) for a in agents) + " | ansi=true" if agents else "🌈")
     lines.append("---")
+    holds = holds or {}
+    held = [a for a in agents if a["agent"] in holds]
+    if held:
+        lines.append(header(t("mb.h_waiting"), "hand.raised"))
+        for a in held:
+            h = holds[a["agent"]]
+            color = a["color"] if re.fullmatch(r"#[0-9A-Fa-f]{6}", str(a.get("color"))) else "#757575"
+            lines.append(f"⏳ {clean(a['label'])} — {clean(t('mb.held_' + h['state']))} | color={color}")
+            if h.get("why"):
+                lines.append(f"{clean(h['why'])[:80]} | color=#757575 size=12")
+            lines.append(f"▶ {t('mb.resume_agent')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human")
+                         )
+        lines.append("---")
+    lines.append(header(t("mb.h_browsers"), "macwindow.on.rectangle"))
     for a in agents:
         color = a["color"] if re.fullmatch(r"#[0-9A-Fa-f]{6}", str(a.get("color"))) else "#757575"
-        h = (holds or {}).get(a["agent"])
+        h = holds.get(a["agent"])
         lines.append(f"{clean(a['label'])} — {clean(a['status'])}" + (f" · ⏳ {clean(t('mb.held_' + h['state']))}" if h else "") + f" | color={color}")
         if h:
-            if h.get("why"):
-                lines.append(f"--{clean(h['why'])[:80]} | color=#757575")
             lines.append(f"--▶ {t('mb.resume_agent')} | " + action("browser-owner", "resume", a["agent"], "--by", "human"))
         lines.append(f"--{t('mb.front') if a.get('up') else t('mb.open')} | " + action("desk-browser.sh", "open", a["agent"]))
         if a.get("up"):
             lines.append(f"--{t('mb.close')} | " + action("desk-browser.sh", "close", a["agent"]))
+    if any(a.get("updatePending") for a in agents):
+        lines.append(f"⬆ {t('mb.update_all')} | " + action("browser-owner", "update", "all", "--by", "human"))
     lines.append("---")
+    lines.append(header(t("mb.h_you"), "person.crop.circle"))
     if paused:
         lines.append(f"▶ {t('mb.resume_all')} | " + action("rainbowomma-pause", "off") + f" shortcut={PAUSE_SHORTCUT}")
     else:
@@ -82,15 +104,15 @@ def menu(agents, paused, receipts, screen=None, holds=None):
         if screen and screen.get("holder"):
             lines.append(f"{clean(t('mb.screen_held', who=screen['holder']))} | color=#757575")
         lines.append(f"🖐 {t('mb.takeover')} | " + action("screen-owner", "takeover"))
-    if any(a.get("updatePending") for a in agents):
-        lines.append(f"⬆ {t('mb.update_all')} | " + action("browser-owner", "update", "all", "--by", "human"))
+    if (HERE / "rainbow-panel.sh").exists():
+        lines.append(f"{t('mb.panel')} | " + action("rainbow-panel.sh", refresh=False) + " sfimage=slider.horizontal.3")
     lines.append("---")
     lines.append(t("mb.recent"))
     for r in reversed(receipts):
         who = r.get("agent") or "—"
         lines.append("--" + clean(f"{str(r.get('at', ''))[11:16]} {who}: {r.get('tool')} {r.get('action')} → {r.get('status')}")[:120]
                      + " | size=12")
-    lines.append(f"{t('mb.doctor')} | " + action("rainbowomma-doctor", terminal=True, refresh=False))
+    lines.append(f"{t('mb.doctor')} | " + action("rainbowomma-doctor", terminal=True, refresh=False) + " sfimage=stethoscope")
     return "\n".join(lines)
 
 

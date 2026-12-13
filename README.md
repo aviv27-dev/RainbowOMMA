@@ -149,7 +149,8 @@ home folder, the whole disk or a system folder.
 
 ### 🚦 A stop button, and your agents in the menu bar
 `install.sh --with-menubar` adds a [SwiftBar](https://swiftbar.app) item: one dot per agent in its color (filled while its
-browser is up), and per agent "open / bring to front" and "close". **Pause all agents** (⌘⌥⌃P, or
+browser is up). An agent waiting for you comes first, with why and its own **Continue**; then the browsers, each with
+"open / bring to front" and "close"; then your controls and the panel. **Pause all agents** (⌘⌥⌃P, or
 `~/bin/rainbowomma-pause on`) is the stop button: the guardrail refuses every command and tool call, and the cursor proxy
 answers computer-use actions with an error, until you resume. Nothing is killed. The latest receipts are in the menu
 too.
@@ -372,10 +373,16 @@ never touched.
 Each running agent browser still shows in the Dock as "Google Chrome". Why it can't simply be renamed, and the options
 that would need measuring, are in [docs/DOCK.md](docs/DOCK.md).
 
-`bin/rainbow-panel.sh` opens one window for all of it: every browser on the Mac — yours and each agent's — with open,
-close and bring to front, a color and a name per agent, and a form that adds an agent to `browsers.json` (through
-browser-owner's own validation: a bad row is refused and the file stays as it was). It is a native window on a local
-server bound to 127.0.0.1 with a key per launch, so no web page can drive it; it exits a minute after you close it.
+`bin/rainbow-panel.sh` opens one window for all of it, laid out like the iOS Settings app: what needs you first (an
+agent waiting for your permission, with a big Continue), every browser on the Mac — yours and each agent's — with open,
+close and bring to front, and every setting in `browsers.json` as a switch, a choice or a number, per agent and for all
+of them (presence, protection, tabs, updates), each with its default and when it takes effect (at the next start, at
+the next command, or — in pipe mode — after a restart). Saves go through browser-owner's own validation under a file
+lock: a bad value is refused and the file stays as it was, byte for byte; fields it doesn't know are kept. The window
+switches between English and Hebrew, and light and dark, on its own. It is a native window on a local server bound to
+127.0.0.1 with a key per launch, so no web page can drive it; it exits a minute after you close it.
+`rainbow-panel.py --demo` shows it with made-up agents and changes nothing; `node tools/capture-panel-demo.js` takes its
+screenshots.
 
 ![Colored desktop icons for opening and closing each agent's browser, the human's Chrome, and all agents](docs/images/desktop-icons.png)
 

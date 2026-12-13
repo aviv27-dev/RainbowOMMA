@@ -7,6 +7,18 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
+### Added
+- The panel, rebuilt like the iOS Settings app: what needs you first (a held agent with a big Continue), the browsers,
+  and every `browsers.json` setting per agent and for all agents, as switches, choices and numbers with their default
+  and when each takes effect. Read-only fields (profile, ports, the launcher) are shown, not edited. English and Hebrew,
+  light and dark, chosen in the window. `--demo` shows made-up agents and refuses every change.
+- The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
+  and "Open the panel…".
+
+### Changed
+- Every change the panel makes to `browsers.json` is written under a file lock, checked by browser-owner first, and
+  replaced in one step; two windows saving at once both keep their change.
+
 ## [0.6.1] — 2026-12-13
 
 Fixes from a code review, Google sign-in in pipe mode, and a clean PDF option.

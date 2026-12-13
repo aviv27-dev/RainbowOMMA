@@ -15,7 +15,6 @@ window stops asking. The window is rainbow-panel.js (a native AppKit window with
 from __future__ import annotations
 
 import argparse
-import fcntl
 import importlib.util
 import json
 import os
@@ -23,7 +22,6 @@ import re
 import secrets
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +29,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from rainbow_i18n import M, direction, lang, t  # noqa: E402
+import rainbow_settings  # noqa: E402
+from rainbow_i18n import LANGS, M, direction, lang, t  # noqa: E402
 
 DESK = Path(os.environ.get("RAINBOW_DESK") or HERE / "desk-browser.sh")
 HUMAN_CHROME = HERE / "human-chrome.sh"
@@ -74,11 +73,116 @@ def human():
 
 
 def texts():
-    """the window's words, in the panel's language"""
-    return {k[len("panel."):]: t(k) for k in M if k.startswith("panel.")}
+    """the window's words in every language it can show (the language is the window's own choice, not a setting)"""
+    return {lg: {k[len("panel."):]: (M[k].get(lg) or M[k]["en"]) for k in M if k.startswith("panel.")} for lg in LANGS}
+
+
+DEMO = False                                  # --demo: fixed generic agents; nothing on this Mac is read, nothing is written
+DEMO_AGENTS = [("alpha", "Alpha", "#8E24AA", "up"), ("bravo", "Bravo", "#E53935", "up"), ("charlie", "Charlie", "#1E88E5", "down"),
+               ("delta", "Delta", "#00897B", "up"), ("echo", "Echo", "#F4511E", "up"), ("foxtrot", "Foxtrot", "#3949AB", "down"),
+               ("golf", "Golf", "#D81B60", "up"), ("hotel", "Hotel", "#00ACC1", "up")]
+
+
+def demo_raw():
+    agents = {}
+    for i, (n, label, color, _st) in enumerate(DEMO_AGENTS):
+        agents[n] = {"label": label, "port": 9222 + i, "profile": f"~/agents/{n}-profile", "color": color}
+    agents["alpha"].update(stayUp="https://portal.example/", cdp="pipe", keepTabs=[{"match": "*.portal.example", "keep": 1, "why": "smart card"}])
+    agents["bravo"].update(idleMinutes=30, apps={"Notes": "deny"})
+    agents["delta"].update(managedBy="~/bin/other-tool")
+    return {"bookmarks": "all", "presence": {"idleSeconds": 60}, "tabSweep": {"mode": "dry-run"}, "agents": agents}
+
+
+def demo_state():
+    agents = [{"agent": n, "label": label, "color": color, "port": 9222 + i, "status": st, "up": st == "up", "offByHuman": n == "foxtrot",
+               "offAt": "2026-01-01T10:15:00", "lastStop": None, "lastStart": None, "managedBy": "other-tool" if n == "delta" else None,
+               "updatePending": n == "golf", "version": "120.0", "installedVersion": "121.0"}
+              for i, (n, label, color, st) in enumerate(DEMO_AGENTS)]
+    return {"human": {"label": t("bo.human_label"), "color": HUMAN_COLOR, "running": True}, "agents": agents, "nextPort": 9230,
+            "demo": True}
+
+
+DEMO_HOLDS = {"bravo": {"state": "needs-permission", "why": "Send the signed form?", "at": "2026-01-01T10:20:00"}}
+DEMO_DOCTOR = {"status": "problems", "checks": [
+    {"check": "browsers.json", "ok": True, "needed": True, "detail": "8 agents", "fix": ""},
+    {"check": "background jobs", "ok": True, "needed": True, "detail": "heal, idle", "fix": ""},
+    {"check": "Dock", "ok": False, "needed": True, "detail": "hotel has no Dock icon", "fix": "install/make-dock-tray.sh"},
+    {"check": "menu bar", "ok": True, "needed": False, "detail": "SwiftBar", "fix": ""}]}
+
+
+def run_tool(*argv, timeout=60):
+    """one of the tools beside this one → (exit code, its JSON answer or {})"""
+    try:
+        r = subprocess.run([str(HERE / argv[0]), *argv[1:]], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, {}
+    try:
+        return r.returncode, json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return r.returncode, {}
+
+
+RUN = run_tool                                # tests replace it
+
+
+def holds():
+    if DEMO:
+        return {"holds": DEMO_HOLDS}
+    return {"holds": RUN("browser-owner", "holds", timeout=20)[1].get("holds") or {}}
+
+
+def summary():
+    if DEMO:
+        return {"paused": False, "presence": {"present": False, "why": "away"}, "screen": {"holder": None}, "demo": True}
+    paused = (bo.SHARED / "state" / "paused.json").exists() or (bo.SHARED / "state" / "paused.json").is_symlink()
+    return {"paused": paused, "presence": RUN("browser-owner", "presence", timeout=20)[1],
+            "screen": RUN("screen-owner", "who", timeout=20)[1], "demo": False}
+
+
+def doctor():
+    if DEMO:
+        return DEMO_DOCTOR
+    code, out = RUN("rainbowomma-doctor", "--json", timeout=120)
+    return out if out.get("checks") is not None else {"status": "unknown", "checks": []}
+
+
+def settings():
+    raw = demo_raw() if DEMO else json.loads(Path(bo.REGISTRY).read_text(encoding="utf-8"))
+    return {"schema": rainbow_settings.schema(), "values": rainbow_settings.values(raw=raw), "demo": DEMO}
+
+
+def save_settings(who, changes):
+    if who != "global" and (not isinstance(who, str) or not bo.NAME_RE.match(who)):
+        return {"ok": False, "line": t("panel.not_registered")}
+    try:
+        saved = rainbow_settings.apply(who, changes, Path(bo.REGISTRY), check=bo.registry)
+    except Exception as exc:
+        return {"ok": False, "line": f"✗ {exc}"[:240]}
+    return {"ok": True, "saved": saved, "line": t("panel.saved")}
+
+
+def resume(who):
+    """Continue: exactly `browser-owner resume <agent> --by human`, for a registered agent only"""
+    if not isinstance(who, str) or who not in bo.registry():
+        return {"ok": False, "line": t("panel.not_registered")}
+    code, out = RUN("browser-owner", "resume", who, "--by", "human", timeout=30)
+    return {"ok": code == 0, "line": t("panel.resumed") if code == 0 else t("panel.failed")}
+
+
+CONTROLS = {"pause": ("rainbowomma-pause", "on"), "unpause": ("rainbowomma-pause", "off"),
+            "takeover": ("screen-owner", "takeover"), "handback": ("screen-owner", "handback")}
+
+
+def control(action):
+    if action not in CONTROLS:
+        return {"ok": False, "line": t("panel.unknown_action")}
+    code, out = RUN(*CONTROLS[action], timeout=30)
+    return {"ok": code == 0, "line": t("panel.done") if code == 0 else t("panel.failed")}
 
 
 def state():
+    if DEMO:
+        return demo_state()
     rows = bo.processes()
     agents = []
     for a in bo.registry().values():
@@ -115,20 +219,7 @@ def act(action, who):
 
 def write_registry(mutate):
     """change browsers.json through browser-owner's own validation: a bad row is refused and the file is left untouched"""
-    path = Path(bo.REGISTRY)
-    with bo.open_lock(path.with_name(path.name + ".lock")) as lk:   # one writer at a time across processes (two panels):
-        fcntl.flock(lk, fcntl.LOCK_EX)                               # read, change, check and write are one step
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        mutate(raw["agents"])
-        text = json.dumps(raw, ensure_ascii=False, indent=1) + "\n"
-        fd, check = tempfile.mkstemp(prefix=f".{path.stem}.panel-check.", suffix=".json", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(text)
-            bo.registry(Path(check))
-        finally:
-            Path(check).unlink(missing_ok=True)
-        bo.atomic_write(path, text)
+    rainbow_settings.write(lambda raw: mutate(raw["agents"]), Path(bo.REGISTRY), check=bo.registry)   # the one locked writer
 
 
 def set_style(who, color=None, label=None):
@@ -178,7 +269,7 @@ def add_agent(name, label, color):
 
 
 def page():
-    """the window's page, in the panel's language and direction"""
+    """the window's page, in the panel's language and direction (the window can switch language on its own)"""
     html = (HERE / "rainbow-panel.html").read_text(encoding="utf-8")
     return (html.replace("__LANG__", lang()).replace("__DIR__", direction())
                 .replace("/*RAINBOW_TEXT*/null", json.dumps(texts(), ensure_ascii=False).replace("</", "<\\/"))).encode()
@@ -202,18 +293,24 @@ class H(BaseHTTPRequestHandler):
         host_ok = self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
         return host_ok and secrets.compare_digest(self.headers.get("X-Panel-Key") or "", KEY)
 
+    GETS = {"/api/state": lambda: state(), "/api/settings": lambda: settings(), "/api/holds": lambda: holds(),
+            "/api/summary": lambda: summary(), "/api/doctor": lambda: doctor()}
+
     def do_GET(self):
         LAST[0] = time.time()
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":   # every route: the panel's own Host
+            return self._send(403, {"error": "forbidden"})
         if self.path.split("?")[0] == "/":
             return self._send(200, page(), "text/html; charset=utf-8")
-        if self.path == "/api/state":
-            if not self._ok():
-                return self._send(403, {"error": "forbidden"})
-            try:
-                return self._send(200, state())
-            except Exception as exc:
-                return self._send(500, {"error": f"{type(exc).__name__}: {exc}"[:200]})
-        self._send(404, {"error": "not found"})
+        fn = self.GETS.get(self.path)
+        if not fn:
+            return self._send(404, {"error": "not found"})
+        if not self._ok():
+            return self._send(403, {"error": "forbidden"})
+        try:
+            return self._send(200, fn())
+        except Exception as exc:
+            return self._send(500, {"error": f"{type(exc).__name__}: {exc}"[:200]})
 
     def do_POST(self):
         if not self._ok():
@@ -222,7 +319,15 @@ class H(BaseHTTPRequestHandler):
             b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000)) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
+        if DEMO:                                  # the demo changes nothing, whatever is asked
+            return self._send(403, {"ok": False, "error": "demo", "line": t("panel.demo_refused")})
         with LOCK:
+            if self.path == "/api/settings":
+                return self._send(200, save_settings(b.get("who"), b.get("changes")))
+            if self.path == "/api/resume":
+                return self._send(200, resume(b.get("who")))
+            if self.path == "/api/control":
+                return self._send(200, control(b.get("action")))
             if self.path == "/api/act":
                 return self._send(200, act(b.get("action"), b.get("who")))
             if self.path == "/api/style":
@@ -235,7 +340,10 @@ class H(BaseHTTPRequestHandler):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--demo", action="store_true", help="fixed generic agents; reads nothing on this Mac and changes nothing")
     a = ap.parse_args(argv)
+    global DEMO
+    DEMO = a.demo
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
     print(json.dumps({"url": f"http://127.0.0.1:{a.port}/#{KEY}", "title": t("panel.title")}, ensure_ascii=False), flush=True)
 
