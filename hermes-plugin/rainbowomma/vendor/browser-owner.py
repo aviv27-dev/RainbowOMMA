@@ -39,6 +39,9 @@ HERE = Path(__file__).resolve().parent
 REGISTRY = Path(os.environ.get("BROWSER_OWNER_REGISTRY") or HERE / "browsers.json")
 SHARED = Path(os.path.expanduser(os.environ.get("RAINBOW_HOME") or str(HOME / ".rainbowomma")))   # logs, state, themes
 CHROME_APP = "/Applications/Google Chrome.app"
+# --remote-debugging-pipe alone makes Chrome set navigator.webdriver, and Google then refuses the person's own sign-in
+# ("this browser or app may not be secure"). A port does not set it; this keeps the pipe the same.
+PIPE_NOT_WEBDRIVER = "--disable-blink-features=AutomationControlled"
 CHROME_ANY = re.compile(r"\.app/Contents/MacOS/(?:Google Chrome(?: Beta| Canary| Dev| for Testing)?|Chromium)(?=\s--|\s*$)")   # any flavor's main binary
 CHANNELS = {"stable": "/Applications/Google Chrome.app", "beta": "/Applications/Google Chrome Beta.app",
             "dev": "/Applications/Google Chrome Dev.app", "canary": "/Applications/Google Chrome Canary.app",
@@ -868,6 +871,7 @@ def install_theme(a, folder, timeout=25.0):
     app = Path(a.get("chrome_app") or CHROME_APP)
     chrome = str(app / "Contents" / "MacOS" / app.name[:-4])
     p = subprocess.Popen([chrome, f"--user-data-dir={a['profile']}", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+                          PIPE_NOT_WEBDRIVER,
                           "--no-startup-window", "--no-first-run", "--no-default-browser-check"],
                          preexec_fn=child, close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(r1); os.close(w2)

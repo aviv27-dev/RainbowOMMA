@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-office / office-owner — the ONE owner of the shared Office/PDF apps an AI agent touches.
 
-    office-owner open|save|close|renew --agent NAME <file> · office-owner pdf --agent NAME <file.docx> [--out file.pdf] [--force]
+    office-owner open|save|close|renew --agent NAME <file> · office-owner pdf --agent NAME <file.docx> [--out file.pdf] [--force] [--clean | --with-markup]
     office-owner xlsx --agent NAME <book.xlsx> [--out other.xlsx] [--pdf sheet.pdf] [--force]   formulas recalculated by Excel
     office-owner sweep [--max-age-h 3] [--dry-run] · office-owner list · office-owner apps
 
@@ -682,7 +682,21 @@ def out_refusal(dest, src, force):
     return None
 
 
-def cmd_pdf(agent, src, out=None, force=False):
+PDF_CLEAN = ('if (count of revisions of d) is not 0 then accept all revisions d\ntry\n  delete all comments d\nend try\n'
+             'if (count of revisions of d) is not 0 then error "Unaccepted revisions remain"\n'
+             'if (count of Word comments of d) is not 0 then error "Comments remain"\nset print revisions of d to false\n')
+PDF_MARKUP = 'set print revisions of d to true\nset show revisions of d to true\n'
+
+
+def pdf_policy(clean=False, with_markup=False):
+    """the AppleScript run on the temp copy before it is saved as PDF — the source document is never changed.
+    clean: accept every tracked change and delete every comment, and fail if any remain; with_markup: print them shown."""
+    if clean and with_markup:
+        raise ValueError("--clean and --with-markup are mutually exclusive")
+    return PDF_MARKUP if with_markup else PDF_CLEAN if clean else ""
+
+
+def cmd_pdf(agent, src, out=None, force=False, clean=False, with_markup=False):
     p = Path(norm(src))
     if not p.exists():
         return 1, {"status": "failed", "why": t("ao.no_file", path=p)}
@@ -697,6 +711,7 @@ def cmd_pdf(agent, src, out=None, force=False):
     why = out_refusal(dest, p, force)
     if why:
         return 2, {"status": "refused", "why": why}
+    policy = pdf_policy(clean, with_markup)
     bad = preflight(p)
     if bad:                                  # a damaged file opens a dialog in Word that blocks every conversion after it
         log(f"pdf REFUSED {agent} {p} ({bad})")
@@ -714,7 +729,7 @@ def cmd_pdf(agent, src, out=None, force=False):
     close_mine = (f'repeat with x in (documents as list)\ntry\nset n to name of x\nif n is {q(names[0])} or n is {q(names[1])} '
                   f'then close x saving no\nend try\nend repeat')
     script = (f'with timeout of {PDF_TIMEOUT_S - 10} seconds\ntell application "Microsoft Word"\nlaunch\nopen (POSIX file {q(str(tmp))})\n'
-              f'set d to document {q(tmp.name)}\nsave as d file name {q(str(tmp_pdf))} file format format PDF\n{close_mine}\n'
+              f'set d to document {q(tmp.name)}\n{policy}save as d file name {q(str(tmp_pdf))} file format format PDF\n{close_mine}\n'
               f'end tell\nend timeout')
     ok, retried = False, False
     try:
@@ -959,6 +974,8 @@ def main(argv=None):
     x = sub.add_parser("xlsx"); x.add_argument("--agent", required=True); x.add_argument("--out"); x.add_argument("--pdf")
     x.add_argument("--force", action="store_true"); x.add_argument("file")
     pd = sub.add_parser("pdf"); pd.add_argument("--agent", required=True); pd.add_argument("--out"); pd.add_argument("--force", action="store_true"); pd.add_argument("file")
+    pg = pd.add_mutually_exclusive_group(); pg.add_argument("--clean", action="store_true", help="accept all tracked changes and delete all comments first (on the temp copy); fail if any remain")
+    pg.add_argument("--with-markup", action="store_true", help="print tracked changes and comments shown")
     sub.add_parser("apps")
     a = ap.parse_args(argv)
     if getattr(a, "agent", None) is not None and rainbow_receipts.acting_as(a.agent):
@@ -966,7 +983,7 @@ def main(argv=None):
         return 2
     if a.cmd in ("pdf", "xlsx"):            # NOT under the leases lock: conversions run in parallel (each its own copy)
         try:
-            code, out = (cmd_pdf(a.agent.strip().lower(), a.file, a.out, a.force) if a.cmd == "pdf"
+            code, out = (cmd_pdf(a.agent.strip().lower(), a.file, a.out, a.force, a.clean, a.with_markup) if a.cmd == "pdf"
                          else cmd_xlsx(a.agent.strip().lower(), a.file, a.out, a.pdf, a.force))
         except Exception as exc:
             code, out = 1, {"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}
