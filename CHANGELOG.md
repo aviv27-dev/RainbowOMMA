@@ -7,6 +7,11 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
+### Added
+- `office-owner pdf --clean`: accept every tracked change and delete every comment before the PDF is made (on the
+  temp copy; the document itself is untouched), and fail if any remain. `--with-markup` prints them shown instead.
+  Without either flag nothing changes. The Hermes tool `rainbow_convert_to_pdf` takes the same as `markup`.
+
 ### Fixed
 - Google refused to let you sign in to an agent's browser in pipe mode ("this browser or app may not be secure"):
   Chrome treats `--remote-debugging-pipe` as automation and sets `navigator.webdriver`. The pipe launches now add

@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Run the test suite on Linux (fakes only)
         run: python3 tests/test_rainbowomma.py
+      - name: Hermes plugin — vendored copies match bin/, and its own tests
+        run: python3 hermes-plugin/tools/sync_vendor.py --check && python3 hermes-plugin/tests/test_plugin.py
 
   lint:
     runs-on: ubuntu-latest

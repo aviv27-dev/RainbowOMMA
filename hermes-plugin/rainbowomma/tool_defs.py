@@ -129,9 +129,13 @@ TOOLS = [
      "Convert a Word document to PDF through the real Word, on a uniquely named temp copy that is closed by name — the "
      "human's open documents are never touched.",
      _obj({"file": _d(STR, "absolute path of the .docx / .doc / .rtf"), "out": _d(STR, "PDF path, in the same folder as the file (default: beside it, same name)"),
-           "force": _d(BOOL, "replace a PDF that an earlier conversion of yours wrote; anyone else's file is never replaced")}, ["file"]), "agent-office.py",
+           "force": _d(BOOL, "replace a PDF that an earlier conversion of yours wrote; anyone else's file is never replaced"),
+           "markup": {"type": "string", "enum": ["as-is", "clean", "with-markup"],
+                      "description": "tracked changes and comments: as-is (default, Word's own view); clean = accept all changes and delete all comments "
+                                     "on the temp copy first, failing if any remain; with-markup = print them shown. The source file is never changed."}}, ["file"]), "agent-office.py",
      lambda me, a: ["pdf", "--agent", me, *(["--out", _s(a["out"])] if a.get("out") else []),
-                    *(["--force"] if a.get("force") else []), _s(a["file"])], {"timeout": 260}),
+                    *(["--force"] if a.get("force") else []),
+                    *({"clean": ["--clean"], "with-markup": ["--with-markup"]}.get(a.get("markup") or "", [])), _s(a["file"])], {"timeout": 260}),
     ("rainbow_recalc_workbook",
      "Recalculate a workbook's formulas through the real Excel (optionally saving a copy or a PDF), on a temp copy.",
      _obj({"file": _d(STR, "absolute path of the .xlsx"), "out": _d(STR, "save the recalculated copy here (same folder as the file)"),

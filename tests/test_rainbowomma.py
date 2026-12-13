@@ -513,6 +513,40 @@ check("pdf: through real Word, its own uniquely named copy (never 'active docume
       code == 0 and out["renderer"] == "Microsoft Word" and Path(out["pdf"]).exists()
       and all("active document" not in c for c in calls) and any("save as d file name" in c and "ofc-pdf-" in c for c in calls)
       and not list(ao.WORD_DIR.glob("ofc-pdf-*.docx")), (out, calls[:3]))
+def _pdf_script(**kw):
+    calls.clear(); c_, o_ = ao.cmd_pdf("bravo", str(src), force=True, **kw)
+    sc = next((c for c in calls if "save as d file name" in c), ""); return c_, o_, sc
+c_, o_, sc = _pdf_script()
+check("pdf (no flag): Word's own view, as before — no revisions accepted, nothing about printing them", c_ == 0 and "revisions" not in sc and "comments" not in sc, sc)
+c_, o_, sc = _pdf_script(clean=True)
+check("pdf --clean: on the temp copy, before saving, accept all revisions and delete all comments; fail if any remain; don't print revisions",
+      c_ == 0 and sc.index("accept all revisions d") < sc.index("delete all comments d") < sc.index('error "Unaccepted revisions remain"')
+      < sc.index('error "Comments remain"') < sc.index("set print revisions of d to false") < sc.index("save as d file name")
+      and "set d to document \"ofc-pdf-" in sc and src.read_bytes() == SRC_BYTES, sc)
+c_, o_, sc = _pdf_script(with_markup=True)
+check("pdf --with-markup: revisions shown and printed, nothing accepted or deleted",
+      c_ == 0 and sc.index("set print revisions of d to true") < sc.index("save as d file name") and "set show revisions of d to true" in sc
+      and "accept all" not in sc and "delete all comments" not in sc, sc)
+_run0 = ao.RUN
+def _comments_stay(sc_):
+    calls.append(sc_)
+    return (1, 'execution error: Comments remain (-2700)') if 'error "Comments remain"' in sc_ else _run0(sc_)
+ao.RUN = _comments_stay
+c_, o_ = ao.cmd_pdf("bravo", str(src), force=True, clean=True)
+ao.RUN = _run0
+check("pdf --clean: Word could not remove every comment → failed with the reason, no PDF written by that run",
+      c_ == 1 and o_["status"] == "failed" and "Comments remain" in o_["why"] and not list(ao.WORD_DIR.glob("ofc-pdf-*")), o_)
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        ao.main(["pdf", "--agent", "bravo", "--clean", "--with-markup", str(src)]); _ex = None
+except SystemExit as e:
+    _ex = e.code
+check("pdf: --clean and --with-markup together are refused by the command line (usage error)", _ex == 2, _ex)
+try:
+    ao.pdf_policy(True, True); _ex = None
+except ValueError:
+    _ex = "ValueError"
+check("pdf_policy: both at once is an error from Python too, never a silent pick", _ex == "ValueError")
 check("pdf: Word was NOT running → recorded as launched by the owner, with its pid", st["word"]["launchedBy"].startswith("office-owner/")
       and st["word"]["pid"] == 777, st)
 st["word"]["lastActivity"] = time.time() - 5; ao.save_apps_state(st)
