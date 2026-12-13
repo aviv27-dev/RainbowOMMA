@@ -7,6 +7,10 @@ upgrade prints those in full.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-13
+
+Fixes from a code review, Google sign-in in pipe mode, and a clean PDF option.
+
 ### Added
 - `office-owner pdf --clean`: accept every tracked change and delete every comment before the PDF is made (on the
   temp copy; the document itself is untouched), and fail if any remain. `--with-markup` prints them shown instead.
@@ -581,6 +585,7 @@ First public release.
 - Desktop open/close icons, the human's Chrome theme, and `kill-chrome.sh` that spares every agent browser.
 - Tests on macOS in CI (fakes only — never a real browser or app).
 
+[0.6.1]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.6.1
 [0.6.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.6.0
 [0.5.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.5.0
 [0.4.0]: https://github.com/aviv27-dev/RainbowOMMA/releases/tag/v0.4.0
