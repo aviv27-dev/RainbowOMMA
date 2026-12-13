@@ -942,7 +942,7 @@ def ensure_theme(a, st):
 
 
 RESTORE = ("lastJob", "all", "none")
-DEFAULT_IDLE_MINUTES = 60   # an agent browser nobody works in for this long is stopped (#91); "idleMinutes": 0 keeps it up   # restoreTabs: the last session less a finished job's tabs (default) · all of it · none
+DEFAULT_IDLE_MINUTES = 60   # an agent browser nobody works in for this long is stopped (#91); "idleMinutes": 0 keeps it up   # restoreTabs: none (default: a fresh window) · lastJob (default with stayUp) · all
 
 
 def restore_flags(a):
@@ -1789,6 +1789,30 @@ def idle_signals(a):
     return attached, hashlib.sha256(snap.encode()).hexdigest()[:16]
 
 
+def merge_state(a, fields, wait=2.0):
+    """write these fields into the agent's state under its lock, on the state as it is NOW — a stop the person made since
+    the caller read it stays. Never blocks for long (the lock may be held by a start): after `wait` s it gives up → False.
+    None of its callers holds the lock (flock is per open file: a second open + LOCK_EX here would wait on ourselves)."""
+    try:
+        lk = open_lock(a["lock"])
+    except OSError:
+        return False
+    with lk:
+        until = time.time() + wait
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= until:
+                    return False
+                time.sleep(0.1)
+        cur = load(a)
+        cur.update(fields)
+        save(a, cur)
+        return True
+
+
 def activity(a, st):
     """when the agent last worked in its browser → (epoch seconds, what it was), from the newer of: its last command there
     (rainbow_presence.last_activity — cdp-broker in pipe mode, the guard for a browser tool call) and the last real change
@@ -1797,7 +1821,7 @@ def activity(a, st):
     _attached, snap = idle_signals(a)
     if st.get("idleSnap") != snap:
         st.update({"idleSnap": snap, "idleSince": now_iso()})
-        save(a, st)
+        merge_state(a, {"idleSnap": snap, "idleSince": st["idleSince"]})   # never a whole stale snapshot over a stop
     tabs_at = time.time() - (_iso_ago(st.get("idleSince")) or 0)
     cmd = rainbow_presence.last_activity(a["name"]) or {}
     if (cmd.get("at") or 0) > tabs_at:
@@ -1964,41 +1988,17 @@ def heal(reg):
         swap = swap_alert(reg)               # and: swap nearly full → said once per event, with each browser's memory
     except Exception as exc:
         swap = {"swap": "unknown", "why": type(exc).__name__}
-    rows = processes()
     out = []
     for name, a in reg.items():
         if a.get("managedBy") or a.get("noTheme"):
             continue
         st = load(a)
-        if st.get("theme") == theme_key(a) and theme_saved(a):
-            if any(st.pop(k, None) is not None for k in ("themeMissingSince", "themeMissingRuns", "themePending", "themeEscalatedAt")):
-                save(a, st)
-            out.append({"agent": name, "theme": "ok"})
+        if (st.get("theme") == theme_key(a) and theme_saved(a)
+                and not any(k in st for k in ("themeMissingSince", "themeMissingRuns", "themePending", "themeEscalatedAt"))):
+            out.append({"agent": name, "theme": "ok"})            # nothing to write: no lock needed
             continue
-        if profile_unsafe(a):
-            out.append({"agent": name, "theme": "profile-unsafe"})
-            continue
-        v = view(a, st=st, rows=rows)
-        if v["roots"] or v.get("profileBusy"):
-            stays = bool(a.get("stayUp"))           # a stayUp browser never stops by itself: its next start is the person's
-            if not st.get("themeMissingSince"):
-                st["themeMissingSince"] = now_iso()
-                notify("RainbowOMMA", t("bo.heal_missing_stays" if stays else "bo.heal_missing_open", label=a["label"], agent=name))
-                log(a, "heal: theme missing while the browser is open — " + ("it stays up: told the person, once, to restart it"
-                                                                             if stays else "put back on the next start"))
-            st["themeMissingRuns"] = int(st.get("themeMissingRuns") or 0) + 1
-            st["themePending"] = True            # re-applied at the next stop — the idle one included
-            gone = _iso_ago(st["themeMissingSince"]) or 0
-            again = _iso_ago(st.get("themeEscalatedAt"))
-            if not stays and st["themeMissingRuns"] >= THEME_ESCALATE_RUNS and (again is None or again >= 86400):
-                st["themeEscalatedAt"] = now_iso()
-                notify("RainbowOMMA", t("bo.heal_missing_still", label=a["label"], hours=int(gone // 3600)))
-                log(a, f"heal: theme still missing after {int(gone // 3600)} h of open browser — told the human again")
-            save(a, st)
-            out.append({"agent": name, "theme": "missing-open", "since": st.get("themeMissingSince"), "runs": st["themeMissingRuns"]})
-            continue
-        try:
-            lk = open_lock(a["lock"])
+        try:                                     # every write below is under the agent's lock, on a state read under it —
+            lk = open_lock(a["lock"])            # never over a stop the person made a moment ago (offByHuman, lastStop)
         except OSError:
             out.append({"agent": name, "theme": "busy"})
             continue
@@ -2007,6 +2007,34 @@ def heal(reg):
                 fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 out.append({"agent": name, "theme": "busy"})
+                continue
+            st = load(a)
+            if st.get("theme") == theme_key(a) and theme_saved(a):
+                if any(st.pop(k, None) is not None for k in ("themeMissingSince", "themeMissingRuns", "themePending", "themeEscalatedAt")):
+                    save(a, st)
+                out.append({"agent": name, "theme": "ok"})
+                continue
+            if profile_unsafe(a):
+                out.append({"agent": name, "theme": "profile-unsafe"})
+                continue
+            v = view(a, st=st, rows=processes())   # under the lock: a start that just finished is seen
+            if v["roots"] or v.get("profileBusy"):
+                stays = bool(a.get("stayUp"))           # a stayUp browser never stops by itself: its next start is the person's
+                if not st.get("themeMissingSince"):
+                    st["themeMissingSince"] = now_iso()
+                    notify("RainbowOMMA", t("bo.heal_missing_stays" if stays else "bo.heal_missing_open", label=a["label"], agent=name))
+                    log(a, "heal: theme missing while the browser is open — " + ("it stays up: told the person, once, to restart it"
+                                                                                 if stays else "put back on the next start"))
+                st["themeMissingRuns"] = int(st.get("themeMissingRuns") or 0) + 1
+                st["themePending"] = True            # re-applied at the next stop — the idle one included
+                gone = _iso_ago(st["themeMissingSince"]) or 0
+                again = _iso_ago(st.get("themeEscalatedAt"))
+                if not stays and st["themeMissingRuns"] >= THEME_ESCALATE_RUNS and (again is None or again >= 86400):
+                    st["themeEscalatedAt"] = now_iso()
+                    notify("RainbowOMMA", t("bo.heal_missing_still", label=a["label"], hours=int(gone // 3600)))
+                    log(a, f"heal: theme still missing after {int(gone // 3600)} h of open browser — told the human again")
+                save(a, st)
+                out.append({"agent": name, "theme": "missing-open", "since": st.get("themeMissingSince"), "runs": st["themeMissingRuns"]})
                 continue
             res = ensure_theme(a, st)
             for k in ("themeMissingSince", "themeMissingRuns", "themePending", "themeEscalatedAt"):

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 
 MANIFEST = {
@@ -68,8 +69,12 @@ def write(folder):
         if x.name not in ("manifest.json", "worker.js") and x.is_file():
             x.unlink()
     for name, body in (("manifest.json", json.dumps(MANIFEST, indent=1)), ("worker.js", WORKER)):
-        p = d / name
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(body, encoding="utf-8")
-        os.replace(tmp, p)
+        p = d / name                           # staged beside the folder, under a name of its own: two brokers starting
+        fd, tmp = tempfile.mkstemp(prefix=f".tab-focus.{name}.", suffix=".tmp", dir=str(d.parent))   # at once never
+        try:                                   # share (or delete, above) each other's half-written file
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            os.replace(tmp, p)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
     return d

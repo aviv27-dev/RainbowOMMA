@@ -13,6 +13,16 @@ upgrade prints those in full.
   Without either flag nothing changes. The Hermes tool `rainbow_convert_to_pdf` takes the same as `markup`.
 
 ### Fixed
+- `doctor` printed a pipe-mode agent's broker token when its Hermes address was right, or pointed elsewhere; it is now
+  always hidden.
+- The pipe broker: a WebSocket client that disconnected left its writer thread behind (one per health check), and a
+  message to Chrome blocked on a full pipe could stop Chrome's answers from being routed (a deadlock). Both fixed.
+- `heal` and the idle clock could write back a stale copy of an agent's state and erase a stop the person had just made
+  ("closed by the person"); they now write under the agent's lock, on the state as it is then.
+- Two brokers starting at once could leave one browser without the tab-focus extension; two panels saving at once
+  could lose one edit. Each writer now has its own temp file, and the panel's registry writes are locked.
+- The Hermes plugin's own copies of the tools now match `bin/` again (the sign-in fix below had not reached them),
+  and CI checks that they stay matched.
 - Google refused to let you sign in to an agent's browser in pipe mode ("this browser or app may not be secure"):
   Chrome treats `--remote-debugging-pipe` as automation and sets `navigator.webdriver`. The pipe launches now add
   `--disable-blink-features=AutomationControlled`, so a pipe browser looks like a port one did. Restart an agent's
