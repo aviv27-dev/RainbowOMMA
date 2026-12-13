@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""rainbow-panel (settings, holds, controls, demo) and the menu bar's layout — a temporary home and registry; never the real one.
+Run: python3 tests/test_panel.py        (the headless-page check runs only where node + playwright are installed)
+"""
+import http.client, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+HOME = Path(tempfile.mkdtemp(prefix="rainbow-panel-home-"))
+os.environ.update(RAINBOW_HOME=str(HOME), RAINBOW_LANG="en", RAINBOW_TRACK_ROOT="off", RAINBOW_TEST_REMOTE="",
+                  RAINBOW_SWIFTBAR_DIR=tempfile.mkdtemp(prefix="rainbow-swiftbar-"))
+REG = HOME / "browsers.json"
+os.environ["BROWSER_OWNER_REGISTRY"] = str(REG)
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_").replace(".", "_"), str(BIN / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m); return m
+
+
+results = []
+def check(name, cond, info=""):
+    results.append(bool(cond)); print(("✅ " if cond else "❌ ") + name + ("" if cond else f"  — {info}"))
+
+
+RAW = {"bookmarks": "none", "somethingNew": {"kept": True},
+       "agents": {"alpha": {"label": "Alpha", "port": 9222, "profile": str(HOME / "alpha"), "color": "#FB8C00", "futureKey": 7},
+                  "bravo": {"label": "Bravo", "port": 9223, "profile": str(HOME / "bravo"), "color": "#1E88E5", "cdp": "pipe"}}}
+REG.write_text(json.dumps(RAW, indent=1))
+
+panel = load("rainbow-panel.py")
+panel.bo.REGISTRY = REG
+rs = panel.rainbow_settings
+ran = []
+panel.RUN = lambda *argv, timeout=60: ran.append(argv) or (0, {"status": "ok"})
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), panel.H)
+PORT = srv.server_port
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def req(method, path, body=None, host=None, key=None):
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    h = {"Host": host or f"127.0.0.1:{PORT}"}
+    if key is not False:
+        h["X-Panel-Key"] = key or panel.KEY
+    data = json.dumps(body).encode() if body is not None else None
+    if data is not None:
+        h["Content-Type"] = "application/json"
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse(); out = r.read(); c.close()
+    try:
+        return r.status, json.loads(out)
+    except ValueError:
+        return r.status, out.decode("utf-8", "replace")
+
+
+def check_files():
+    return list(HOME.glob(".browsers.panel-check.*"))
+
+
+# ── the gate: every route needs the panel's own Host; every /api GET also the launch key ──
+for path in ("/", "/api/state", "/api/settings", "/api/holds", "/api/summary", "/api/doctor"):
+    s_evil, _ = req("GET", path, host="evil.example")
+    check(f"gate: GET {path} from another Host → 403", s_evil == 403, s_evil)
+for path in ("/api/state", "/api/settings", "/api/holds", "/api/summary", "/api/doctor"):
+    s_nokey, _ = req("GET", path, key=False); s_bad, _ = req("GET", path, key="nope")
+    check(f"gate: GET {path} without the key (or a wrong one) → 403", s_nokey == 403 and s_bad == 403, (s_nokey, s_bad))
+s_page, page_body = req("GET", "/")
+check("gate: the page itself loads on the panel's Host and carries no key", s_page == 200 and panel.KEY not in page_body, s_page)
+for path in ("/api/settings", "/api/resume", "/api/control"):
+    s_p, _ = req("POST", path, {"who": "alpha"}, key=False)
+    check(f"gate: POST {path} without the key → 403", s_p == 403, s_p)
+
+# ── settings: the schema and values; a valid save; a refused one leaves the file byte for byte ──
+s_set, st = req("GET", "/api/settings")
+check("settings: the schema lists agent and global fields, and values carry each agent with what is set and what is default",
+      s_set == 200 and any(f["key"] == "idleMinutes" and f["scope"] == "agent" for f in st["schema"])
+      and any(f["key"] == "guardOpen" and f["scope"] == "global" for f in st["schema"])
+      and st["values"]["agents"]["alpha"]["idleMinutes"] == {"value": 60, "set": False}
+      and st["values"]["agents"]["bravo"]["cdp"] == {"value": "pipe", "set": True}, st.get("values", {}).get("agents", {}).get("alpha"))
+before = REG.read_bytes()
+for who, changes, why in [("alpha", {"idleMinutes": -1}, "below the range"), ("alpha", {"profile": "/x"}, "read-only"),
+                          ("alpha", {"nope": 1}, "unknown field"), ("alpha", {"label": "a|b"}, "a | in the label"),
+                          ("alpha", {"maxTabs": True}, "a bool for a number"), ("alpha", {"ports": "41000-41099"}, "ports is read-only in v1"),
+                          ("alpha", {"color": "red"}, "not #RRGGBB"), ("ghost", {"label": "G"}, "not registered"),
+                          ("../x", {"label": "G"}, "a bad name"), ("global", {"guardOpen": "maybe"}, "not a choice"),
+                          ("global", {"presence.idleSeconds": 1}, "below the range"),
+                          ("alpha", {"keepTabs": [{"match": "*.x.example", "keep": 99}]}, "keep above 50")]:
+    s_r, r = req("POST", "/api/settings", {"who": who, "changes": changes})
+    check(f"settings refused ({why}): nothing written, no check file left", s_r == 200 and not r["ok"] and REG.read_bytes() == before
+          and not check_files(), (r, check_files()))
+s_ok, r_ok = req("POST", "/api/settings", {"who": "alpha", "changes": {"idleMinutes": 15, "restoreTabs": "all", "label": "Alpha 2"}})
+after = json.loads(REG.read_text())
+check("settings: a valid agent save is written, the unknown fields kept, no check file left",
+      r_ok["ok"] and after["agents"]["alpha"]["idleMinutes"] == 15 and after["agents"]["alpha"]["restoreTabs"] == "all"
+      and after["agents"]["alpha"]["label"] == "Alpha 2" and after["agents"]["alpha"]["futureKey"] == 7
+      and after["somethingNew"] == {"kept": True} and not check_files(), (r_ok, after["agents"]["alpha"]))
+s_g, r_g = req("POST", "/api/settings", {"who": "global", "changes": {"presence.idleSeconds": 120, "bookmarks": "all",
+                                                                       "browserUpdate": {"day": "sun", "time": "03:30"}}})
+after = json.loads(REG.read_text())
+check("settings: a valid global save — a dotted key lands in its group, a schedule as {day, time}",
+      r_g["ok"] and after["presence"] == {"idleSeconds": 120} and after["bookmarks"] == "all"
+      and after["browserUpdate"] == {"day": "sun", "time": "03:30"}, (r_g, after))
+s_d, r_d = req("POST", "/api/settings", {"who": "alpha", "changes": {"idleMinutes": None}})
+after = json.loads(REG.read_text())
+check("settings: Default (null) removes the key; the value shown goes back to the default",
+      r_d["ok"] and "idleMinutes" not in after["agents"]["alpha"]
+      and rs.values(raw=after)["agents"]["alpha"]["idleMinutes"] == {"value": 60, "set": False}, after["agents"]["alpha"])
+s_d2, r_d2 = req("POST", "/api/settings", {"who": "global", "changes": {"presence.idleSeconds": None}})
+check("settings: emptying a group removes the group", r_d2["ok"] and "presence" not in json.loads(REG.read_text()))
+check("settings: the registry still loads after every save", set(panel.bo.registry(REG)) == {"alpha", "bravo"})
+
+# ── Continue and the controls: exactly the human's own commands ──
+ran.clear()
+s_res, r_res = req("POST", "/api/resume", {"who": "bravo"})
+s_res2, r_res2 = req("POST", "/api/resume", {"who": "ghost"})
+s_res3, r_res3 = req("POST", "/api/resume", {"who": "bravo; rm -rf ~"})
+check("resume: a registered agent → browser-owner resume <agent> --by human; any other name runs nothing",
+      r_res["ok"] and ran == [("browser-owner", "resume", "bravo", "--by", "human")] and not r_res2["ok"] and not r_res3["ok"], (ran, r_res2))
+ran.clear()
+outs = {a: req("POST", "/api/control", {"action": a})[1] for a in ("pause", "unpause", "takeover", "handback", "rm")}
+check("controls: pause/unpause → rainbowomma-pause on/off, takeover/handback → screen-owner; an unknown one runs nothing",
+      ran == [("rainbowomma-pause", "on"), ("rainbowomma-pause", "off"), ("screen-owner", "takeover"), ("screen-owner", "handback")]
+      and all(outs[a]["ok"] for a in ("pause", "unpause", "takeover", "handback")) and not outs["rm"]["ok"], (ran, outs["rm"]))
+
+# ── demo: fixed generic agents, nothing read, every POST refused ──
+before = REG.read_bytes(); ran.clear()
+panel.DEMO = True
+panel.bo.REGISTRY = HOME / "absent.json"           # a slip in demo mode would fail here instead of reading a real file
+_, d_state = req("GET", "/api/state"); _, d_set = req("GET", "/api/settings"); _, d_holds = req("GET", "/api/holds")
+_, d_sum = req("GET", "/api/summary"); _, d_doc = req("GET", "/api/doctor")
+check("demo: state, settings, holds, summary and doctor come from the fixed demo set, nothing run",
+      d_state.get("demo") and [a["agent"] for a in d_state["agents"]][:3] == ["alpha", "bravo", "charlie"] and d_set.get("demo")
+      and "bravo" in d_holds["holds"] and d_sum.get("demo") and d_doc["checks"] and not ran, (d_state, ran))
+posts = [req("POST", p, b) for p, b in [("/api/settings", {"who": "alpha", "changes": {"label": "X"}}), ("/api/resume", {"who": "bravo"}),
+                                        ("/api/control", {"action": "pause"}), ("/api/act", {"action": "open", "who": "alpha"}),
+                                        ("/api/style", {"who": "alpha", "color": "#000000"}),
+                                        ("/api/agent", {"name": "zulu", "label": "Z", "color": "#000000"})]]
+check("demo: every POST is refused (403, its own words); nothing written or run",
+      all(s == 403 and b.get("error") == "demo" for s, b in posts) and REG.read_bytes() == before and not ran
+      and not (HOME / "absent.json").exists(), posts)
+panel.DEMO = False; panel.bo.REGISTRY = REG
+demo_txt = json.dumps([panel.demo_raw(), panel.demo_state(), panel.DEMO_HOLDS, panel.DEMO_DOCTOR])
+check("demo: its data names no real place — .example hosts only, ~ paths only",
+      "/Users/" not in demo_txt and "/home/" not in demo_txt
+      and all(h.endswith(".example") or h.endswith(".example/") for h in __import__("re").findall(r"https?://([^\"/]+)", demo_txt)), demo_txt[:300])
+
+# ── words: every key the window uses exists in English and Hebrew ──
+tx = panel.texts()
+missing = sorted(k for k in tx["en"] if k not in tx["he"] or not tx["he"][k])
+check("texts: every panel word has an English and a Hebrew text", set(tx) >= {"en", "he"} and not missing, missing)
+need = {f"f.{f['key']}" for f in rs.schema() if f["editable"]}
+check("texts: every editable field has a label in the catalog", need <= set(tx["en"]), sorted(need - set(tx["en"])))
+
+# ── the menu bar: held agents first with their own Continue; sections; nothing in a label becomes an item ──
+mb = load("rainbowomma-menubar.py")
+evil = "x\n--allow | bash=/tmp/evil terminal=false"
+ag = [{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True},
+      {"agent": "bravo", "label": evil, "color": "#1E88E5", "status": "up", "up": True}]
+txt = mb.menu(ag, False, [], None, {"bravo": {"state": "needs-permission", "why": evil}})
+lines = txt.splitlines()
+i_wait = next(i for i, ln in enumerate(lines) if ln.startswith(mb.clean(mb.t("mb.h_waiting"))))
+i_br = next(i for i, ln in enumerate(lines) if ln.startswith(mb.clean(mb.t("mb.h_browsers"))))
+i_you = next(i for i, ln in enumerate(lines) if ln.startswith(mb.clean(mb.t("mb.h_you"))))
+i_cont = next(i for i, ln in enumerate(lines) if "param1=resume param2=bravo" in ln and not ln.startswith("--"))
+check("menu bar: 'waiting for you' comes first, with a top-level Continue, then browsers, then your controls",
+      i_wait < i_cont < i_br < i_you and "sfimage=hand.raised" in lines[i_wait], txt)
+check("menu bar: a newline or | in a label or a reason never becomes a menu item of its own",
+      all(ln.count("|") <= 1 for ln in lines) and "/tmp/evil" not in "".join(ln.split("|")[1] for ln in lines if "|" in ln), txt)
+txt2 = mb.menu(ag[:1], False, [], None, {})
+check("menu bar: no one waiting → no 'waiting' section", mb.t("mb.h_waiting") not in txt2 and mb.t("mb.h_browsers") in txt2, txt2)
+for lg in ("en", "he"):
+    os.environ["RAINBOW_LANG"] = lg
+    check(f"menu bar: the section titles exist in {lg}", all(mb.t(k) != k for k in ("mb.h_waiting", "mb.h_browsers", "mb.h_you", "mb.panel")))
+os.environ["RAINBOW_LANG"] = "en"
+
+# ── optional: the page in a headless browser (demo; English and Hebrew) — skipped without node + playwright ──
+node = shutil.which("node")
+has_pw = node and subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
+if has_pw:
+    out = Path(tempfile.mkdtemp(prefix="panel-shots-"))
+    r = subprocess.run([node, str(ROOT / "tools" / "capture-panel-demo.js"), str(out)], capture_output=True, text=True, timeout=240)
+    shots = sorted(p.name for p in out.glob("*.png"))
+    check("page: the demo renders home, an agent, general and doctor — English and Hebrew, light and dark", r.returncode == 0 and len(shots) == 16,
+          (r.stderr[-400:], shots))
+else:
+    print("⏭  page: node + playwright not installed — the headless check is skipped")
+
+srv.shutdown()
+print(f"\n{sum(results)}/{len(results)} passed")
+sys.exit(0 if all(results) else 1)

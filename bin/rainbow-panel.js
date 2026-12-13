@@ -6,7 +6,7 @@ function run(argv) {
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
   const vis = $.NSScreen.mainScreen.visibleFrame;
-  const W = 600, H = 560;
+  const W = 640, H = Math.min(820, vis.size.height - 40);   // tall enough for a settings page
   const win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(vis.origin.x + (vis.size.width - W) / 2, vis.origin.y + (vis.size.height - H) / 2, W, H), 15, $.NSBackingStoreBuffered, false);
   win.title = argv[1] || 'RainbowOMMA';
