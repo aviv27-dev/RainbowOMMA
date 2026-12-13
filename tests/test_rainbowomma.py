@@ -4148,5 +4148,137 @@ setTimeout(() => { L.r(3, {windowId: 9, isWindowClosing: false}); setTimeout(() 
     check("tab focus: a background tab closing changes nothing; the shown tab closing brings back the one worked in before it",
           r_node.stdout.strip() == "[2]", (r_node.stdout, r_node.stderr[-300:]))
 
+# ── review round 13/12: R01–R07 ──
+import socket as _so, threading as _th
+# R01: the doctor never shows a pipe token, whether the Hermes address is right or wrong
+_SECRET = "s3cr3t-tok-0123456789"
+_tok0 = rdh.TOKEN; rdh.TOKEN = lambda a_: _SECRET
+_r01 = [rdh.hermes_findings({"alpha": {"port": 9222, "cdp": "pipe", "hermesConfig": "dummy"}},
+                            read=lambda p_, h_=h_: f"browser:\n  cdp_url: ws://{h_}/devtools/browser/{_SECRET}\n")
+        for h_ in ("127.0.0.1:9222", "example.invalid:9222")]
+rdh.TOKEN = _tok0
+check("R01 doctor: a pipe broker's token is never printed — not for a right address, not for a wrong one",
+      _r01[0] and _r01[0][0]["ok"] and _r01[1] and not _r01[1][0]["ok"] and _SECRET not in json.dumps(_r01, ensure_ascii=False), _r01)
+# R03: a WebSocket client that goes away takes its writer thread with it
+_wexit = _th.Event()
+class _WClient(cbm.Client):
+    def _writer(self):
+        try:
+            super()._writer()
+        finally:
+            _wexit.set()
+_cl0 = cbm.Client; cbm.Client = _WClient
+_b3 = cbm.Broker(brow, tmp / "r03-home"); _b3.to_browser = lambda m: None
+_s1, _s2 = _so.socketpair()
+_t3 = _th.Thread(target=_b3.handle, args=(_s1, True), daemon=True); _t3.start()
+_s2.sendall(b"GET /devtools/browser/rainbowomma HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: fake\r\n\r\n")
+_resp = _s2.recv(4096); _s2.close()
+check("R03 broker: a closed WebSocket client's writer thread ends (no thread piles up per health check)",
+      _resp.startswith(b"HTTP/1.1 101") and _wexit.wait(0.5), _resp[:40])
+cbm.Client = _cl0
+# R04: a write into a full pipe never stops Chrome's answers from being routed
+_b4 = cbm.Broker(brow, tmp / "r04-home"); _b4.to_chrome = 99
+_gate4, _sent4 = _th.Event(), []
+_ow = cbm.os.write
+def _slow_write(fd, data):
+    if fd == 99:
+        _gate4.wait(2); return len(data)
+    return _ow(fd, data)
+cbm.os.write = _slow_write
+_tw = _th.Thread(target=_b4.to_browser, args=({"id": 2, "method": "X"},), daemon=True); _tw.start(); time.sleep(0.05)
+class _C4:
+    def send(self, m): _sent4.append(m)
+_b4.pending[1] = (_C4(), 99)
+_tr = _th.Thread(target=_b4.from_browser, args=({"id": 1, "result": {}},), daemon=True); _tr.start(); _tr.join(0.3)
+_routed = list(_sent4)
+_gate4.set(); _tw.join(2); cbm.os.write = _ow
+check("R04 broker: while a write into Chrome's pipe is blocked, an answer from Chrome still reaches its client (no deadlock)",
+      _routed == [{"id": 99, "result": {}}], _routed)
+# R05: two brokers writing the tab-focus extension at once both succeed
+_tf5 = load("rainbow_tabfocus.py"); _d5 = tmp / "r05" / "tab-focus"
+_bar5, _err5 = _th.Barrier(2), []
+def _w5():
+    try:
+        _bar5.wait(2)
+        for _ in range(30):
+            _tf5.write(_d5)
+    except Exception as e:
+        _err5.append(repr(e))
+_ts5 = [_th.Thread(target=_w5) for _ in range(2)]; [x.start() for x in _ts5]; [x.join(10) for x in _ts5]
+check("R05 tab focus: two writers at once both succeed and leave exactly a valid manifest and worker, no temp files",
+      not _err5 and sorted(x.name for x in _d5.iterdir()) == ["manifest.json", "worker.js"]
+      and json.loads((_d5 / "manifest.json").read_text())["manifest_version"] == 3
+      and not list(_d5.parent.glob("*.tmp")), (_err5, list(_d5.parent.iterdir())))
+# R06: two panels editing the registry at once: both edits survive, no check files left behind
+_reg6 = tmp / "r06-reg.json"; _reg6.write_text(REG.read_text())
+_p6 = load("rainbow-panel.py"); _p6.bo.REGISTRY = _reg6
+_err6 = []
+def _w6(fn):
+    try:
+        def m(agents):
+            fn(agents); time.sleep(0.2)        # both read before either writes, unless the writes are serialized
+        _p6.write_registry(m)
+    except Exception as e:
+        _err6.append(repr(e))
+_ts6 = [_th.Thread(target=_w6, args=(f_,)) for f_ in (lambda ag: ag["alpha"].update(color="#123456"),
+                                                       lambda ag: ag["bravo"].update(label="Bravo Two"))]
+[x.start() for x in _ts6]; [x.join(10) for x in _ts6]
+_after6 = json.loads(_reg6.read_text())["agents"]
+check("R06 panel: two writers at once → both the color and the label are kept; no check files remain",
+      not _err6 and _after6["alpha"]["color"] == "#123456" and _after6["bravo"]["label"] == "Bravo Two"
+      and not list(_reg6.parent.glob(".r06-reg.panel-check.*")), (_err6, _after6.get("alpha", {}).get("color"), _after6.get("bravo", {}).get("label")))
+_bad6 = _reg6.read_bytes()
+try:
+    _p6.write_registry(lambda ag: ag["alpha"].update(port="nope")); _e6 = None
+except Exception as e:
+    _e6 = e
+check("R06 panel: an invalid edit leaves the registry byte-for-byte as it was", _e6 is not None and _reg6.read_bytes() == _bad6, _e6)
+# R02 + R07: a person's stop made while heal or the idle clock looks at the browser is never written over
+_ra = dict(bo.registry(REG)["alpha"]); _ra["state"] = str(tmp / "r07-state.json"); _ra["lock"] = str(tmp / "r07.lock")
+bo.save(_ra, {"theme": "old"})
+_st7 = bo.load(_ra)                                  # the caller's snapshot, from before the stop
+bo.save(_ra, {**bo.load(_ra), "offByHuman": True, "lastStop": {"by": "human"}})   # the person stops it now
+_is0 = bo.idle_signals; bo.idle_signals = lambda a_: (False, "snap-new")
+_last = bo.rainbow_presence.last_activity; bo.rainbow_presence.last_activity = lambda n_: None
+bo.activity(_ra, _st7)
+bo.idle_signals = _is0; bo.rainbow_presence.last_activity = _last
+_s7 = bo.load(_ra)
+check("R07 activity: a new tab fingerprint is merged into the state as it is now — the person's stop stays",
+      _s7.get("offByHuman") is True and _s7.get("idleSnap") == "snap-new" and _s7.get("lastStop") == {"by": "human"}, _s7)
+import fcntl as _fc
+with bo.open_lock(_ra["lock"]) as _lk7:
+    _fc.flock(_lk7, _fc.LOCK_EX)
+    _t7 = time.time(); _ok7 = bo.merge_state(_ra, {"x": 1}, wait=0.3)
+check("R07 merge_state: with the lock held elsewhere it gives up after its wait, writes nothing, never hangs",
+      _ok7 is False and time.time() - _t7 < 1.5 and "x" not in bo.load(_ra))
+# R02: heal reads the state again under the lock, so a stop committed during its look survives
+_rb = dict(bo.registry(REG)["bravo"]); _rb["state"] = str(tmp / "r02-state.json"); _rb["lock"] = str(tmp / "r02.lock")
+_rb.pop("managedBy", None); _rb.pop("noTheme", None)
+bo.save(_rb, {"theme": "stale"})
+_h0 = {k: getattr(bo, k) for k in ("auto_idle", "auto_update", "job_leftovers", "swap_alert", "theme_saved", "profile_unsafe",
+                                    "view", "ensure_theme", "dock_missing", "chrome_version", "notify", "processes")}
+bo.auto_idle = bo.auto_update = bo.job_leftovers = lambda reg_, *x: []
+bo.swap_alert = lambda reg_: {}
+bo.dock_missing = lambda reg_: []; bo.chrome_version = lambda: None; bo.notify = lambda *x, **k: None; bo.processes = lambda: []
+def _human_stop(a_):                                # a real stop: takes the agent's lock (waits for it), then writes
+    with bo.open_lock(a_["lock"]) as l_:
+        _fc.flock(l_, _fc.LOCK_EX)
+        bo.save(a_, {**bo.load(a_), "offByHuman": True, "lastStop": {"by": "human"}})
+_stop2 = []
+def _probe(a_):                                     # while heal looks at the profile, the person stops the browser
+    t_ = _th.Thread(target=_human_stop, args=(a_,)); t_.start(); t_.join(0.3); _stop2.append(t_); return False
+bo.theme_saved = lambda a_: False; bo.profile_unsafe = _probe
+bo.view = lambda a_, st=None, rows=None: {"roots": [1], "profileBusy": False}
+bo.ensure_theme = lambda a_, st_: "installed"
+try:
+    _hr = bo.heal({"bravo": _rb})
+finally:
+    for k_, v_ in _h0.items():
+        setattr(bo, k_, v_)
+[x.join(5) for x in _stop2]
+_s2_ = bo.load(_rb)
+check("R02 heal: a person's stop made while heal checks the theme is kept (its write is under the lock, on a fresh read)",
+      _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

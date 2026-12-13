@@ -15,6 +15,7 @@ window stops asking. The window is rainbow-panel.js (a native AppKit window with
 from __future__ import annotations
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -22,6 +23,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,16 +116,19 @@ def act(action, who):
 def write_registry(mutate):
     """change browsers.json through browser-owner's own validation: a bad row is refused and the file is left untouched"""
     path = Path(bo.REGISTRY)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    mutate(raw["agents"])
-    text = json.dumps(raw, ensure_ascii=False, indent=1) + "\n"
-    check = path.with_name(f".{path.stem}.panel-check.json")
-    check.write_text(text, encoding="utf-8")
-    try:
-        bo.registry(check)
-    finally:
-        check.unlink(missing_ok=True)
-    bo.atomic_write(path, text)
+    with bo.open_lock(path.with_name(path.name + ".lock")) as lk:   # one writer at a time across processes (two panels):
+        fcntl.flock(lk, fcntl.LOCK_EX)                               # read, change, check and write are one step
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        mutate(raw["agents"])
+        text = json.dumps(raw, ensure_ascii=False, indent=1) + "\n"
+        fd, check = tempfile.mkstemp(prefix=f".{path.stem}.panel-check.", suffix=".json", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            bo.registry(Path(check))
+        finally:
+            Path(check).unlink(missing_ok=True)
+        bo.atomic_write(path, text)
 
 
 def set_style(who, color=None, label=None):

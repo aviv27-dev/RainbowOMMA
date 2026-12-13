@@ -171,6 +171,7 @@ class Broker:
         self.a, self.shared = a, Path(shared)
         self.clients, self.pending, self.owner = set(), {}, {}       # pending: gid → (client, id); owner: sessionId → client
         self.ids, self.mu = itertools.count(1), threading.Lock()
+        self.pipe_lock = threading.Lock()                           # one message at a time into Chrome's pipe
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
@@ -193,8 +194,13 @@ class Broker:
 
     def to_browser(self, msg):
         data = (json.dumps(msg) + "\0").encode()
-        with self.mu:
-            os.write(self.to_chrome, data)
+        with self.pipe_lock:                  # never self.mu: a full pipe would block the reader that routes Chrome's answers
+            rest = memoryview(data)
+            while rest:
+                n = os.write(self.to_chrome, rest)
+                if n <= 0:
+                    raise OSError("Chrome's pipe is closed")
+                rest = rest[n:]
 
     def pump_chrome(self):
         buf = b""
@@ -358,7 +364,8 @@ class Broker:
             try:
                 self.ws_loop(c, req.split(b"\r\n\r\n", 1)[1])
             finally:
-                c.open = False
+                with c.cv:
+                    c._drop()                                 # wakes its writer thread, which then ends
                 self.clients.discard(c)
                 for sid in [s for s, o in list(self.owner.items()) if o is c]:
                     self.owner.pop(sid, None)                 # its sessions end with it: no one else gets their events

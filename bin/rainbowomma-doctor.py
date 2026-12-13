@@ -273,7 +273,7 @@ def hermes_findings(reg, read=None):
             port = int(m.group(1)) if m else None
             if port != own:
                 other = by_port.get(port)
-                bad.append((t("dr.hermes_cdp_other", other=other, port=port) if other else t("dr.hermes_cdp_wrong", url=cdp, own=own), fix))
+                bad.append((t("dr.hermes_cdp_other", other=other, port=port) if other else t("dr.hermes_cdp_wrong", url=redact(cdp), own=own), fix))
             elif a.get("cdp") == "pipe" and not pipe_url_ok(cdp, name, own):   # only the broker's WebSocket with its token
                 bad.append((t("dr.hermes_cdp_pipe", url=redact(cdp)), t("dr.hermes_cdp_pipe_fix", agent=name)))
         for server, body in yaml_children(yaml_block(text, "mcp_servers")).items():
@@ -294,7 +294,7 @@ def hermes_findings(reg, read=None):
                     if not (w and pipe_url_ok(w.group(0), name, own)):
                         bad.append((t("dr.mcp_pipe", server=server), t("dr.hermes_cdp_pipe_fix", agent=name)))
         if not bad:
-            out.append({"agent": name, "ok": True, "what": cdp, "fix": ""})
+            out.append({"agent": name, "ok": True, "what": redact(cdp), "fix": ""})   # a pipe token is never shown
         for what, f in bad:
             out.append({"agent": name, "ok": False, "what": what, "fix": f})
     return out
