@@ -2047,7 +2047,7 @@ gx = subprocess.run([sys.executable, "-I", guard], input=json.dumps({"tool_input
 check("security: a planted (broken) link at the pause flag counts as paused, and `pause on` replaces it instead of failing",
       json.loads(r_p.stdout)["status"] == "paused" and json.loads(r_on.stdout)["status"] == "paused" and gx.returncode == 2
       and not (ph / "state" / "paused.json").is_symlink(), (r_p.stdout, r_on.stdout, r_on.stderr[-200:]))
-own_env = dict(genv, RAINBOW_AGENT="alpha", RAINBOW_HOME=str(tmp / "own-home"))
+own_env = dict(genv, RAINBOW_AGENT="alpha", RAINBOW_HOME=str(tmp / "own-home"), RAINBOW_TEST_IDLE_S="900")   # never the real keyboard: a person typing on the test Mac made take refuse
 def tool(*argv):
     r = subprocess.run(["bash", str(HERE / argv[0]), *argv[1:]], capture_output=True, text=True, env=own_env, input="")
     return r.returncode
