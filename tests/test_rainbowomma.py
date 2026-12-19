@@ -3010,10 +3010,13 @@ used_p = set(re.findall(r"tr\('([a-z_]+)'", html_p)) | set(re.findall(r'data-(?:
 os.environ["RAINBOW_LANG"] = "en"; pg_en = panel.page().decode()
 os.environ["RAINBOW_LANG"] = "he"; pg_he = panel.page().decode()
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
+_tx = panel.texts()
+_whole = {k for k in used_p if not k.endswith("_")}; _pre = used_p - _whole   # tr('pg_' + name) — a prefix, its keys built at run time
 check("panel: every word the window shows is in the catalog, in both languages; the page carries the language and direction",
-      used_p and used_p <= set(panel.texts()) and '<html lang="en" dir="ltr">' in pg_en and '<html lang="he" dir="rtl">' in pg_he
+      used_p and set(_tx) == {"en", "he"} and _whole <= set(_tx["en"]) and set(_tx["en"]) == set(_tx["he"])
+      and all(any(k.startswith(p_) for k in _tx["en"]) for p_ in _pre) and '<html lang="en" dir="ltr">' in pg_en and '<html lang="he" dir="rtl">' in pg_he
       and "__LANG__" not in pg_en and "/*RAINBOW_TEXT*/" not in pg_en and not re.search("[\u0590-\u05FF]", html_p),
-      sorted(used_p - set(panel.texts())))
+      sorted(_whole - set(_tx.get("en", {}))))
 # ── rainbowomma-report: nothing leaves the Mac before the privacy scan and the template check ──
 rp = load("rainbowomma-report.py")
 NOREG = tmp / "no-such-registry.json"
@@ -3460,7 +3463,7 @@ os.environ["RAINBOW_LANG"] = "he"
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
 phtml = (HERE / "rainbow-panel.html").read_text()
 check("panel: one button updates every agent browser (after a confirmation), and a browser behind says so",
-      pa_["ok"] and "1 browsers updated" in pa_["line"] and not pb_["ok"] and 'id="upd-all"' in phtml and "confirm(tr('update_confirm'))" in phtml
+      pa_["ok"] and "1 browsers updated" in pa_["line"] and not pb_["ok"] and "data-update-all" in phtml and "text: tr('update_confirm')" in phtml
       and "updatePending" in upanel.VIEW_KEYS and "tr('st_update')" in phtml, (pa_, pb_))
 umb = load("rainbowomma-menubar.py")
 mtxt = umb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True, "updatePending": True}], False, [])
