@@ -15,7 +15,14 @@ upgrade prints those in full.
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
 
+### Fixed
+- The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
+  file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now
+  refused when it kills, and what it starts is judged like a command of its own; those names are refused only in
+  RainbowOMMA's folder. An agent can no longer `cd` into that folder (its files are read by full path).
+
 ### Changed
+- The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.
 - Every change the panel makes to `browsers.json` is written under a file lock, checked by browser-owner first, and
   replaced in one step; two windows saving at once both keep their change.
 

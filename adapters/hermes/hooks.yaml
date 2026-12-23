@@ -1,9 +1,11 @@
 # Hermes Agent — profile config.yaml. A pre-tool hook on the terminal and file tools: rainbowomma-guard reads the command and
-# refuses it with the reason. Hermes asks once before a new hook runs; unattended (gateway / non-TTY) runs need
-# hooks_auto_accept, or the hook stays unregistered.
+# refuses it with the reason. Approve this one hook: start Hermes once in a terminal on this profile and say yes, then check
+# that `hermes hooks list` shows it approved — an unapproved hook does not run, and an unattended gateway can't ask.
+# hooks_auto_accept: true (or --accept-hooks) would approve every hook in this file, later ones too; leave it off.
+# To try it: hermes hooks test pre_tool_call --for-tool terminal --payload-file p.json, with p.json {"args": {"command": "pkill Chrome"}} —
+# under "args": with "tool_input" Hermes sends its own harmless sample instead, and the command looks allowed.
 hooks:
   pre_tool_call:
     - matcher: "terminal|write_file|patch|read_file"
       command: "/Users/you/bin/rainbowomma-guard"
       fail_closed: true
-hooks_auto_accept: true

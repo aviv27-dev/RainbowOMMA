@@ -1940,7 +1940,7 @@ finally:
     victim.kill()
 crash = subprocess.run([sys.executable, "-I", guard], input=json.dumps({"tool_input": {"command": "x"}, "tool_name": object.__name__}),
                        capture_output=True, text=True, env=dict(genv, RAINBOW_AGENT="alpha"))
-g_mod = load("rainbowomma-guard.py"); g_mod.verdict = lambda c: 1 / 0
+g_mod = load("rainbowomma-guard.py"); g_mod.verdict = lambda c, bases=(): 1 / 0
 buf_ = io.StringIO()
 with contextlib.redirect_stderr(buf_):
     sys.stdin = io.StringIO(json.dumps({"tool_input": {"command": "ls"}})); rc_ = g_mod.main([]); sys.stdin = sys.__stdin__
@@ -1955,6 +1955,39 @@ check("security: Write/Edit can't touch RainbowOMMA's state or browsers.json, an
       and fv.file_verdict({"tool_name": "Read", "tool_input": {"file_path": "/Users/x/Library/Application Support/Google/Chrome/Default/Cookies"}})
       and not fv.file_verdict({"tool_name": "Read", "tool_input": {"file_path": "~/.rainbowomma/logs/receipts.jsonl"}})
       and not fv.file_verdict({"tool_name": "Write", "tool_input": {"file_path": "/tmp/work/app.py"}}))
+# two rules that refused ordinary work: `subprocess` in inline code, and any file called approvals.json — both directions
+ng = load("rainbowomma-guard.py"); ngh = tmp / "guard-narrow"; (ngh / "rb" / "state").mkdir(parents=True); (ngh / "other").mkdir()
+(ngh / "link").symlink_to(ngh / "rb" / "state"); _old_rh = os.environ["RAINBOW_HOME"]; os.environ["RAINBOW_HOME"] = str(ngh / "rb")
+def py(code, more=""): return f'python3 -c "{code}"{more}'
+def judged(cmd, **ev): return ng.judge({"tool_name": "terminal", "tool_input": {"command": cmd}, **ev})[0]
+RUN_ = "import subprocess; subprocess.run"
+in_ok = [py(RUN_ + "(['ls'])"), py(RUN_ + "('git status', shell=True)"), py("import os; os.system('npm test')"),
+         py("import subprocess,sys; print(subprocess.check_output(['git','log','-p']))"), py("import subprocess,sys; subprocess.run(sys.argv[1:])", " ls -la"),
+         py("import subprocess; cmd=['python3','x.py']; subprocess.run(cmd, check=True)")]
+in_no = [py(RUN_ + "(['kill','123'])"), py(RUN_ + "(['pkill','chrome'])"), py(RUN_ + "('kill -9 123', shell=True)"), py(RUN_ + "(['pk'+'ill','x'])"),
+         py("import subprocess; p=subprocess.Popen(['ls']); p.terminate()"), py("import os; os.kill(1,9)"), py("import os; os.system('killall Chrome')"),
+         # what the old rule also stopped, with no kill in it: judged as the command it is
+         py(RUN_ + "(['rm','-rf','~'])"), py(RUN_ + "('rm -rf ~', shell=True)"), py("import subprocess; c=['rm','-rf','~']; subprocess.run(c)"),
+         py(RUN_ + "(['browser-owner','stop','bravo','--by','human'])"), py(RUN_ + "(['open','-a','Google Chrome','--args','--remote-debugging-port=9222'])"),
+         py("import subprocess,sys; subprocess.run(sys.argv[1:])", " pkill chrome"), py("import subprocess,base64; subprocess.run(base64.b64decode('eA=='),shell=True)"),
+         py("import subprocess,os; subprocess.run(['rm','-rf',os.path.expanduser('~')])")]
+bad_in = [c for c in in_ok if judged(c)] + [c for c in in_no if not judged(c)]
+check("guard: inline code that only starts a program is let through; with a kill, or starting something refused by itself, it isn't", not bad_in, bad_in)
+OT, RB = ngh / "other", ngh / "rb"
+st_ok = [(f"rm {OT}/approvals.json", {}), (f"python3 x.py {OT}/auth.json", {}), ("sed -i s/a/b/ approvals.json", {"cwd": str(OT)}), ("python3 fix.py approvals.json", {}),
+         (f"echo 1 > {OT}/ports.json", {}), (f"cd {OT} && rm screen.json", {}), (f"cat {RB}/state/approvals.json", {}), (f"cd {RB}/logs && tail receipts.jsonl", {})]
+st_no = [(f"rm {RB}/state/approvals.json", {}), (f"rm {ngh}/link/approvals.json", {}), (f"rm {OT}/../rb/state/approvals.json", {}), ("rm approvals.json", {"cwd": f"{RB}/state"}),
+         ("rm ../rb/state/auth.json", {"cwd": str(OT)}), ("rm $D/approvals.json", {}), ("D=~/.rainbowomma; rm $D/state/approvals.json", {}), ("rm ~/.rainbowomma/state/approvals.json", {}),
+         (py("import os; os.remove(os.path.join(os.environ['RAINBOW_HOME'],'state','approvals.json'))"), {}), (f"echo 1 > {RB}/state/paused.json", {}),
+         (f"rm {OT}/browsers.json", {}), (f"cd {RB}/state", {}), (f"cd {RB}", {}), ("cd ~/.rainbowomma/state", {}), ("cd $RAINBOW_HOME/state && ls", {}), (f"pushd {ngh}/link", {})]
+wd = ng.judge({"tool_name": "terminal", "tool_input": {"command": "rm approvals.json", "workdir": f"{RB}/state"}})[0]
+bad_st = [c for c, ev in st_ok if judged(c, **ev)] + [c for c, ev in st_no if not judged(c, **ev)]
+check("guard: another program's approvals.json is let through; RainbowOMMA's is refused — by path, link, folder, variable, or a cd there first",
+      not bad_st and wd, (bad_st, wd))
+fw = lambda path, **ev: ng.judge({"tool_name": "write_file", "tool_input": {"path": path}, **ev})[0]
+check("guard: the same for file tools", not fw(f"{OT}/approvals.json") and not fw("approvals.json", cwd=str(OT)) and fw(f"{RB}/state/approvals.json")
+      and fw(f"{ngh}/link/auth.json") and fw("state/paused.json", cwd=str(RB)) and fw(f"{OT}/browsers.json"))
+os.environ["RAINBOW_HOME"] = _old_rh
 trows = [(1, 0, "launchd"), (100, 1, "tmux new -s work"), (110, 100, "-zsh"), (120, 110, "python3 /opt/hermes/run.py"),
          (130, 120, "/bin/bash -c guard"), (140, 130, "/usr/bin/python3 -I /x/rainbowomma-guard.py"), (150, 110, "vim notes.md"),
          (200, 1, "/usr/bin/login -pf human"), (210, 200, "-zsh"), (220, 210, "/bin/sh -c guard")]
@@ -3609,7 +3642,7 @@ check("guard judge(): (why, command) for a refused payload — the command line 
       j_bad[0] and j_bad[1] == "ls && pkill -f 'Google Chrome'" and j_bad[0] in hook("ls && pkill -f 'Google Chrome'")[1], j_bad)
 check("…(None, None) for an allowed one, and for a payload with no command", j_ok == (None, None) and j_none == (None, None), (j_ok, j_none))
 real_verdict = gmod.verdict
-gmod.verdict = lambda cmd: 1 / 0
+gmod.verdict = lambda cmd, bases=(): 1 / 0
 try:
     j_err = jd("ls")
 finally:
