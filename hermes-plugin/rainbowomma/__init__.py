@@ -15,7 +15,7 @@ import json
 import logging
 import sys
 
-from . import guard_hook, own_browser, status, tool_defs
+from . import guard_hook, own_browser, resume_ping, status, tool_defs
 from .core import Rainbow
 from .housekeeping import Housekeeper
 
@@ -30,7 +30,7 @@ PROMPT = (
     "rainbow_close_document when you are done; convert to PDF with rainbow_convert_to_pdf. Take the screen (rainbow_take_screen) before driving the "
     "foreground and give it back. When a rainbow_* tool or the guard answers refused, that is final: ask the human. "
     "When your browser answers that your person clicked in it, or you need their permission, or you are stuck: stop, ask "
-    "them in this chat, remind them while you wait, and only after they say go on run `browser-owner resume {me}`. For "
+    "them in this chat, remind them while you wait, and only after they say go on run `browser-owner resume {me}` (a message that they pressed Continue means it is done). For "
     "a stuck page ask `browser-owner recovery <site>` first: a fix that worked before (a reload, signing in again) is "
     "tried without asking; tell them only if it hasn't worked by the third try, and record each try with --worked / --failed."
 )
@@ -60,6 +60,7 @@ def register(ctx):
     rb = Rainbow(ctx.get_config, lambda: ctx.profile_name)
     keeper = Housekeeper(rb)
     worker = guard_hook.GuardWorker()
+    ping = resume_ping.ResumePing(ctx, rb)
 
     def rainbow_command(raw_args: str = "", **kwargs) -> str:
         if not IS_MAC:
@@ -97,7 +98,10 @@ def register(ctx):
         try:
             if not rb.setting("guard"):
                 return None
-            verdict = guard_hook.decide(worker, tool_name, args or {}, rb.guard_env())
+            session = resume_ping.current_session(ctx)
+            verdict = guard_hook.decide(worker, tool_name, args or {}, rb.guard_env(), session)
+            if session:
+                ping.start()                           # from now on this process may be told "continue" for this agent
             if verdict is None and tool_name == "terminal":
                 marked = rb.mark_command((args or {}).get("command"))
                 if marked:
@@ -140,3 +144,4 @@ def register(ctx):
     ctx.register_system_prompt_section("rainbowomma.shared-mac", lambda info: PROMPT.format(me=rb.me))
     ctx.on_unload(keeper.stop)
     ctx.on_unload(worker.stop)
+    ctx.on_unload(ping.stop)

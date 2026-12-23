@@ -204,6 +204,10 @@ def registry(path=None):
         a["cdp"] = str(r.get("cdp") or "port").strip().lower()
         if a["cdp"] not in ("port", "pipe"):
             raise ValueError(f"{name}: cdp must be port or pipe, not {a['cdp']!r}")
+        try:
+            a["onResume"] = rainbow_hold.valid_command(r.get("onResume"))      # what tells the agent its person pressed Continue
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from None
         if a["cdp"] == "pipe" and a.get("launcher"):
             raise ValueError(f"{name}: cdp pipe starts Chrome itself — it can't go with a launcher")
         a["restoreTabs"] = str(r.get("restoreTabs") or ("lastJob" if a.get("stayUp") else "none")).strip()   # a browser that
@@ -2173,6 +2177,7 @@ def main(argv=None):
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
     ap.add_argument("--why", default="", help="ask / stuck: what the agent needs from its person, in a line")
+    ap.add_argument("--again", action="store_true", help="resume --by human: tell the agent once more, after the first time failed or got no answer")
     ap.add_argument("--worked", help="recovery SITE --worked FIX: that fix (reload, relogin …) got the agent past the page")
     ap.add_argument("--failed", help="recovery SITE --failed FIX: that fix didn't")
     ap.add_argument("--grace", type=float, default=rainbow_tabs.JOB_GRACE_S, help="job-end: seconds before unkept tabs close by themselves")
@@ -2267,7 +2272,7 @@ def main(argv=None):
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
     if a.cmd == "holds":                                          # who waits for their person (the menu bar reads this)
-        print(rainbow_next.dumps({"holds": rainbow_hold.holds()}, ensure_ascii=False))
+        print(rainbow_next.dumps({"holds": rainbow_hold.holds(), "pings": rainbow_hold.pings()}, ensure_ascii=False))
         return 0
     if a.cmd == "recovery":                                       # what fixed a stuck page on that site, for every agent
         site = (a.agent or "").strip().lower()
@@ -2334,8 +2339,20 @@ def main(argv=None):
             print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}, ensure_ascii=False))
             return 2
         if a.cmd == "resume":
-            was = rainbow_hold.resume(ag["name"])
-            out = {"status": "resumed" if was else "not-held", **({"was": was["state"]} if was else {})}
+            person = not me and a.by.strip().lower() == "human"
+            if a.again:
+                was = None
+                out = {"status": "told-again" if person and rainbow_hold.again(ag["name"]) else "nothing-to-send"}
+            else:
+                was = rainbow_hold.resume(ag["name"], person=person, command=bool(ag["onResume"]))
+                out = {"status": "resumed" if was else "not-held", **({"was": was["state"]} if was else {})}
+            if person and (was or out["status"] == "told-again"):       # the lift is done and stays, whatever becomes of the ping
+                try:
+                    if ag["onResume"]:
+                        rainbow_hold.send_later(ag["name"], ag["onResume"])
+                except Exception:
+                    pass
+                out["told"] = (rainbow_hold.ping(ag["name"]) or {}).get("status")
         else:
             h = rainbow_hold.hold(ag["name"], "needs-permission" if a.cmd == "ask" else "stuck", a.why, by=a.by)
             out = {"status": "held", "state": h["state"], "next": t("bo.held_next", agent=ag["name"])}

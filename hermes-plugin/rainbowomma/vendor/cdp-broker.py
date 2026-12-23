@@ -316,6 +316,8 @@ class Broker:
             self.owner.setdefault(msg["sessionId"], c)
         if rainbow_presence and rainbow_presence.counts_as_activity(msg["method"]):   # the agent working, for idle-stop (#91)
             rainbow_presence.stamp_activity(self.a["name"], f"cdp: {msg['method']}")
+            if rainbow_hold:
+                rainbow_hold.went_on(self.a["name"])
         out = {"id": gid, "method": msg["method"], "params": msg.get("params") or {}}
         if msg.get("sessionId"):
             out["sessionId"] = msg["sessionId"]

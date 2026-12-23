@@ -106,6 +106,24 @@ Three times an agent stops and asks its person — in its own chat, whatever tha
 While it waits it reminds them. When they say go on, `browser-owner resume <agent>` — or they press **Continue** next
 to its name in the menu bar. Another agent can't lift it. `browser-owner holds` lists who waits.
 
+**Continue can also wake the agent.** An agent that asked usually ended its turn, so releasing its browser alone changes
+nothing until someone writes to it. When the person presses Continue, the agent can get one message: it has the
+browser back, what it had asked, read the page again, go on with the same task. Two ways, both off until you set them up:
+
+- **Hermes, with the RainbowOMMA plugin:** set `plugins.entries.rainbowomma.allow_gateway_injection: true` in the profile's
+  `config.yaml`. The message goes into the conversation that was working the browser, and the answer comes to that chat.
+- **Any other framework:** `"onResume"` in the agent's row of `browsers.json`, a program and its words:
+  `"onResume": ["/Users/you/bin/wake-alpha"]`. It gets the message on its standard input, and `RAINBOW_HOLD_SESSION` (the
+  framework's own session id, as its guard hook reported it), `RAINBOW_HOLD_AGENT` and `RAINBOW_HOLD_ID` in its
+  environment. It has 20 seconds; exit 0 means sent. A key it needs belongs in its own settings, not in `onResume`.
+
+Your click releases the agent first; the message can't delay that. Each wait sends one message, however many times you
+click. When it isn't certain which conversation waits (two of the same agent's used the browser in the last half hour),
+nothing is sent and the menu bar says so: write to the agent yourself. The menu bar then shows *continuing* once the
+agent works its browser, or *no answer* after 30 seconds with **Tell it again** (`browser-owner resume <agent> --by human
+--again`). Closing the browser, or the agent running `resume` itself, sends nothing. This needs the guard: it is what knows
+which conversation works the browser.
+
 ## A job's tabs
 
 An agent that opens tabs for a job tells its owner when the job begins and ends: `browser-owner job-start <agent>` and

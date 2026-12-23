@@ -3953,12 +3953,106 @@ c_holds = bo_cli("holds")
 c_res = bo_cli("resume", "alpha", "--by", "human")
 check("browser-owner ask / resume: the agent marks itself waiting (the menu bar lists it); another agent can't lift it; its person can",
       c_ask[1]["status"] == "held" and c_ask[1]["state"] == "needs-permission" and c_peer[0] == 2
-      and c_holds[1]["holds"]["alpha"]["why"] == "may I pay the invoice?" and c_res[1] == {"status": "resumed", "was": "needs-permission"}, (c_ask, c_peer, c_holds, c_res))
+      and c_holds[1]["holds"]["alpha"]["why"] == "may I pay the invoice?" and c_res[1] == {"status": "resumed", "was": "needs-permission", "told": "not-configured"}, (c_ask, c_peer, c_holds, c_res))
 hmb = load("rainbowomma-menubar.py")
 mt = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None,
               {"alpha": {"state": "stuck", "why": "the page keeps loading"}})
 check("menu bar: a waiting agent shows why, and a Continue that resumes it as the person",
       hmb.t("mb.held_stuck") in mt and "the page keeps loading" in mt and "param1=resume param2=alpha param3=--by param4=human" in mt, mt)
+
+# ── Continue tells the agent (a ping): once per hold, only by its person, only to the conversation that waits ──
+import concurrent.futures
+pgh = tmp / "ping-home"; _old_rh = os.environ["RAINBOW_HOME"]; os.environ["RAINBOW_HOME"] = str(pgh)
+ph = load("rainbow_hold.py"); me_pid = os.getpid()
+SECRET_CHAT = "agent:main:chat:777"
+def raw_ping(): return (ph._read("holds.json").get("_pings") or {}).get("alpha")
+def age_ping(s):
+    d = ph._read("holds.json"); d["_pings"]["alpha"]["at"] -= s; ph._write("holds.json", d)
+ph.saw_session("alpha", SECRET_CHAT, "hermes", me_pid, browser=True)
+ph.hold("alpha", "needs-permission", "send https://user:pw@portal.example/a?token=S3 now?\nok", by="alpha")
+with concurrent.futures.ThreadPoolExecutor(8) as ex:
+    lifts = list(ex.map(lambda _: ph.resume("alpha", person=True), range(8)))
+with concurrent.futures.ThreadPoolExecutor(8) as ex:
+    takes = [x for x in ex.map(lambda _: ph.claim("alpha", "hermes", me_pid), range(8)) if x]
+check("continue: eight clicks at once lift one hold and leave one ping, and one sender takes it",
+      sum(1 for x in lifts if x) == 1 and len(takes) == 1 and takes[0]["session"] == SECRET_CHAT, (lifts, takes))
+tx = takes[0]["text"]
+check("continue: the agent reads that it has the browser back, what it waited for and to look again — an address only as its site",
+      "pressed Continue" in tx and "read it again before you act" in tx and "portal.example now? ok" in tx and not any(x in tx for x in ("token", "S3", "pw", "https", "\n", "777")), tx)
+ph.sent("alpha", takes[0]["id"], takes[0]["try"], True); pv1 = ph.ping("alpha")["status"]
+age_ping(40); pv2 = ph.ping("alpha")["status"]
+ag1 = ph.again("alpha"); ag2 = ph.again("alpha"); t2 = ph.claim("alpha", "hermes", me_pid)
+late = ph.sent("alpha", takes[0]["id"], 1, False, "late answer of the first try")
+ph.sent("alpha", t2["id"], t2["try"], True); ph.went_on("alpha"); pv3 = ph.ping("alpha")["status"]
+check("continue: sent → no answer after 30 s → once more when asked (two clicks: one more) → continuing at its first browser command",
+      (pv1, pv2, ag1, ag2, t2["try"], late, pv3, ph.again("alpha")) == ("sent", "no-answer", "pending", None, 2, None, "continuing", None), (pv1, pv2, ag1, ag2, t2, late, pv3))
+none_held = ph.resume("bravo", person=True), ph.ping("bravo")
+ph.hold("alpha", "stuck", "x"); ph.resume("alpha"); own_lift = ph.ping("alpha")
+ph.hold("alpha", "stuck", "x"); ph.resume("alpha", person=True); ph.hold("alpha", "stuck", "again"); held_again = ph.claim("alpha", "hermes", me_pid); ph.resume("alpha")
+check("continue: nothing held, the agent lifting its own hold, or held again before it was sent — no ping", none_held == (None, None) and own_lift is None and held_again is None,
+      (none_held, own_lift, held_again))
+def lift_of(agent, state, command=False):
+    ph.hold(agent, state, "x"); ph.resume(agent, person=True, command=command); return ph.ping(agent)["status"]
+ph.saw_session("charlie", "one", "hermes", me_pid, browser=True); ph.saw_session("charlie", "two", "hermes", me_pid, browser=True)
+two_click = lift_of("charlie", "intervened"); two_ask = lift_of("charlie", "stuck"); to_two = ph.claim("charlie", "hermes", me_pid)
+dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
+ph.saw_session("delta", "d", "hermes", dead.pid, browser=True)
+ph.saw_session("echo", "e", "hermes", me_pid); ph.saw_session("foxtrot", "f", "hook", browser=True)
+check("continue: two conversations could be the one → nothing is sent and it says so; one that asked itself is known; a process that ended, a chat that "
+      "never used the browser, no way to tell it — each says what is so",
+      (two_click, two_ask, to_two["session"], lift_of("delta", "stuck"), lift_of("echo", "intervened"), lift_of("foxtrot", "stuck"), lift_of("golf", "stuck", True))
+      == ("no-session", "sending", "two", "gone", "no-session", "not-configured", "no-session"), (two_click, two_ask, to_two))
+ph.saw_session("hotel", "h", "hermes", me_pid + 1, browser=True); ph._alive = lambda pid: True; ph.hold("hotel", "stuck"); ph.resume("hotel", person=True)
+check("continue: another Hermes process doesn't take a ping that isn't its conversation's", ph.claim("hotel", "hermes", me_pid) is None and ph.claim("hotel", "hermes", me_pid + 1))
+# onResume, through the real command: what it gets, a failing one, a hanging one, and what is written about it
+outf = pgh / "got.json"; prog = pgh / "tell.py"
+prog.write_text("import json,os,sys,time\nif sys.argv[1]=='hang': time.sleep(60)\nif sys.argv[1]=='fail': print('KEY-123'); sys.exit(3)\n"
+                f"json.dump([sys.stdin.read(), os.environ['RAINBOW_HOLD_SESSION'], os.environ['RAINBOW_HOLD_AGENT'], 'RAINBOW_AGENT' in os.environ], open({str(outf)!r}, 'w'))\n")
+preg = json.loads(REG.read_text()); PREG = pgh / "reg.json"; penv = dict(genv, RAINBOW_HOME=str(pgh), BROWSER_OWNER_REGISTRY=str(PREG))
+def press(mode, *more):
+    preg["agents"]["alpha"]["onResume"] = [sys.executable, str(prog), mode]; PREG.write_text(json.dumps(preg))
+    if not more:
+        ph.hold("alpha", "needs-permission", "go?")
+    t0 = time.time(); r = bo_cli("resume", "alpha", "--by", "human", *more, env=penv); return r[1], time.time() - t0
+def settle(*want):
+    for _ in range(100):
+        if (ph.ping("alpha") or {}).get("status") in want: break
+        threading.Event().wait(0.1)                   # (time.sleep is a fake by now)
+    return ph.ping("alpha")
+(pgh / "state" / "agent-sessions.json").unlink(); ph.saw_session("alpha", "conv-9", browser=True)
+p_ok, _ = press("ok"); s_ok = settle("sent"); got_ = json.loads(outf.read_text()) if outf.exists() else []; outf.unlink(missing_ok=True)
+p_twice = bo_cli("resume", "alpha", "--by", "human", env=penv)[1]; threading.Event().wait(0.5)
+check("onResume: the text comes on its stdin and the session in its environment; a second click sends nothing",
+      p_ok["status"] == "resumed" and p_ok["told"] in ("sending", "sent") and s_ok["status"] == "sent" and "pressed Continue" in got_[0] and got_[1:] == ["conv-9", "alpha", False]
+      and p_twice == {"status": "not-held"} and not outf.exists(), (p_ok, s_ok, got_, p_twice))
+press("fail"); s_fail = settle("failed"); p_again, _ = press("ok", "--again"); s_again = settle("sent")
+check("onResume: a failure says so and can be sent again; the agent stays released",
+      s_fail["status"] == "failed" and "3" in s_fail["why"] and p_again["status"] == "told-again" and s_again["status"] == "sent" and ph.get("alpha") is None, (s_fail, p_again, s_again))
+p_hang, took_ = press("hang"); released = ph.get("alpha") is None; d_ = ph._read("holds.json")
+ph.PING_TIMEOUT_S = 0.5; ph.hold("alpha", "stuck"); ph.resume("alpha", person=True, command=True); h_res = ph.send("alpha", [sys.executable, str(prog), "hang"])
+check("onResume: one that hangs never delays the release, and is stopped after its time", p_hang["status"] == "resumed" and released and took_ < 10
+      and h_res == "failed" and "more than" in ph.ping("alpha")["why"], (p_hang, took_, h_res))
+seen_ = (pgh / "logs" / "receipts.jsonl").read_text() + json.dumps(bo_cli("holds", env=penv)[1]) + json.dumps(bo_cli("status", "alpha", env=penv)[1].get("hold") or {})
+check("continue: no receipt or answer carries the conversation's name, the command or what it printed", '"ping"' in seen_ and not any(x in seen_ for x in ("conv-9", "777", "tell.py", "KEY-123")), seen_[-600:])
+bad_cmds = 0
+for v in ("say hi", ["tell"], ["/x", 3], ["/x", "a\nb"], {"a": 1}):
+    preg["agents"]["alpha"]["onResume"] = v; PREG.write_text(json.dumps(preg))
+    try: bo.registry(PREG)
+    except ValueError: bad_cmds += 1
+check("onResume: only a list of words that starts with a full path is accepted", bad_cmds == 5, bad_cmds)
+gs = load("rainbowomma-guard.py"); (pgh / "state" / "agent-sessions.json").unlink(); os.environ["RAINBOW_AGENT"] = "alpha"; gs.track = lambda me: None
+try:
+    gs.judge({"tool_name": "Bash", "session_id": "S-chat", "tool_input": {"command": "ls"}}); gs.judge({"tool_name": "mcp__playwright__click", "session_id": "S-web", "tool_input": {}})
+    gs.judge({"tool_name": "Bash", "session_id": "S-ask", "tool_input": {"command": "browser-owner ask alpha --why x"}})
+finally:
+    os.environ.pop("RAINBOW_AGENT")
+rows_ = {r["session"]: bool(r.get("browserAt")) for r in ph._read("agent-sessions.json")["alpha"]}
+check("guard: remembers which session works the agent's browser (or asked its person)", rows_ == {"S-chat": False, "S-web": True, "S-ask": True}, rows_)
+mt2 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {}, {"alpha": {"status": "no-answer"}})
+check("menu bar: after Continue it says what became of it, with one more try when there was no answer",
+      hmb.t("mb.ping_no-answer") in mt2 and "param5=--again" in mt2 and all("mb.ping_" + s in hmb.sys.modules["rainbow_i18n"].M for s in
+      ("sending", "sent", "continuing", "no-answer", "failed", "gone", "no-session", "not-configured")), mt2)
+os.environ["RAINBOW_HOME"] = _old_rh
 
 # a Chrome signed in to Google keeps its bookmarks in AccountBookmarks — with no Bookmarks file, or beside one
 ac_dir = tmp / "human-account-bm"; (ac_dir / "Default").mkdir(parents=True)

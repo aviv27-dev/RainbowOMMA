@@ -14,6 +14,10 @@ upgrade prints those in full.
   light and dark, chosen in the window. `--demo` shows made-up agents and refuses every change.
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
+- **Continue wakes the agent.** Pressing Continue can now tell the agent, once, to go on with the same task, in the
+  conversation that was working its browser: through the Hermes plugin (`allow_gateway_injection: true`), or a command
+  of yours (`"onResume"` in `browsers.json`). The menu bar shows whether it went on, with "Tell it again" when it didn't.
+  Off until you set one of them up; see [docs/AGENTS.md](docs/AGENTS.md#waiting-for-your-person).
 
 ### Fixed
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a

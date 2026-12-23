@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location("rainbowomma", PLUGIN / "__init__.
 rb_mod = importlib.util.module_from_spec(spec)
 sys.modules["rainbowomma"] = rb_mod
 spec.loader.exec_module(rb_mod)
-from rainbowomma import core, guard_hook, housekeeping, status, tool_defs  # noqa: E402
+from rainbowomma import core, guard_hook, housekeeping, resume_ping, status, tool_defs  # noqa: E402
 
 PASSED = FAILED = 0
 
@@ -169,7 +169,7 @@ rb_mod.register(ctx)
 check("register: 31 tools in one toolset, three hooks, /rainbow, a prompt section, cleanup on unload",
       list(ctx.tools) == tool_defs.NAMES and {t["toolset"] for t in ctx.tools.values()} == {"rainbowomma"}
       and set(ctx.hooks) == {"pre_tool_call", "on_session_start", "on_session_finalize"} and "rainbow" in ctx.commands
-      and "rainbowomma.shared-mac" in ctx.sections and len(ctx.unload) == 2, (list(ctx.hooks), len(ctx.unload)))
+      and "rainbowomma.shared-mac" in ctx.sections and len(ctx.unload) == 3, (list(ctx.hooks), len(ctx.unload)))
 hooks_declared = re.findall(r"^  - (pre_tool_call|on_\w+)$", manifest, re.M)
 check("register: plugin.yaml declares exactly the hooks it registers", sorted(hooks_declared) == sorted(ctx.hooks), hooks_declared)
 check("register: the prompt section names this agent and the tools, not another agent's name",
@@ -271,6 +271,56 @@ d2 = guard_hook.decide(pw, "rainbow_start_browser", {}, paused_env)
 pw.stop()
 check("guard: while the human paused the agents, every call is refused — the plugin's own tools too",
       d1 and d1["action"] == "block" and "paused" in d1["message"] and d2 and d2["action"] == "block", (d1, d2))
+
+# ---- Continue: the ping into the conversation that waits ---------------------------------------------------------------
+class Chat(Ctx):
+    accepts, surface = True, "telegram"
+
+    def session_surface(self):
+        return self.surface
+
+    def inject_message(self, text, role="user", session_key=None):
+        self.got = getattr(self, "got", []) + [(text, session_key)]
+        return self.accepts
+
+
+chat = Chat("alpha", {"home": str(tmp / "s7"), "registry": str(tmp / "s7" / "browsers.json"), "housekeeping_minutes": 0})
+rb7 = core.Rainbow(chat.get_config, lambda: "alpha")
+key_mod = type(sys)("gateway.session_context"); key_mod.bound_session_key = lambda: "agent:main:chat:1"
+sys.modules["gateway.session_context"] = key_mod
+sess = resume_ping.current_session(chat)
+cw = guard_hook.GuardWorker()
+guard_hook.decide(cw, "rainbow_open_url", {"url": "https://x.example/"}, {**genv, **rb7.env()}, sess)
+cw.stop()
+pinger = resume_ping.ResumePing(chat, rb7)
+person = {k: v for k, v in rb7.env().items() if k != "RAINBOW_AGENT"}
+
+
+def owner(*args, env):
+    r = subprocess.run([sys.executable, "-I", str(PLUGIN / "vendor" / "browser-owner.py"), *args], capture_output=True, text=True, env=core.child_env(env))
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+rb7.ensure_row()
+owner("stuck", "alpha", "--why", "a form", env=rb7.env())
+early = pinger.look()
+pressed = owner("resume", "alpha", "--by", "human", env=person)
+looks = [pinger.look() for _ in range(3)]
+told = owner("holds", env=person)["pings"]["alpha"]["status"]
+check("continue: the person's Continue is put once into the conversation that worked the browser",
+      not early and pressed["told"] == "sending" and looks == [True, False, False] and len(chat.got) == 1
+      and "pressed Continue" in chat.got[0][0] and chat.got[0][1] == "agent:main:chat:1" and told == "sent", (sess, pressed, looks, told))
+chat.accepts = False
+owner("ask", "alpha", "--why", "b", env=rb7.env())
+owner("resume", "alpha", "--by", "human", env=person)
+pinger.look()
+no = owner("holds", env=person)["pings"]["alpha"]
+check("continue: when Hermes doesn't allow it, the person reads which setting is missing", no["status"] == "failed" and "allow_gateway_injection" in no["why"], no)
+key_mod.bound_session_key = lambda: ""
+none_ = resume_ping.current_session(chat); chat.surface = "cli"; cli_ = resume_ping.current_session(chat)
+check("continue: a run with no conversation (cron) is never one; the terminal chat is this process; an older Hermes has none",
+      none_ is None and cli_ == {"session": "cli", "pid": os.getpid()} and resume_ping.current_session(Ctx()) is None, (none_, cli_))
+sys.modules.pop("gateway.session_context")
 
 # ---- the hook as Hermes calls it --------------------------------------------------------------------------------------
 os.environ["HERMES_HOME"] = "/u/x/.hermes"                       # shared: served by the default profile's gateway
