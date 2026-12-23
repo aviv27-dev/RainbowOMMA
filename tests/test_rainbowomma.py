@@ -2,7 +2,7 @@
 """RainbowOMMA tests — fake process table, fake osascript, fake Chrome; never a real browser or app.
 Run: python3 tests/test_rainbowomma.py
 """
-import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata
+import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "bin"
@@ -4284,4 +4284,10 @@ check("R02 heal: a person's stop made while heal checks the theme is kept (its w
       _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
 
 print(f"\n{sum(results)}/{len(results)} passed")
-sys.exit(0 if all(results) else 1)
+if __name__ == "__main__":
+    sys.exit(0 if all(results) else 1)
+
+
+class Checks(unittest.TestCase):       # `python3 -m unittest discover -s tests`: the checks above ran at import; this reports them
+    def test_all(self):
+        self.assertTrue(results and all(results), f"{results.count(False)} of {len(results)} checks failed (❌ above)")
