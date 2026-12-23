@@ -15,6 +15,16 @@ event; the person's click (at the Mac, or over a remote desktop) does. seconds_s
 of the last mouse-down (CGEventSourceSecondsSinceLastEventType) and front_pid() the app in front — moving the mouse
 over the window is not a click and holds nothing.
 
+Continue, pressed by the PERSON, also tells the agent (a ping), once per hold: an agent that ended its turn waiting would
+otherwise never know. The ping is written with the lift, under one lock, so two clicks or two doors make one; it is
+sent after that, by another process, and can't delay or undo the lift. Two ways to send it:
+    onResume          browsers.json, per agent: a command (a list of words); the text comes on its stdin, the agent's
+                      session in RAINBOW_HOLD_SESSION
+    the Hermes plugin the process that runs the agent's conversation takes the ping and puts it in that conversation
+Which conversation: the one whose tool calls worked the browser when the hold began (saw_session, from the guard). When
+that isn't known for sure nothing is sent, and the person is told so — a ping never starts a new task. The session's name
+(it can hold a chat id) stays in the state folder: never in a receipt, an answer or a command line.
+
 What fixed a stuck page is remembered per site for every agent ($RAINBOW_HOME/state/recoveries.json): the first time
 the agent asks the person; once a fix (a reload, signing in again) worked, it is tried silently next time, and the
 person is told only when it hasn't worked by the third try.
@@ -25,6 +35,8 @@ import fcntl
 import json
 import os
 import re
+import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,6 +46,11 @@ from pathlib import Path
 STATES = ("intervened", "needs-permission", "stuck")
 CLICK = None          # tests replace it: () -> (seconds since the last mouse-down or None, frontmost app's pid or None)
 RECOVERY_ALERT_AFTER = 3
+SESSION_FRESH_S = 1800          # a session that worked the browser longer ago than this says nothing about who waits
+SESSION_WRITE_EVERY_S = 30
+PING_WAIT_S = 30                # sent, and no browser command by then: "no answer"
+PING_TIMEOUT_S = 20             # onResume's command
+PING_SHOWN_S = 900              # how long the last ping is worth showing
 
 
 def root():
@@ -76,14 +93,66 @@ class _Lock:
         self.f.close()
 
 
+def _held(h):
+    return isinstance(h, dict) and h.get("state") in STATES
+
+
+def _shown(h):
+    return {k: h.get(k) for k in ("state", "why", "by", "since")}
+
+
 def get(agent):
     """the agent's hold {"state", "why", "since", "by"} or None"""
     h = _read("holds.json").get(agent)
-    return h if isinstance(h, dict) and h.get("state") in STATES else None
+    return _shown(h) if _held(h) else None
 
 
 def holds():
-    return {k: v for k, v in _read("holds.json").items() if isinstance(v, dict) and v.get("state") in STATES}
+    return {k: _shown(v) for k, v in _read("holds.json").items() if _held(v)}
+
+
+# ── which conversation an agent's browser work comes from ──
+def saw_session(agent, session, via="hook", pid=None, browser=False, now=None):
+    """an allowed tool call of this agent came from that session (browser: it works the agent's browser). Never raises."""
+    agent, session, now = str(agent or "").strip().lower(), str(session or ""), time.time() if now is None else now
+    if not agent or not session or len(session) > 300:
+        return
+    def rows_of(d):
+        rows = [x for x in d.get(agent) if isinstance(x, dict)] if isinstance(d.get(agent), list) else []
+        return rows, next((x for x in rows if (x.get("session"), x.get("via")) == (session, via)), None)
+    try:
+        rows, r = rows_of(_read("agent-sessions.json"))
+        newest = max((x.get("browserAt") or 0 for x in rows), default=0)
+        if r and r.get("pid") == pid and now - ((r.get("browserAt") or 0) if browser else r.get("at") or 0) < SESSION_WRITE_EVERY_S \
+                and not (browser and (r.get("browserAt") or 0) < newest):
+            return
+        with _Lock("agent-sessions.json"):
+            d = _read("agent-sessions.json")
+            rows, r = rows_of(d)
+            if r is None:
+                r = {"session": session, "via": via}
+                rows.append(r)
+            r.update(at=now, pid=pid)
+            if browser:
+                r["browserAt"] = now
+            d[agent] = sorted((x for x in rows if now - (x.get("at") or 0) < SESSION_FRESH_S), key=lambda x: x["at"])[-8:]
+            _write("agent-sessions.json", d)
+    except Exception:
+        pass
+
+
+def _sessions(agent, state, now):
+    """→ {via: the session that waits, or None when several could be}. An agent that asked (ask / stuck) did it a moment ago in
+    its own session: the last one that worked the browser. A click can't say whose: only the one session that worked it"""
+    rows = _read("agent-sessions.json").get(agent)
+    rows = [r for r in rows if isinstance(r, dict) and now - (r.get("at") or 0) < SESSION_FRESH_S] if isinstance(rows, list) else []
+    out = {}
+    for via in {r.get("via") for r in rows}:
+        used = sorted((r for r in rows if r.get("via") == via and now - (r.get("browserAt") or 0) < SESSION_FRESH_S), key=lambda r: r["browserAt"])
+        last = used[-1] if used and state != "intervened" and now - used[-1]["browserAt"] < 60 else None
+        one = last or (used[0] if len(used) == 1 else None)
+        out[via] = {"session": one["session"], "pid": one.get("pid")} if one else None
+    return out
 
 
 def hold(agent, state, why="", by=""):
@@ -91,23 +160,207 @@ def hold(agent, state, why="", by=""):
         raise ValueError(f"state is one of {', '.join(STATES)}")
     with _Lock("holds.json"):
         d = _read("holds.json")
-        cur = d.get(agent) if isinstance(d.get(agent), dict) else {}
-        d[agent] = {"state": state, "why": str(why)[:300], "by": by, "since": cur.get("since") if cur.get("state") == state else time.time()}
+        cur = d.get(agent) if _held(d.get(agent)) else {}
+        now = time.time()
+        seen = {**(cur.get("sessions") or {}), **{k: v for k, v in _sessions(agent, state, now).items() if v or k not in (cur.get("sessions") or {})}}
+        d[agent] = {"state": state, "why": str(why)[:300], "by": by, "since": cur.get("since") if cur.get("state") == state else now,
+                    "id": cur.get("id") or secrets.token_hex(6), "sessions": seen}
+        if isinstance(d.get("_pings"), dict):                # stopped again: an unsent "continue" must not reach it now
+            d["_pings"].pop(agent, None)
         _write("holds.json", d)
-    return d[agent]
+    return _shown(d[agent])
 
 
-def resume(agent):
+def resume(agent, person=False, command=False):
     """→ the hold that was lifted, or None. When it was lifted is kept (resumed_at): the click that held the agent is
-    still the last mouse-down, and must not hold it again"""
+    still the last mouse-down, and must not hold it again. person: they pressed Continue — the lift leaves one ping for
+    the agent (command: it has an onResume), and none when nothing was held"""
     with _Lock("holds.json"):
         d = _read("holds.json")
         h = d.pop(agent, None)
         acks = d.get("_resumed") if isinstance(d.get("_resumed"), dict) else {}
         acks[agent] = time.time()
         d["_resumed"] = acks
+        pings = d.get("_pings") if isinstance(d.get("_pings"), dict) else {}
+        if _held(h):
+            pings.pop(agent, None)
+            if person:
+                pings[agent] = _new_ping(h, command)
+        d["_pings"] = pings
         _write("holds.json", d)
-    return h if isinstance(h, dict) and h.get("state") in STATES else None
+    return _shown(h) if _held(h) else None
+
+
+# ── the ping: telling the agent its person pressed Continue ──
+def _alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _new_ping(h, command):
+    seen = h.get("sessions") or {}
+    to = (seen.get("hook") or seen.get("hermes")) if command else seen.get("hermes")
+    if to:
+        status = "pending" if command or _alive(to.get("pid")) else "gone"
+    else:
+        status = "no-session" if command or "hermes" in seen else "not-configured"
+    now = time.time()
+    return {"id": h.get("id") or secrets.token_hex(6), "try": 1, "state": h["state"], "why": h.get("why") or "", "how": "command" if command else "hermes",
+            "to": to, "status": status, "lifted": now, "at": now}
+
+
+def ping_text(p):
+    """what the agent reads. Its own words for what it waited for, with an address cut to its site"""
+    what = {"intervened": "They had clicked in your browser and you were stopped", "needs-permission": "You had asked for permission",
+            "stuck": "You had said you were stuck"}[p["state"]]
+    why = re.sub(r"\bhttps?://(?:[^\s/@]*@)?([^\s/:?#]+)\S*", r"\1", str(p.get("why") or ""), flags=re.I)
+    why = re.sub(r"[\x00-\x1f\x7f]+", " ", why).strip()[:200]
+    return ("RainbowOMMA: your person pressed Continue — you may use your browser again (no need to run resume). " + what
+            + (f": \"{why}\"" if why and p["state"] != "intervened" else "") + ". The page may have changed: read it again before you act, don't "
+            "repeat a step they already did, and go on with the same task. If you were not in the middle of one, do nothing.")
+
+
+def _ping_change(agent, fn):
+    with _Lock("holds.json"):
+        d = _read("holds.json")
+        p = (d.get("_pings") or {}).get(agent)
+        out = fn(p) if isinstance(p, dict) else None
+        if out is not None:
+            _write("holds.json", d)
+        return out
+
+
+def claim(agent, how, pid=None):
+    """the ping that waits to be sent, for exactly one sender → {"id", "try", "text", "session"} or None. A Hermes process takes
+    only the pings of conversations it runs"""
+    def take(p):
+        if p.get("status") != "pending" or p.get("how") != how or (how == "hermes" and (p.get("to") or {}).get("pid") != pid):
+            return None
+        p.update(status="sending", at=time.time())
+        return {"id": p["id"], "try": p["try"], "text": ping_text(p), "session": p["to"]["session"]}
+    return _ping_change(agent, take)
+
+
+def sent(agent, ping_id, attempt, ok, why=""):
+    """how sending that attempt went; an older attempt's answer changes nothing"""
+    def done(p):
+        if (p.get("id"), p.get("try"), p.get("status")) != (ping_id, attempt, "sending"):
+            return None
+        p.update(status="sent" if ok else "failed", at=time.time(), **({"error": str(why)[:160]} if why else {}))
+        return p["status"]
+    got = _ping_change(agent, done)
+    if got:
+        _receipt(agent, got, why)
+    return got
+
+
+def _receipt(agent, status, why=""):
+    try:
+        import rainbow_receipts
+        rainbow_receipts.write("browser-owner", "ping", agent, "human", status, why=str(why)[:160] or None)
+    except Exception:
+        pass
+
+
+def again(agent):
+    """the person asks to send it again — only after it failed or got no answer"""
+    def renew(p):
+        if (_ping_view(p, time.time()) or {}).get("status") not in ("failed", "no-answer"):      # two clicks: one more try, not two
+            return None
+        p.pop("error", None)
+        p.update({"try": p["try"] + 1, "at": time.time(), "status": "pending" if p["how"] == "command" or _alive((p["to"] or {}).get("pid")) else "gone"})
+        return p["status"]
+    return _ping_change(agent, renew)
+
+
+_went = {}
+
+
+def went_on(agent):
+    """the agent just sent a command that works its browser: it goes on. Called for every such command, so the file is read
+    only when it changed since the last look"""
+    try:
+        m = _path("holds.json").stat().st_mtime_ns
+        if _went.get(agent) == m:
+            return
+        p = (_read("holds.json").get("_pings") or {}).get(agent)
+        if isinstance(p, dict) and not p.get("wentOnAt"):
+            _ping_change(agent, lambda p: p.setdefault("wentOnAt", time.time()))
+        _went[agent] = m
+    except Exception:
+        pass
+
+
+def _ping_view(p, now):
+    if not isinstance(p, dict) or now - p.get("lifted", 0) > PING_SHOWN_S:
+        return None
+    status, error = p.get("status"), p.get("error")
+    late = now - p.get("at", 0) > PING_WAIT_S
+    if p.get("wentOnAt"):
+        status, error = "continuing", None
+    elif status == "sent" and late:
+        status = "no-answer"
+    elif status in ("pending", "sending"):
+        status, error = ("failed", "nothing picked it up" if status == "pending" else "sending did not finish") if late else ("sending", None)
+    return {"status": status, "at": p.get("at"), "try": p.get("try"), **({"why": error} if error else {})}
+
+
+def ping(agent):
+    """how the last Continue reached the agent, or None: sending | sent | continuing (its first browser command came) | no-answer |
+    failed | gone (its Hermes process ended) | no-session (can't tell which conversation waits) | not-configured"""
+    d = _read("holds.json")
+    return None if _held(d.get(agent)) else _ping_view((d.get("_pings") or {}).get(agent), time.time())
+
+
+def pings():
+    d = _read("holds.json")
+    all_ = d.get("_pings") if isinstance(d.get("_pings"), dict) else {}
+    return {a: v for a, p in all_.items() if not _held(d.get(a)) and (v := _ping_view(p, time.time()))}
+
+
+def valid_command(v):
+    """onResume from browsers.json → its words, or None when unset; ValueError on anything but a program and its words"""
+    if v in (None, []):
+        return None
+    if not isinstance(v, list) or len(v) > 20 or not all(isinstance(x, str) and x and len(x) <= 500 and not re.search(r"[\x00-\x1f\x7f]", x) for x in v) \
+            or not os.path.isabs(os.path.expanduser(v[0])):
+        raise ValueError("onResume is a list of words, the first the full path of a program")
+    return [os.path.expanduser(v[0])] + v[1:]
+
+
+def send_later(agent, command):
+    """hand a pending ping to a process of its own and return at once"""
+    p = subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "send", agent], stdin=subprocess.PIPE,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    p.stdin.write(json.dumps(command).encode())
+    p.stdin.close()
+
+
+def send(agent, command):
+    """run onResume for the pending ping. Only its exit code is kept: what it prints could hold a key"""
+    p = claim(agent, "command")
+    if not p:
+        return None
+    env = {k: v for k, v in os.environ.items() if k not in ("RAINBOW_AGENT", "RAINBOW_SESSION")}
+    env.update(RAINBOW_HOLD_AGENT=agent, RAINBOW_HOLD_ID=p["id"], RAINBOW_HOLD_SESSION=p["session"])
+    ok, why = False, ""
+    try:
+        run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        try:
+            run.communicate(p["text"].encode(), timeout=PING_TIMEOUT_S)
+            ok, why = run.returncode == 0, "" if run.returncode == 0 else f"onResume ended with {run.returncode}"
+        except subprocess.TimeoutExpired:
+            os.killpg(run.pid, signal.SIGKILL)           # its own group (start_new_session), nothing else
+            run.wait()
+            why = f"onResume took more than {PING_TIMEOUT_S} s"
+    except OSError as exc:
+        why = f"onResume: {type(exc).__name__}"
+    return sent(agent, p["id"], p["try"], ok, why)
 
 
 def resumed_at(agent):
@@ -189,3 +442,21 @@ def record_recovery(site, fix, worked):
         d[site] = r
         _write("recoveries.json", d)
     return recovery(site)
+
+
+def main(argv):
+    """for RainbowOMMA's own processes, not for people: send AGENT (the command on stdin) · claim AGENT PID · sent AGENT ID TRY ok|WHY"""
+    if argv[:1] == ["send"] and len(argv) == 2:
+        send(argv[1], valid_command(json.load(sys.stdin)))
+    elif argv[:1] == ["claim"] and len(argv) == 3:
+        print(json.dumps({"status": "ok", "ping": claim(argv[1], "hermes", int(argv[2]))}, ensure_ascii=False))
+    elif argv[:1] == ["sent"] and len(argv) == 5:
+        print(json.dumps({"status": sent(argv[1], argv[2], int(argv[3]), argv[4] == "ok", "" if argv[4] == "ok" else argv[4])}))
+    else:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    sys.exit(main(sys.argv[1:]))

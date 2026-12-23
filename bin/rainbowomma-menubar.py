@@ -59,7 +59,7 @@ def header(text, symbol):
     return f"{clean(text)} | sfimage={symbol} color=#757575 size=12"
 
 
-def menu(agents, paused, receipts, screen=None, holds=None):
+def menu(agents, paused, receipts, screen=None, holds=None, pings=None):
     """the held agents first (each with its own Continue), then the browsers, then what the human controls"""
     lines = []
     if paused:
@@ -79,6 +79,14 @@ def menu(agents, paused, receipts, screen=None, holds=None):
                 lines.append(f"{clean(h['why'])[:80]} | color=#757575 size=12")
             lines.append(f"▶ {t('mb.resume_agent')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human")
                          )
+        lines.append("---")
+    told = [a for a in agents if a["agent"] in (pings or {}) and a["agent"] not in holds]
+    for a in told:                                            # what became of the last Continue
+        st = pings[a["agent"]]["status"]
+        lines.append(f"{'✓' if st == 'continuing' else '↩'} {clean(a['label'])} — {clean(t('mb.ping_' + st))} | color=#757575 size=12")
+        if st in ("failed", "no-answer"):
+            lines.append(f"↻ {t('mb.ping_again')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human", "--again"))
+    if told:
         lines.append("---")
     lines.append(header(t("mb.h_browsers"), "macwindow.on.rectangle"))
     for a in agents:
@@ -119,7 +127,8 @@ def menu(agents, paused, receipts, screen=None, holds=None):
 def main():
     listing = run_json("browser-owner", "list").get("agents", [])
     paused = (rainbow_receipts.path().parent.parent / "state" / "paused.json").exists()     # $RAINBOW_HOME/state
-    print(menu(listing, paused, rainbow_receipts.read(n=8), run_json("screen-owner", "who"), run_json("browser-owner", "holds").get("holds")))
+    waiting = run_json("browser-owner", "holds")
+    print(menu(listing, paused, rainbow_receipts.read(n=8), run_json("screen-owner", "who"), waiting.get("holds"), waiting.get("pings")))
     return 0
 
 

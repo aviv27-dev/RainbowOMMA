@@ -34,6 +34,8 @@ def load_guard():
 def answer(guard, req):
     rid = req.get("id")
     if req.get("ask") == "paused":
+        if isinstance(req.get("session"), dict):          # one of the plugin's own tools: which conversation used it
+            guard.saw_session({"rainbow_session": req["session"]}, os.environ.get("RAINBOW_AGENT"), bool(guard.OWN_BROWSER_TOOL.search(str(req.get("tool")))))
         try:
             return {"id": rid, "paused": bool(guard.is_paused())}
         except Exception:

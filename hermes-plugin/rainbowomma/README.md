@@ -91,6 +91,21 @@ Every tool answers with one JSON object. `refused` is final: the agent is told t
 The registry is yours to edit: colours, labels, ports, `humanPorts`, `deniedApps`, `sensitiveSites`, `authSites`.
 The plugin adds a row for a new agent and never changes an existing one.
 
+### Continue wakes the agent
+
+When the agent waits for you (you clicked in its browser, it asked, it is stuck) and you press **Continue** in RainbowOMMA's
+menu bar, the plugin can put one message into the conversation that was working the browser, and the agent goes on
+there. Hermes allows that only when you say so, in the profile's `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    rainbowomma:
+      allow_gateway_injection: true
+```
+
+Without it your click still releases the browser, and the menu bar tells you to write to the agent. It needs `guard: true`.
+
 ## What it does on your machine
 
 Everything below is local. The plugin's only request is to `127.0.0.1` (the agent's own Chrome, to read its DevTools

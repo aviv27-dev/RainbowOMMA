@@ -108,15 +108,16 @@ class GuardWorker:
                 pass
 
 
-def decide(worker: GuardWorker, tool_name: str, args: dict, env: dict):
+def decide(worker: GuardWorker, tool_name: str, args: dict, env: dict, session: dict | None = None):
     """→ None (let it run) or a pre_tool_call directive. `env` is this agent's identity (core.Rainbow.guard_env())."""
     if not tool_name:
         return None
     try:
         if tool_name.startswith(OWN_PREFIX):          # the plugin's own tools are the owners themselves — only the
-            paused = worker.ask(env, {"ask": "paused"}).get("paused")   # human's pause stops them
+            paused = worker.ask(env, {"ask": "paused", **({"session": session, "tool": tool_name} if session else {})}).get("paused")   # human's pause stops them
             return {"action": "block", "message": f"Blocked by RainbowOMMA: {PAUSED}."} if paused else None
-        out = worker.ask(env, {"event": {"tool_name": tool_name, "tool_input": args if isinstance(args, dict) else {}}})
+        out = worker.ask(env, {"event": {"tool_name": tool_name, "tool_input": args if isinstance(args, dict) else {},
+                                          "rainbow_session": session or {}}})
     except Exception as exc:                          # can't tell → no
         logger.warning("rainbowomma guard: %s: %s", type(exc).__name__, exc)
         return {"action": "block",

@@ -1029,7 +1029,24 @@ def judge(event):
     return None, None
 
 
+def saw_session(event, me, browser):
+    """which conversation this call came from, so Continue can tell that one (rainbow_hold). Never raises."""
+    try:
+        import rainbow_hold
+        own = event.get("rainbow_session")                # the Hermes plugin: the conversation, and the process that runs it
+        if isinstance(own, dict):
+            rainbow_hold.saw_session(me, own.get("session"), "hermes", own.get("pid"), browser)
+        else:
+            rainbow_hold.saw_session(me, next((event[k] for k in ("session_id", "sessionId", "conversation_id") if isinstance(event.get(k), str)), ""),
+                                     browser=browser)
+    except Exception:
+        pass
+
+
 BROWSER_TOOL = re.compile(r"browser|playwright|devtools|chrome|puppeteer|cdp", re.I)
+
+
+OWN_BROWSER_TOOL = re.compile(r"_browser|open_url|_job_|_tabs$")          # the Hermes plugin's rainbow_* tools that work the browser
 
 
 def _own_cdp_port(me):
@@ -1051,9 +1068,14 @@ def _browser_activity(event, cmds, me):
                 via = "shell: its CDP port"
         if not via and any(re.search(r"\bbrowser-owner\s+(?:open|job-)", c) for c in cmds):
             via = "shell: browser-owner"
+        asks = any(re.search(r"\bbrowser-owner\s+(?:ask|stuck)\b", c) for c in cmds)
         if via:
             import rainbow_presence
             rainbow_presence.stamp_activity(me, via)
+        import rainbow_hold
+        if via and not asks and not rainbow_hold.get(me):
+            rainbow_hold.went_on(me)
+        saw_session(event, me, browser=bool(via or asks))
     except Exception:
         pass
 
