@@ -2,12 +2,13 @@
 """rainbow-panel (settings, holds, controls, demo) and the menu bar's layout — a temporary home and registry; never the real one.
 Run: python3 tests/test_panel.py        (the headless-page check runs only where node + playwright are installed)
 """
-import http.client, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading
+import http.client, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
+ENV_BEFORE = dict(os.environ)
 HOME = Path(tempfile.mkdtemp(prefix="rainbow-panel-home-"))
 os.environ.update(RAINBOW_HOME=str(HOME), RAINBOW_LANG="en", RAINBOW_TRACK_ROOT="off", RAINBOW_TEST_REMOTE="",
                   RAINBOW_SWIFTBAR_DIR=tempfile.mkdtemp(prefix="rainbow-swiftbar-"))
@@ -191,4 +192,11 @@ else:
 
 srv.shutdown()
 print(f"\n{sum(results)}/{len(results)} passed")
-sys.exit(0 if all(results) else 1)
+os.environ.clear(); os.environ.update(ENV_BEFORE)     # another test file may run next in this process (unittest discover)
+if __name__ == "__main__":
+    sys.exit(0 if all(results) else 1)
+
+
+class Checks(unittest.TestCase):       # `python3 -m unittest discover -s tests`: the checks above ran at import; this reports them
+    def test_all(self):
+        self.assertTrue(results and all(results), f"{results.count(False)} of {len(results)} checks failed (❌ above)")
