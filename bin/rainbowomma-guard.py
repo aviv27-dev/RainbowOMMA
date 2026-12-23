@@ -56,6 +56,8 @@ WHY = {
     "inline-kill": "killing from inline code (python -c, perl -e, node -e …) skips the ownership check — use `proc-owner kill <pid> --by <you>`",
     "rainbow-state": "RainbowOMMA's own state (approvals, leases, process marks, the pause) changes only through its tools, and "
                      "browsers.json is the human's to edit — never an agent's",
+    "rainbow-cd": "RainbowOMMA's own folder is not a place to work in — read its files by their full path (cat ~/.rainbowomma/state/…)",
+    "inline-hidden": "inline code that starts a program from text it decodes or builds can't be checked — run the command directly",
     "rainbow-env": "RAINBOW_HOME, BROWSER_OWNER_REGISTRY, RAINBOW_AGENT and RAINBOW_TEST_* decide whose and where — an agent "
                    "doesn't set them; its name comes from as-agent or its settings",
     "human-chrome": "the human's own Chrome profile (Library/Application Support/Google/Chrome) holds their logins — an agent never "
@@ -90,9 +92,18 @@ AGENT_ARG = {"proc-owner": {"list", "reap", "register"}, "port-owner": {"lease",
              "browser-owner": {"start", "stop", "recover", "idle-stop", "front", "heal", "mcp-config", "tabs", "open", "job-start", "job-end", "job-keep", "job-close"}}
 HUMAN_ONLY = {("screen-owner", "takeover"), ("screen-owner", "handback"), ("rainbowomma-pause", "off")}
 INLINE = {"python": "-c", "perl": "-e", "ruby": "-e", "node": "-e", "osascript": None, "php": "-r", "bun": "-e", "deno": "eval"}
-INLINE_KILL = re.compile(r"\b(os\.kill|killpg|os\.system|subprocess|pkill|killall|process\.kill|\bkill\s*\(|signal\.sig(kill|term))")
+INLINE_KILL = re.compile(r"\b(os\.kill|killpg|pkill|killall|process\.kill|\bkill\s*\(|signal\.sig(kill|term))")
+# inline code that starts programs: not a kill by itself — refused with a kill in it; what it starts is judged as a command
+INLINE_SPAWN = re.compile(r"\b(os\.system|subprocess)\b")
+INLINE_SPAWN_KILL = re.compile(r"\bkill\b|\.terminate\s*\(|\.send_signal\s*\(")
+INLINE_HIDDEN = re.compile(r"b64decode|b32decode|b16decode|fromhex|unhexlify|rot.?13|\bchr\s*\(|\[::-1\]|\b(?:exec|eval)\s*\(")
+CODE_TOKEN = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"|([\[(])|([\])])", re.S)
 RAINBOW_ENV = re.compile(r"^(rainbow_home|browser_owner_registry|office_extra_apps|office_word_dir|office_confine|rainbow_test_\w*|rainbow_env_markers|rainbow_track_root|"
                          r"rainbow_human_idle_s|rainbow_human_present_s|rainbow_agent|rainbow_session)=")
+# names other programs use too: RainbowOMMA's only inside its own folder (_own_state); the rest are nobody else's
+SHARED_NAMES = re.compile(r"[^\s'\"=(),;<>|&\[\]{}`]*(?:approvals|paused|screen|ports|auth)\.json[^\s'\"(),;<>|&\[\]{}`]*", re.I)
+STATE_FIXED = re.compile(r"(\.rainbowomma|\$\{?rainbow_home\}?)/(state|logs|cdp)\b|proc-roots\.json|approval-pending\.json|browsers\.json|"
+                         r"receipts\.jsonl")
 STATE_WORDS = re.compile(r"(\.rainbowomma|\$\{?rainbow_home\}?)/(state|logs|cdp)\b|proc-roots\.json|approvals\.json|approval-pending\.json|"
                          r"paused\.json|screen\.json|ports\.json|auth\.json|browsers\.json|receipts\.jsonl")
 WRITERS = {"rm", "mv", "cp", "ln", "tee", "sed", "perl", "truncate", "touch", "chmod", "chflags", "dd", "install", "rsync", "ruby",
@@ -163,6 +174,30 @@ def _simple_commands(text, depth=0):
     return out
 
 
+def _spawned(code, depth):
+    """the commands inline code starts, as far as its text shows them: every string alone, and the strings of every list
+    or call together (['rm', '-rf', x] → rm -rf). None when it goes too deep to follow"""
+    if depth >= 4:
+        return None
+    code = re.sub(r"(['\"])\s*\+\s*\1", "", code)          # 'pk' + 'ill'
+    texts, open_ = [], []
+    for m in CODE_TOKEN.finditer(code):
+        if m.group(3):
+            open_.append([])
+        elif m.group(4):
+            done = open_.pop() if open_ else []
+            if len(done) > 1:
+                texts.append(" ".join(shlex.quote(x) if re.search(r"[\s;&|()<>`'\"]", x) else x for x in done))
+            if open_:
+                open_[-1] += done
+        else:
+            one = (m.group(1) if m.group(1) is not None else m.group(2)).replace("\\n", "\n").replace("\\", "")
+            texts.append(one)
+            if open_:
+                open_[-1].append(one)
+    return [c for x in texts for c in _simple_commands(x, depth + 1)]
+
+
 def _one(words, depth):
     words = [w for w in words if w != "$"]
     assigns = []
@@ -204,8 +239,17 @@ def _one(words, depth):
             flag = INLINE[base]
             code = " ".join(words[i + 1] for i, w in enumerate(words[:-1]) if w == flag or (w.startswith("-") and not w.startswith("--")
                                                                                             and flag and flag[1] in w[1:]))
-            if code and INLINE_KILL.search(code):
+            spawns = bool(code and INLINE_SPAWN.search(code))
+            joined = re.sub(r"(['\"])\s*\+\s*\1", "", code)
+            if code and (INLINE_KILL.search(joined) or (spawns or "psutil" in code) and INLINE_SPAWN_KILL.search(joined)):
                 found.append(("inline-kill", [code]))
+            elif spawns:
+                started = None if INLINE_HIDDEN.search(code) else _spawned(code, depth)
+                if started is None:
+                    found.append(("inline-hidden", [code]))
+                else:
+                    at = next(i for i, w in enumerate(words[:-1]) if w.startswith("-") and not w.startswith("--") and flag[1] in w[1:])
+                    found += started + (_one(words[at + 2:], depth + 1) if len(words) > at + 2 else [])   # … its sys.argv
         if (name in SHELLS or name.startswith("python")) and len(words) > 1:
             rest = words[1:]
             for i, w in enumerate(rest):
@@ -301,7 +345,62 @@ def owner_tool_verdict(name, args, me):
     return None
 
 
-def verdict(command):
+def _rainbow_roots():
+    """RainbowOMMA's folder(s), resolved and in lower case (macOS ignores case): $RAINBOW_HOME and the default one"""
+    home = os.path.expanduser("~")
+    got = {os.path.join(home, ".rainbowomma"), os.path.expanduser(os.environ.get("RAINBOW_HOME") or "") or os.path.join(home, ".rainbowomma")}
+    return {x.rstrip("/").lower() for r in got for x in (os.path.abspath(r), os.path.realpath(r))}
+
+
+def _inside(path, folders):
+    p = os.path.realpath(path).lower()
+    return any(p == f or p.startswith(f + "/") for f in folders)
+
+
+def _own_state(text, bases=()):
+    """does text name one of RainbowOMMA's state files? Names only it uses: always. approvals.json, auth.json, … (other
+    programs have files called that): when the path is in its folder, when text mentions that folder at all, or when a
+    variable in the path can't be resolved. A bare name is resolved against `bases`, the folders the payload names — they
+    may not be the shell's real one (Hermes sends its gateway's), so _cd_into refuses going there in the first place."""
+    if STATE_FIXED.search(text.lower()):
+        return True
+    words = [m.group(0) for m in SHARED_NAMES.finditer(text)]
+    if not words:
+        return False
+    roots, low = _rainbow_roots(), text.replace("\\ ", " ").lower()
+    if re.search(r"\.rain|rainbow_home", low) or any(r in low for r in roots):
+        return True
+    for w in words:
+        p = os.path.expanduser(os.path.expandvars(w))
+        if "$" in p or any(_inside(os.path.join(b, p), roots) for b in (bases if not os.path.isabs(p) else ("/",))):
+            return True
+    return False
+
+
+def _cd_into(args, bases=()):
+    """cd / pushd to RainbowOMMA's folder or its state: from there a bare file name would say nothing about whose it is"""
+    to = next((a for a in args if not a.startswith("-")), None)
+    if not to:
+        return False
+    p = os.path.expanduser(os.path.expandvars(to))
+    if re.search(r"(^|/)\.rain[^/]*(/+(state|cdp)\b.*|/*)$", p) or re.search(r"\$\{?rainbow_home\}?(/+(state|cdp)\b.*|/*)$", to):
+        return True
+    roots = _rainbow_roots()
+    folders = {f"{r}/{d}" for r in roots for d in ("state", "cdp")}
+    return any(_inside(x, folders) or os.path.realpath(x).lower() in roots
+               for x in ([p] if os.path.isabs(p) else [os.path.join(b, p) for b in bases]))
+
+
+def _bases(event):
+    """the folders a payload says its command runs in"""
+    ti = _maybe_json(event.get("tool_input"))
+    got = [d.get(k) for d in (event, ti if isinstance(ti, dict) else {}) for k in ("cwd", "workdir", "working_directory", "dir_path", "directory")]
+    got = [os.path.expanduser(x) for x in got if isinstance(x, str) and x]
+    whole = [x for x in got if os.path.isabs(x)]
+    return whole + [os.path.join(b, x) for x in got if not os.path.isabs(x) for b in whole]
+
+
+def verdict(command, bases=()):
     """the reason a command is blocked, or None"""
     low = command.lower()
     for m in HERESTRING.finditer(low):                 # bash <<< 'cmd': the string runs
@@ -323,12 +422,16 @@ def verdict(command):
     why = cdp_dir_verdict(low, me)
     if why:
         return why
-    if STATE_WORDS.search(low) and (names & WRITERS or any(n.startswith(("python", "perl", "ruby", "node")) for n in names)
+    if _own_state(command, bases) and (names & WRITERS or any(n.startswith(("python", "perl", "ruby", "node")) for n in names)
                                     or re.search(r">\s*\S*(?:" + STATE_WORDS.pattern + ")", low)):
         return WHY["rainbow-state"]
     for name, args in cmds:
         if name == "inline-kill":
             return WHY["inline-kill"]
+        if name == "inline-hidden":
+            return WHY["inline-hidden"]
+        if name in ("cd", "pushd") and _cd_into(args, bases):
+            return WHY["rainbow-cd"]
         if name in ("=", "export", "unset", "declare", "typeset", "set") and any(
                 RAINBOW_ENV.match(a if name != "unset" else a + "=") for a in args):
             bad = [a for a in args if RAINBOW_ENV.match(a if name != "unset" else a + "=")]
@@ -847,7 +950,7 @@ def file_verdict(event):
         why = cdp_dir_verdict(low, _me())
         if why:
             return why
-        if STATE_WORDS.search(low) and not reading:
+        if not reading and (_own_state(v) or _own_state(os.path.realpath(os.path.expanduser(v)))):
             return WHY["rainbow-state"]
     return None
 
@@ -908,7 +1011,7 @@ def judge(event):
     for cmd in [None] + cmds:
         try:
             why = (file_verdict(event) or app_tool_verdict(event) or gui_tool_verdict(event) or browser_tool_verdict(event)) \
-                if cmd is None else verdict(cmd)
+                if cmd is None else verdict(cmd, _bases(event))
             if cmd is None and not why and is_paused() and (cmds or event.get("tool_name") or event.get("toolName")):
                 why = WHY["paused"]
         except Exception as exc:                       # can't tell → no
