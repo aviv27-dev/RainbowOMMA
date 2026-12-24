@@ -373,16 +373,22 @@ never touched.
 Each running agent browser still shows in the Dock as "Google Chrome". Why it can't simply be renamed, and the options
 that would need measuring, are in [docs/DOCK.md](docs/DOCK.md).
 
-`bin/rainbow-panel.sh` opens one window for all of it, laid out like the iOS Settings app: what needs you first (an
-agent waiting for your permission, with a big Continue), every browser on the Mac — yours and each agent's — with open,
-close and bring to front, and every setting in `browsers.json` as a switch, a choice or a number, per agent and for all
-of them (presence, protection, tabs, updates), each with its default and when it takes effect (at the next start, at
-the next command, or — in pipe mode — after a restart). Saves go through browser-owner's own validation under a file
-lock: a bad value is refused and the file stays as it was, byte for byte; fields it doesn't know are kept. The window
-switches between English and Hebrew, and light and dark, on its own. It is a native window on a local server bound to
-127.0.0.1 with a key per launch, so no web page can drive it; it exits a minute after you close it.
-`rainbow-panel.py --demo` shows it with made-up agents and changes nothing; `node tools/capture-panel-demo.js` takes its
-screenshots.
+`bin/rainbow-panel.sh` opens one Mac window for all of it, with a sidebar:
+
+- **Overview:** every browser, those waiting for your permission first, with what each did last and two buttons:
+  Continue, Show or Open, and Close.
+- **Compare settings:** a row per agent, a column per setting, and a mark on whatever isn't the default. Click a value
+  to change it there. Show only the differences, change a setting for several agents, or copy it from one to others: you
+  see old → new for each first, it is saved for all of them or none, and Undo puts it back.
+- **Each agent**, **Settings for all** and **Health check:** every setting in `browsers.json`, its default and when it
+  takes effect.
+
+A change is saved at once, through browser-owner's own validation under a file lock: a bad value is refused and the file
+stays as it was, byte for byte; fields it doesn't know are kept. An agent's name, color, ports, profile, launcher and
+connection never change for several agents at once. The window switches between English and Hebrew, and light and dark,
+on its own. It is a native window on a local server bound to 127.0.0.1 with a key per launch, so no web page can drive
+it; it exits a minute after you close it. `rainbow-panel.py --demo` shows it with made-up agents and changes nothing;
+`node tools/capture-panel-demo.js` takes its screenshots.
 
 ![Colored desktop icons for opening and closing each agent's browser, the human's Chrome, and all agents](docs/images/desktop-icons.png)
 
