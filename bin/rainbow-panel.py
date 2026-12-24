@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """rainbow-panel — RainbowOMMA's control window: every browser on the shared Mac in one place.
 
-The human's own Chrome and each agent's, with open / close / bring to front, its color and its name, and a form to add an
-agent. The actions are the desktop icons' (desk-browser.sh, one line back), the state is browser-owner's, the agents are
+A sidebar (overview, compare settings, each agent, the settings for all, the health check) beside the page it chose. The actions are the desktop icons' (desk-browser.sh, one line back), the state is browser-owner's, the agents are
 browsers.json — changed only through browser-owner's own validation, so a bad row is refused and the file stays as it was.
 
 A standard-library HTTP server on 127.0.0.1 only, with a random key per launch: every /api call must carry it (X-Panel-Key) and
@@ -74,13 +73,14 @@ def human():
 
 def texts():
     """the window's words in every language it can show (the language is the window's own choice, not a setting)"""
-    return {lg: {k[len("panel."):]: (M[k].get(lg) or M[k]["en"]) for k in M if k.startswith("panel.")} for lg in LANGS}
+    return {lg: {k.split(".", 1)[1]: (M[k].get(lg) or M[k]["en"]) for k in M if k.startswith(("panel.", "mb.ping_"))} for lg in LANGS}
 
 
 DEMO = False                                  # --demo: fixed generic agents; nothing on this Mac is read, nothing is written
 DEMO_AGENTS = [("alpha", "Alpha", "#8E24AA", "up"), ("bravo", "Bravo", "#E53935", "up"), ("charlie", "Charlie", "#1E88E5", "down"),
                ("delta", "Delta", "#00897B", "up"), ("echo", "Echo", "#F4511E", "up"), ("foxtrot", "Foxtrot", "#3949AB", "down"),
-               ("golf", "Golf", "#D81B60", "up"), ("hotel", "Hotel", "#00ACC1", "up")]
+               ("golf", "Golf", "#D81B60", "up"), ("hotel", "Hotel", "#00ACC1", "up"), ("india", "India", "#6D4C41", "down"),
+               ("juliet", "Juliet", "#43A047", "up")]
 
 
 def demo_raw():
@@ -89,6 +89,10 @@ def demo_raw():
         agents[n] = {"label": label, "port": 9222 + i, "profile": f"~/agents/{n}-profile", "color": color}
     agents["alpha"].update(stayUp="https://portal.example/", cdp="pipe", keepTabs=[{"match": "*.portal.example", "keep": 1, "why": "smart card"}])
     agents["bravo"].update(idleMinutes=30, apps={"Notes": "deny"})
+    agents["charlie"].update(maxTabs=12, restoreTabs="lastJob")
+    agents["echo"].update(tabSweep=False, idleMinutes=0)
+    agents["golf"].update(chrome="beta")
+    agents["juliet"].update(idleMinutes=30, restoreTabs="all", cdp="pipe")
     agents["delta"].update(managedBy="~/bin/other-tool")
     return {"bookmarks": "all", "presence": {"idleSeconds": 60}, "tabSweep": {"mode": "dry-run"}, "agents": agents}
 
@@ -96,15 +100,18 @@ def demo_raw():
 def demo_state():
     agents = [{"agent": n, "label": label, "color": color, "port": 9222 + i, "status": st, "up": st == "up", "offByHuman": n == "foxtrot",
                "offAt": "2026-01-01T10:15:00", "lastStop": None, "lastStart": None, "managedBy": "other-tool" if n == "delta" else None,
-               "updatePending": n == "golf", "version": "120.0", "installedVersion": "121.0"}
+               "updatePending": n == "golf", "version": "120.0", "installedVersion": "121.0",
+               "lastActivity": time.time() - 60 * (2 + 7 * i) if st == "up" else None}
               for i, (n, label, color, st) in enumerate(DEMO_AGENTS)]
-    return {"human": {"label": t("bo.human_label"), "color": HUMAN_COLOR, "running": True}, "agents": agents, "nextPort": 9230,
+    return {"human": {"label": t("bo.human_label"), "color": HUMAN_COLOR, "running": True}, "agents": agents, "nextPort": 9232,
             "demo": True}
 
 
-DEMO_HOLDS = {"bravo": {"state": "needs-permission", "why": "Send the signed form?", "at": "2026-01-01T10:20:00"}}
+DEMO_HOLDS = {"bravo": {"state": "needs-permission", "why": "Send the signed form?", "at": "2026-01-01T10:20:00"},
+              "hotel": {"state": "stuck", "why": "The page asks for a code from your phone"}}
+DEMO_PINGS = {"echo": {"status": "no-answer"}}
 DEMO_DOCTOR = {"status": "problems", "checks": [
-    {"check": "browsers.json", "ok": True, "needed": True, "detail": "8 agents", "fix": ""},
+    {"check": "browsers.json", "ok": True, "needed": True, "detail": "10 agents", "fix": ""},
     {"check": "background jobs", "ok": True, "needed": True, "detail": "heal, idle", "fix": ""},
     {"check": "Dock", "ok": False, "needed": True, "detail": "hotel has no Dock icon", "fix": "install/make-dock-tray.sh"},
     {"check": "menu bar", "ok": True, "needed": False, "detail": "SwiftBar", "fix": ""}]}
@@ -127,8 +134,9 @@ RUN = run_tool                                # tests replace it
 
 def holds():
     if DEMO:
-        return {"holds": DEMO_HOLDS}
-    return {"holds": RUN("browser-owner", "holds", timeout=20)[1].get("holds") or {}}
+        return {"holds": DEMO_HOLDS, "pings": DEMO_PINGS}
+    out = RUN("browser-owner", "holds", timeout=20)[1]
+    return {"holds": out.get("holds") or {}, "pings": out.get("pings") or {}}      # pings: what became of the last Continue
 
 
 def summary():
@@ -161,11 +169,22 @@ def save_settings(who, changes):
     return {"ok": True, "saved": saved, "line": t("panel.saved")}
 
 
-def resume(who):
-    """Continue: exactly `browser-owner resume <agent> --by human`, for a registered agent only"""
+def save_many(changes, expect):
+    """one change for several agents, all or none; the answer carries what Undo sends back"""
+    try:
+        got = rainbow_settings.apply_many(changes, expect, Path(bo.REGISTRY), check=bo.registry)
+    except rainbow_settings.Changed as exc:
+        return {"ok": False, "line": t("panel.changed_meanwhile", what=str(exc))}
+    except Exception as exc:
+        return {"ok": False, "line": f"✗ {exc}"[:240]}
+    return {"ok": True, "line": t("panel.saved_settings"), **got}
+
+
+def resume(who, again=False):
+    """Continue: exactly `browser-owner resume <agent> --by human` (--again: tell it once more), for a registered agent only"""
     if not isinstance(who, str) or who not in bo.registry():
         return {"ok": False, "line": t("panel.not_registered")}
-    code, out = RUN("browser-owner", "resume", who, "--by", "human", timeout=30)
+    code, out = RUN("browser-owner", "resume", who, "--by", "human", *(["--again"] if again is True else []), timeout=30)
     return {"ok": code == 0, "line": t("panel.resumed") if code == 0 else t("panel.failed")}
 
 
@@ -187,7 +206,7 @@ def state():
     agents = []
     for a in bo.registry().values():
         v = bo.view(a, rows=rows)
-        agents.append({k: v.get(k) for k in VIEW_KEYS})
+        agents.append(dict({k: v.get(k) for k in VIEW_KEYS}, lastActivity=(bo.rainbow_presence.last_activity(a["name"]) or {}).get("at")))
     used = {a["port"] for a in agents}
     return {"human": dict(human(), running=human_running(rows)),
             "agents": agents, "nextPort": next((p for p in range(9222, 9300) if p not in used), None)}
@@ -316,16 +335,20 @@ class H(BaseHTTPRequestHandler):
         if not self._ok():
             return self._send(403, {"error": "forbidden"})
         try:
-            b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000)) or b"{}")
+            b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 200000)) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
         if DEMO:                                  # the demo changes nothing, whatever is asked
             return self._send(403, {"ok": False, "error": "demo", "line": t("panel.demo_refused")})
+        if not isinstance(b, dict):
+            return self._send(400, {"error": "bad json"})
+        if self.path == "/api/settings":          # these two have the file's own lock: a browser that is opening never delays a save
+            return self._send(200, save_settings(b.get("who"), b.get("changes")))
+        if self.path == "/api/settings/many":
+            return self._send(200, save_many(b.get("changes"), b.get("expect")))
         with LOCK:
-            if self.path == "/api/settings":
-                return self._send(200, save_settings(b.get("who"), b.get("changes")))
             if self.path == "/api/resume":
-                return self._send(200, resume(b.get("who")))
+                return self._send(200, resume(b.get("who"), b.get("again")))
             if self.path == "/api/control":
                 return self._send(200, control(b.get("action")))
             if self.path == "/api/act":

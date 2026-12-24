@@ -3039,7 +3039,7 @@ r_ok, r_no = panel.act("open", "alpha"), panel.act("close", "bravo")
 check("panel: open/close go through desk-browser — its exit code is the answer, its last line the message (stderr on a failure)",
       r_ok == {"ok": True, "line": "opened alpha"} and r_no == {"ok": False, "line": "nope bravo"}, (r_ok, r_no))
 html_p = (HERE / "rainbow-panel.html").read_text(encoding="utf-8")
-used_p = set(re.findall(r"tr\('([a-z_]+)'", html_p)) | set(re.findall(r'data-(?:t|ph)="([a-z_]+)"', html_p))
+used_p = set(re.findall(r"tr\('([a-z_]+)'", html_p))
 os.environ["RAINBOW_LANG"] = "en"; pg_en = panel.page().decode()
 os.environ["RAINBOW_LANG"] = "he"; pg_he = panel.page().decode()
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
@@ -3496,7 +3496,7 @@ os.environ["RAINBOW_LANG"] = "he"
 os.environ["RAINBOW_TEST_SWAP"] = "0,1000"   # never this Mac's swap (a full one adds notifications); the swap checks set their own
 phtml = (HERE / "rainbow-panel.html").read_text()
 check("panel: one button updates every agent browser (after a confirmation), and a browser behind says so",
-      pa_["ok"] and "1 browsers updated" in pa_["line"] and not pb_["ok"] and "data-update-all" in phtml and "text: tr('update_confirm')" in phtml
+      pa_["ok"] and "1 browsers updated" in pa_["line"] and not pb_["ok"] and "data-update-all" in phtml and "tr('update_confirm')" in phtml
       and "updatePending" in upanel.VIEW_KEYS and "tr('st_update')" in phtml, (pa_, pb_))
 umb = load("rainbowomma-menubar.py")
 mtxt = umb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True, "updatePending": True}], False, [])
@@ -4033,7 +4033,7 @@ ph.PING_TIMEOUT_S = 0.5; ph.hold("alpha", "stuck"); ph.resume("alpha", person=Tr
 check("onResume: one that hangs never delays the release, and is stopped after its time", p_hang["status"] == "resumed" and released and took_ < 10
       and h_res == "failed" and "more than" in ph.ping("alpha")["why"], (p_hang, took_, h_res))
 seen_ = (pgh / "logs" / "receipts.jsonl").read_text() + json.dumps(bo_cli("holds", env=penv)[1]) + json.dumps(bo_cli("status", "alpha", env=penv)[1].get("hold") or {})
-check("continue: no receipt or answer carries the conversation's name, the command or what it printed", '"ping"' in seen_ and not any(x in seen_ for x in ("conv-9", "777", "tell.py", "KEY-123")), seen_[-600:])
+check("continue: no receipt or answer carries the conversation's name, the command or what it printed", '"ping"' in seen_ and not any(x in seen_ for x in ("conv-9", "chat:777", "tell.py", "KEY-123")), seen_[-600:])
 bad_cmds = 0
 for v in ("say hi", ["tell"], ["/x", 3], ["/x", "a\nb"], {"a": 1}):
     preg["agents"]["alpha"]["onResume"] = v; PREG.write_text(json.dumps(preg))

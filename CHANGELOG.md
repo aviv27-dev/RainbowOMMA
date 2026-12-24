@@ -8,10 +8,13 @@ upgrade prints those in full.
 ## [Unreleased]
 
 ### Added
-- The panel, rebuilt like the iOS Settings app: what needs you first (a held agent with a big Continue), the browsers,
-  and every `browsers.json` setting per agent and for all agents, as switches, choices and numbers with their default
-  and when each takes effect. Read-only fields (profile, ports, the launcher) are shown, not edited. English and Hebrew,
-  light and dark, chosen in the window. `--demo` shows made-up agents and refuses every change.
+- The panel, rebuilt as a Mac window with a sidebar. **Overview:** every browser, those waiting for you first, with the
+  last activity or the reason, and what became of the last Continue. **Compare settings:** agents by settings in one
+  table, edited in place; only the differences; one change for several agents, or a setting copied from one to others,
+  with a preview, all or none, and Undo. **Each agent and all of them:** every `browsers.json` setting with its default
+  and when it takes effect, saved at once; "Reset to defaults" lists what will change. Read-only fields (profile, ports,
+  the launcher) are shown, not edited. English and Hebrew, light and dark, chosen in the window. `--demo` shows made-up
+  agents and refuses every change.
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
 - **Continue wakes the agent.** Pressing Continue can now tell the agent, once, to go on with the same task, in the

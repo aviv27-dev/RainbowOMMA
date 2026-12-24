@@ -71,7 +71,7 @@ for path in ("/api/state", "/api/settings", "/api/holds", "/api/summary", "/api/
     check(f"gate: GET {path} without the key (or a wrong one) → 403", s_nokey == 403 and s_bad == 403, (s_nokey, s_bad))
 s_page, page_body = req("GET", "/")
 check("gate: the page itself loads on the panel's Host and carries no key", s_page == 200 and panel.KEY not in page_body, s_page)
-for path in ("/api/settings", "/api/resume", "/api/control"):
+for path in ("/api/settings", "/api/settings/many", "/api/resume", "/api/control"):
     s_p, _ = req("POST", path, {"who": "alpha"}, key=False)
     check(f"gate: POST {path} without the key → 403", s_p == 403, s_p)
 
@@ -114,6 +114,61 @@ s_d2, r_d2 = req("POST", "/api/settings", {"who": "global", "changes": {"presenc
 check("settings: emptying a group removes the group", r_d2["ok"] and "presence" not in json.loads(REG.read_text()))
 check("settings: the registry still loads after every save", set(panel.bo.registry(REG)) == {"alpha", "bravo"})
 
+# ── several agents at once: all or none, Undo, and never over someone else's change ──
+def many(changes, expect):
+    return req("POST", "/api/settings/many", {"changes": changes, "expect": expect})[1]
+def rows():
+    return json.loads(REG.read_text())["agents"]
+
+
+def put(who, **kv):                                   # an edit from outside the panel
+    raw = json.loads(REG.read_text()); raw["agents"][who].update(kv); REG.write_text(json.dumps(raw, indent=1))
+
+
+put("bravo", idleMinutes=45); start = REG.read_bytes(); rows0 = rows()
+m = many({"alpha": {"idleMinutes": 20}, "bravo": {"idleMinutes": 20}}, {"alpha": {"idleMinutes": None}, "bravo": {"idleMinutes": 45}})
+check("many: one value for two agents, saved together; the answer says what each had",
+      m["ok"] and [rows()[w]["idleMinutes"] for w in ("alpha", "bravo")] == [20, 20]
+      and m["before"] == {"alpha": {"idleMinutes": None}, "bravo": {"idleMinutes": 45}}, m)
+u = many(m["before"], m["after"])
+check("many: Undo puts back exactly what was there — a key that was not set is gone again", u["ok"] and rows() == rows0, (u, rows()))
+c = many({"alpha": {"idleMinutes": 45, "maxTabs": 12}}, {"alpha": {"idleMinutes": None, "maxTabs": None}})
+put("alpha", idleMinutes=5); held = REG.read_bytes(); u2 = many(c["before"], c["after"])
+check("many: Undo after someone else changed one of the values is refused, whole — their change stays",
+      c["ok"] and not u2["ok"] and "alpha: idleMinutes" in u2["line"] and REG.read_bytes() == held, (c, u2))
+REG.write_bytes(start)
+for changes, expect, why in [
+        ({"alpha": {"idleMinutes": 20}, "bravo": {"idleMinutes": 20}}, {"alpha": {"idleMinutes": None}, "bravo": {"idleMinutes": 30}}, "one of them changed meanwhile"),
+        ({"alpha": {"idleMinutes": 20}, "ghost": {"idleMinutes": 20}}, {"alpha": {"idleMinutes": None}, "ghost": {"idleMinutes": None}}, "one is not registered"),
+        ({"alpha": {"idleMinutes": 20}, "bravo": {"idleMinutes": -5}}, {"alpha": {"idleMinutes": None}, "bravo": {"idleMinutes": 45}}, "one value is out of range"),
+        ({"alpha": {"idleMinutes": 20}}, {}, "no old value given"), ({}, {}, "nothing to change"), (["alpha"], {}, "not an object")]:
+    r = many(changes, expect)
+    check(f"many refused ({why}): no agent changed", not r["ok"] and REG.read_bytes() == start and not check_files(), r)
+for key, v in [("label", "X"), ("color", "#000000"), ("port", 9300), ("ports", "41000-41099"), ("profile", "/x"), ("launcher", "/x"),
+               ("launcherEnv", {}), ("onResume", ["x"]), ("cdp", "pipe"), ("managedBy", "x"), ("nope", 1)]:
+    r = many({"alpha": {key: v}}, {"alpha": {key: rows()["alpha"].get(key)}})
+    check(f"many refused: {key} is never changed for several agents", not r["ok"] and REG.read_bytes() == start, r)
+check("many: the page is told which fields may be changed together",
+      {f["key"] for f in rs.schema() if f.get("bulk")} == set(rs.BULK) and not {"label", "color", "port", "ports", "profile", "launcher", "cdp"} & set(rs.BULK))
+put("bravo", managedBy="another"); managed = REG.read_bytes()
+r = many({"bravo": {"idleMinutes": 20}}, {"bravo": {"idleMinutes": 45}})
+check("many refused: an agent another program manages", not r["ok"] and REG.read_bytes() == managed, r)
+REG.write_bytes(start)
+both = [None, None]
+def race(i, v):
+    both[i] = many({"alpha": {"maxTabs": v}, "bravo": {"maxTabs": v}}, {"alpha": {"maxTabs": None}, "bravo": {"maxTabs": None}})
+th = [threading.Thread(target=race, args=(i, v)) for i, v in enumerate((11, 12))]
+[x.start() for x in th]; [x.join(20) for x in th]
+check("many: two windows at once → one is saved for both agents, the other is told", sorted(b["ok"] for b in both) == [False, True]
+      and rows()["alpha"]["maxTabs"] == rows()["bravo"]["maxTabs"] in (11, 12), (both, rows()))
+REG.write_bytes(start)
+put("alpha", onResume=["/opt/tool", "--token", "s3cret"])
+seen = req("GET", "/api/settings")[1]
+check("settings: the Continue command shows its program only, never its words; read-only",
+      seen["values"]["agents"]["alpha"]["onResume"]["value"] == "/opt/tool" and "s3cret" not in json.dumps(seen)
+      and not next(f for f in seen["schema"] if f["key"] == "onResume")["editable"], seen["values"]["agents"]["alpha"]["onResume"])
+REG.write_bytes(start)
+
 # ── Continue and the controls: exactly the human's own commands ──
 ran.clear()
 s_res, r_res = req("POST", "/api/resume", {"who": "bravo"})
@@ -121,6 +176,12 @@ s_res2, r_res2 = req("POST", "/api/resume", {"who": "ghost"})
 s_res3, r_res3 = req("POST", "/api/resume", {"who": "bravo; rm -rf ~"})
 check("resume: a registered agent → browser-owner resume <agent> --by human; any other name runs nothing",
       r_res["ok"] and ran == [("browser-owner", "resume", "bravo", "--by", "human")] and not r_res2["ok"] and not r_res3["ok"], (ran, r_res2))
+ran.clear(); req("POST", "/api/resume", {"who": "bravo", "again": True}); req("POST", "/api/resume", {"who": "bravo", "again": "--x"})
+check("resume: 'tell it again' adds --again; anything but true does not",
+      ran == [("browser-owner", "resume", "bravo", "--by", "human", "--again"), ("browser-owner", "resume", "bravo", "--by", "human")], ran)
+panel.RUN = lambda *argv, timeout=60: (0, {"holds": {}, "pings": {"bravo": {"status": "no-answer"}}})
+check("holds: what became of the last Continue comes along", req("GET", "/api/holds")[1] == {"holds": {}, "pings": {"bravo": {"status": "no-answer"}}})
+panel.RUN = lambda *argv, timeout=60: ran.append(argv) or (0, {"status": "ok"})
 ran.clear()
 outs = {a: req("POST", "/api/control", {"action": a})[1] for a in ("pause", "unpause", "takeover", "handback", "rm")}
 check("controls: pause/unpause → rainbowomma-pause on/off, takeover/handback → screen-owner; an unknown one runs nothing",
@@ -136,7 +197,9 @@ _, d_sum = req("GET", "/api/summary"); _, d_doc = req("GET", "/api/doctor")
 check("demo: state, settings, holds, summary and doctor come from the fixed demo set, nothing run",
       d_state.get("demo") and [a["agent"] for a in d_state["agents"]][:3] == ["alpha", "bravo", "charlie"] and d_set.get("demo")
       and "bravo" in d_holds["holds"] and d_sum.get("demo") and d_doc["checks"] and not ran, (d_state, ran))
-posts = [req("POST", p, b) for p, b in [("/api/settings", {"who": "alpha", "changes": {"label": "X"}}), ("/api/resume", {"who": "bravo"}),
+check("demo: ten agents", len(d_state["agents"]) == len(d_set["values"]["agents"]) == 10)
+posts = [req("POST", p, b) for p, b in [("/api/settings", {"who": "alpha", "changes": {"label": "X"}}),
+                                        ("/api/settings/many", {"changes": {"alpha": {"maxTabs": 9}}, "expect": {"alpha": {"maxTabs": None}}}), ("/api/resume", {"who": "bravo"}),
                                         ("/api/control", {"action": "pause"}), ("/api/act", {"action": "open", "who": "alpha"}),
                                         ("/api/style", {"who": "alpha", "color": "#000000"}),
                                         ("/api/agent", {"name": "zulu", "label": "Z", "color": "#000000"})]]
@@ -153,8 +216,8 @@ check("demo: its data names no real place — .example hosts only, ~ paths only"
 tx = panel.texts()
 missing = sorted(k for k in tx["en"] if k not in tx["he"] or not tx["he"][k])
 check("texts: every panel word has an English and a Hebrew text", set(tx) >= {"en", "he"} and not missing, missing)
-need = {f"f.{f['key']}" for f in rs.schema() if f["editable"]}
-check("texts: every editable field has a label in the catalog", need <= set(tx["en"]), sorted(need - set(tx["en"])))
+need = {f"f.{f['key']}" for f in rs.schema()}
+check("texts: every field has a label in the catalog", need <= set(tx["en"]), sorted(need - set(tx["en"])))
 
 # ── the menu bar: held agents first with their own Continue; sections; nothing in a label becomes an item ──
 mb = load("rainbowomma-menubar.py")
@@ -183,10 +246,18 @@ node = shutil.which("node")
 has_pw = node and subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
 if has_pw:
     out = Path(tempfile.mkdtemp(prefix="panel-shots-"))
-    r = subprocess.run([node, str(ROOT / "tools" / "capture-panel-demo.js"), str(out)], capture_output=True, text=True, timeout=240)
+    r = subprocess.run([node, str(ROOT / "tools" / "capture-panel-demo.js"), str(out)], capture_output=True, text=True, timeout=400)
     shots = sorted(p.name for p in out.glob("*.png"))
-    check("page: the demo renders home, an agent, general and doctor — English and Hebrew, light and dark", r.returncode == 0 and len(shots) == 16,
+    check("page: the demo renders its five pages — English and Hebrew, light and dark, at the default and the smallest size", r.returncode == 0 and len(shots) == 40,
           (r.stderr[-400:], shots))
+    REG.write_text(json.dumps({"agents": {n: {"label": n.title(), "port": 9222 + i, "profile": str(HOME / n), "color": "#1E88E5", **more}
+                                          for i, (n, more) in enumerate([("alpha", {"idleMinutes": 30}), ("bravo", {}), ("charlie", {"maxTabs": 12, "futureKey": 7})])}}, indent=1))
+    panel.RUN = lambda *argv, timeout=60: (0, {"status": "ok"})
+    r = subprocess.run([node, str(ROOT / "tests" / "panel_page.js"), f"http://127.0.0.1:{PORT}/#{panel.KEY}", str(REG)], capture_output=True, text=True, timeout=240)
+    for ln in r.stdout.splitlines():
+        if ln.startswith(("ok ", "no ")):
+            check("page: " + ln[3:], ln.startswith("ok "))
+    check("page: its checks ran to the end", r.returncode == 0 and "done" in r.stdout, r.stderr[-600:])
 else:
     print("⏭  page: node + playwright not installed — the headless check is skipped")
 

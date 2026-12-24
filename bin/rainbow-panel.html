@@ -7,716 +7,648 @@
 <title>RainbowOMMA</title>
 <style>
   :root {
-    --bg:#f2f2f7; --card:#fff; --ink:#000; --ink2:rgba(60,60,67,.62); --ink3:rgba(60,60,67,.32); --sep:rgba(60,60,67,.18);
-    --fill:rgba(118,118,128,.12); --fill2:rgba(118,118,128,.2); --bar:rgba(249,249,249,.82);
-    --tint:#007aff; --green:#34c759; --orange:#ff9500; --red:#ff3b30; --shadow:0 10px 40px rgba(0,0,0,.18);
+    --win:#fff; --side:#f0f0f2; --bar:#fafafa; --ink:#1d1d1f; --ink2:#62626a; --line:#dcdce0; --ctl:#fff; --ctl-line:#c4c4ca;
+    --hover:rgba(0,0,0,.05); --accent:#0067d6; --on:#fff; --mark:#eaf2fd; --bad:#c4281c; --warn:#a85400; --ok:#1c7c36; --shade:rgba(0,0,0,.28);
+    color-scheme:light;
   }
-  :root[data-theme="dark"] {
-    --bg:#000; --card:#1c1c1e; --ink:#fff; --ink2:rgba(235,235,245,.6); --ink3:rgba(235,235,245,.3); --sep:rgba(84,84,88,.55);
-    --fill:rgba(118,118,128,.24); --fill2:rgba(118,118,128,.36); --bar:rgba(22,22,24,.82);
-    --tint:#0a84ff; --green:#30d158; --orange:#ff9f0a; --red:#ff453a; --shadow:0 10px 40px rgba(0,0,0,.6);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg:#000; --card:#1c1c1e; --ink:#fff; --ink2:rgba(235,235,245,.6); --ink3:rgba(235,235,245,.3); --sep:rgba(84,84,88,.55);
-      --fill:rgba(118,118,128,.24); --fill2:rgba(118,118,128,.36); --bar:rgba(22,22,24,.82);
-      --tint:#0a84ff; --green:#30d158; --orange:#ff9f0a; --red:#ff453a; --shadow:0 10px 40px rgba(0,0,0,.6);
-    }
-  }
+  @media (prefers-color-scheme:dark) { :root:not([data-theme=light]) {
+    --win:#1e1e20; --side:#28282b; --bar:#242427; --ink:#f2f2f4; --ink2:#a6a6ae; --line:#3a3a3f; --ctl:#343438; --ctl-line:#55555c;
+    --hover:rgba(255,255,255,.07); --accent:#2f7fe6; --mark:#1f3350; --bad:#ff7a70; --warn:#ffb04d; --ok:#5fd07c; --shade:rgba(0,0,0,.5); color-scheme:dark; } }
+  :root[data-theme=dark] {
+    --win:#1e1e20; --side:#28282b; --bar:#242427; --ink:#f2f2f4; --ink2:#a6a6ae; --line:#3a3a3f; --ctl:#343438; --ctl-line:#55555c;
+    --hover:rgba(255,255,255,.07); --accent:#2f7fe6; --mark:#1f3350; --bad:#ff7a70; --warn:#ffb04d; --ok:#5fd07c; --shade:rgba(0,0,0,.5); color-scheme:dark; }
   * { box-sizing:border-box; }
-  html, body { margin:0; height:100%; }
-  body { font:15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; background:var(--bg);
-         color:var(--ink); -webkit-font-smoothing:antialiased; overflow:hidden; }
-  button, input, select, textarea { font:inherit; color:inherit; }
-  button { cursor:pointer; }
-  :focus-visible { outline:3px solid color-mix(in srgb, var(--tint) 55%, transparent); outline-offset:2px; border-radius:8px; }
-  bdi.n { unicode-bidi:isolate; direction:ltr; font-variant-numeric:tabular-nums; }
+  html, body { height:100%; margin:0; }
+  body { font:13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; color:var(--ink); background:var(--win);
+         display:grid; grid-template-columns:216px minmax(0,1fr); overflow:hidden; cursor:default; -webkit-user-select:none; user-select:none; }
+  :focus { outline:none; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button, input, select, textarea { font:inherit; color:inherit; margin:0; }
+  code, .ltr { direction:ltr; unicode-bidi:isolate; }
 
-  /* the bar */
-  .bar { position:absolute; inset-block-start:0; inset-inline:0; height:48px; z-index:5; display:grid; grid-template-columns:1fr auto 1fr;
-         align-items:center; padding-inline:8px; background:transparent; transition:background .2s, box-shadow .2s; }
-  .bar.solid { background:var(--bar); backdrop-filter:saturate(180%) blur(20px); -webkit-backdrop-filter:saturate(180%) blur(20px);
-               box-shadow:0 .5px 0 var(--sep); }
-  .bar .mid { font-weight:600; opacity:0; transition:opacity .2s; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52vw; }
-  .bar.solid .mid, .bar.always .mid { opacity:1; }
-  .back { justify-self:start; display:flex; align-items:center; gap:2px; border:0; background:none; color:var(--tint); padding:6px 8px; font-size:16px; }
-  .back[hidden] { display:none; }
-  .end { justify-self:end; display:flex; gap:6px; align-items:center; }
-  .demo { font-size:11px; font-weight:700; letter-spacing:.06em; color:#fff; background:var(--orange); border-radius:6px; padding:2px 7px; }
-  .chev { width:9px; height:15px; flex:none; }
-  [dir="rtl"] .chev { transform:scaleX(-1); }      /* drawn pointing right once; mirrored here, never by the text direction too */
-  .chev.back-chev { transform:scaleX(-1); width:11px; height:18px; } [dir="rtl"] .chev.back-chev { transform:none; }
+  /* sidebar */
+  .side { background:var(--side); border-inline-end:1px solid var(--line); overflow-y:auto; padding:10px 8px; }
+  .side:focus-visible { outline-offset:-3px; }
+  .side .h { display:flex; align-items:center; justify-content:space-between; color:var(--ink2); font-size:11px; font-weight:600; padding:14px 8px 4px; min-height:36px; }
+  .side .h button { inline-size:20px; block-size:20px; border:0; background:none; border-radius:5px; font-size:15px; line-height:1; color:var(--ink2); }
+  .side .h button:hover { background:var(--hover); }
+  .it { display:flex; align-items:center; gap:8px; block-size:26px; padding-inline:8px; border-radius:6px; }
+  .it > span:nth-of-type(2) { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .it[aria-selected=true] { background:var(--accent); color:var(--on); }
+  .it:not([aria-selected=true]):hover { background:var(--hover); }
+  .it svg { inline-size:15px; block-size:15px; flex:none; opacity:.75; }
+  .sq { inline-size:12px; block-size:12px; border-radius:3px; flex:none; box-shadow:inset 0 0 0 1px rgba(0,0,0,.18); display:inline-block; }
+  .dot { inline-size:8px; block-size:8px; border-radius:50%; flex:none; display:inline-block; border:1.5px solid var(--ink2); }
+  .dot.up { background:var(--ok); border-color:var(--ok); }
+  .dot.bad { background:var(--bad); border-color:var(--bad); border-radius:1px; }
+  .dot.wait { background:var(--warn); border-color:var(--warn); border-radius:1px; transform:rotate(45deg); }
+  .it[aria-selected=true] .dot { box-shadow:0 0 0 1.5px var(--on); }
 
-  /* the views */
-  #views { position:absolute; inset:0; overflow:hidden; }
-  .view { position:absolute; inset:0; overflow-y:auto; overscroll-behavior:contain; padding:56px 20px 110px; background:var(--bg);
-          transition:transform .32s cubic-bezier(.2,.8,.2,1), opacity .32s; }
-  .view.from-end { transform:translateX(calc(var(--d) * 100%)); }
-  .view.to-start { transform:translateX(calc(var(--d) * -28%)); opacity:.6; }
-  .view.from-start { transform:translateX(calc(var(--d) * -28%)); opacity:.6; }
-  .view.to-end { transform:translateX(calc(var(--d) * 100%)); }
-  :root { --d:1; } [dir="rtl"] { --d:-1; }
-  @media (prefers-reduced-motion: reduce) { .view { transition:none; } }
-  h1.large { font-size:32px; line-height:1.1; font-weight:700; letter-spacing:-.02em; margin:4px 4px 14px; }
-  h1.large .rb { background:linear-gradient(90deg,#ff3b30,#ff9500,#ffcc00,#34c759,#007aff,#af52de); -webkit-background-clip:text;
-                 background-clip:text; color:transparent; }
+  /* the page: toolbar, content, footer */
+  main { display:grid; grid-template-rows:52px minmax(0,1fr) 44px; min-width:0; min-height:0; }
+  .tb, .ft { display:flex; align-items:center; gap:8px; padding-inline:16px; background:var(--bar); min-width:0; }
+  .tb { border-block-end:1px solid var(--line); } .ft { border-block-start:1px solid var(--line); }
+  .tb h1 { font-size:15px; font-weight:600; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .tb .st, .ft .st { color:var(--ink2); white-space:nowrap; }
+  .grow { flex:1; min-width:0; }
+  .ft .st { overflow:hidden; text-overflow:ellipsis; }
+  #msg { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #msg.bad { color:var(--bad); }
+  .body { overflow:auto; min-height:0; }
+  .demo { font-size:11px; font-weight:600; color:var(--warn); border:1px solid currentColor; border-radius:4px; padding:0 5px; }
 
-  /* grouped lists */
-  .group { margin-block-end:26px; }
-  .ghead { font-size:13px; text-transform:uppercase; letter-spacing:.02em; color:var(--ink2); margin:0 16px 7px; }
-  [lang="he"] .ghead { text-transform:none; letter-spacing:0; }
-  .list { background:var(--card); border-radius:12px; overflow:hidden; }
-  .gfoot { font-size:13px; color:var(--ink2); margin:7px 16px 0; }
-  .row { position:relative; display:flex; align-items:center; gap:12px; min-height:46px; padding:8px 16px; width:100%; border:0;
-         background:none; text-align:start; }
-  .row + .row::before, .fld + .fld::before { content:""; position:absolute; inset-block-start:0; inset-inline-start:var(--inset, 16px);
-         inset-inline-end:0; border-block-start:.5px solid var(--sep); }
-  .row.icon-row { --inset:60px; }
-  button.row:active, a.row:active { background:var(--fill); }
-  .rowbtn { display:flex; align-items:center; gap:12px; border:0; background:none; padding:0; min-width:0; text-align:start; }
-  .rowbtn .chev { color:var(--ink3); }
-  .row .main { flex:1; min-width:0; }
-  .row .t1 { font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .row .t2 { font-size:13px; color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-block-start:1px; }
-  .row .chev { color:var(--ink3); }
-  .ico { width:30px; height:30px; border-radius:8px; display:grid; place-items:center; color:#fff; flex:none; font-size:16px; }
-  .ico svg { width:18px; height:18px; }
-  .avatar { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; font-weight:600; font-size:15px; flex:none;
-            box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12); }
-  .avatar.big { width:72px; height:72px; font-size:30px; }
-  .pill { font-size:12px; font-weight:600; border-radius:99px; padding:2px 9px; white-space:nowrap; }
-  .pill.ok { color:var(--green); background:color-mix(in srgb, var(--green) 15%, transparent); }
-  .pill.off { color:var(--ink2); background:var(--fill); }
-  .pill.warn { color:var(--orange); background:color-mix(in srgb, var(--orange) 16%, transparent); }
-  .pill.bad { color:var(--red); background:color-mix(in srgb, var(--red) 14%, transparent); }
-  .btn { border:0; border-radius:99px; padding:6px 14px; font-weight:600; font-size:14px; background:var(--fill); color:var(--tint); white-space:nowrap; }
-  .btn:disabled { opacity:.45; cursor:default; }
-  .btn.prim { background:var(--tint); color:#fff; }
-  .btn.big { width:100%; padding:12px; font-size:16px; border-radius:12px; }
-  .btn.danger { color:var(--red); }
-  .link { border:0; background:none; color:var(--tint); padding:0; font-size:14px; }
+  /* controls: 24 px, 6 px corners */
+  .b { block-size:24px; padding:0 10px; border-radius:6px; border:1px solid var(--ctl-line); background:var(--ctl); white-space:nowrap; }
+  .b:hover:not(:disabled) { background:linear-gradient(var(--hover),var(--hover)), var(--ctl); }
+  .b.prim { background:var(--accent); border-color:var(--accent); color:var(--on); }
+  .b.prim:hover:not(:disabled) { filter:brightness(1.08); background:var(--accent); }
+  .b:disabled, .in:disabled, .seg button:disabled, .sw:disabled { opacity:.45; }
+  .link { border:0; background:none; padding:0; color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+  :root[data-theme=dark] .link { color:#7fb2f7; } @media (prefers-color-scheme:dark) { :root:not([data-theme=light]) .link { color:#7fb2f7; } }
+  .in { inline-size:100%; block-size:24px; border:1px solid var(--ctl-line); border-radius:6px; background:var(--ctl); padding:0 7px; -webkit-user-select:text; user-select:text; }
+  select.in { padding-inline:5px; }
+  textarea.in { block-size:74px; padding-block:4px; resize:vertical; direction:ltr; text-align:start; display:block; }
+  .in.bad { border-color:var(--bad); }
+  .seg { display:flex; inline-size:100%; border:1px solid var(--ctl-line); border-radius:6px; overflow:hidden; background:var(--ctl); }
+  .seg button { flex:1 1 auto; min-width:0; block-size:22px; border:0; background:none; padding:0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .seg button + button { border-inline-start:1px solid var(--line); }
+  .seg button[aria-checked=true] { background:var(--mark); font-weight:600; box-shadow:inset 0 -2px 0 var(--accent); }
+  .seg button:focus-visible { outline-offset:-2px; }
+  .seg.fit { inline-size:auto; } .seg.fit button { flex:none; padding-inline:10px; }
+  .sw { inline-size:36px; block-size:20px; border-radius:10px; border:1px solid var(--ctl-line); background:var(--line); padding:0; position:relative; flex:none; }
+  .sw::after { content:""; position:absolute; inset-block-start:1px; inset-inline-start:1px; inline-size:16px; block-size:16px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.35); }
+  .sw[aria-checked=true] { background:var(--accent); border-color:var(--accent); } .sw[aria-checked=true]::after { inset-inline-start:17px; }
+  .step { display:grid; grid-template-columns:24px 1fr 24px; gap:4px; } .step .b { padding:0; } .step .in { text-align:center; }
+  .cols { display:grid; grid-template-columns:repeat(12,1fr); gap:5px; margin-block-start:6px; }
+  .cols button { block-size:18px; border:0; border-radius:4px; box-shadow:inset 0 0 0 1px rgba(0,0,0,.18); padding:0; }
+  .cols button[aria-checked=true] { outline:2px solid var(--accent); outline-offset:1px; }
+  .colr { display:grid; grid-template-columns:44px 1fr; gap:6px; } input[type=color] { inline-size:44px; block-size:24px; padding:1px; border:1px solid var(--ctl-line); border-radius:6px; background:var(--ctl); }
+  .ed { display:grid; gap:6px; justify-items:start; } .er { display:grid; gap:4px; inline-size:100%; grid-template-columns:minmax(0,1fr) 120px 24px; }
+  .er.rule { grid-template-columns:minmax(0,1fr) 52px 24px; padding-block-end:6px; border-block-end:1px solid var(--line); } .er.rule .why { grid-column:1 / 3; }
+  .er .rm { padding:0; }
+  .two { display:grid; grid-template-columns:1fr 90px; gap:6px; margin-block-start:6px; }
+  .path { margin-block-start:6px; }
 
-  /* the overview */
-  .ov { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-block-end:22px; }
-  .tile { background:var(--card); border-radius:14px; padding:12px 14px; min-width:0; }
-  .tile .k { font-size:12px; color:var(--ink2); }
-  .tile .v { font-size:24px; font-weight:700; margin-block-start:2px; letter-spacing:-.01em; }
-  .tile .s { font-size:12.5px; color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tile .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-inline-end:6px; vertical-align:1px; }
-  .hold { background:var(--card); border-radius:16px; padding:16px; margin-block-end:14px; border-inline-start:5px solid var(--c);
-          box-shadow:0 1px 0 var(--sep); }
-  .hold .h { display:flex; align-items:center; gap:12px; margin-block-end:8px; }
-  .hold .why { color:var(--ink2); font-size:14px; margin-block-end:12px; }
-  .hold .q { font-size:14px; background:var(--fill); border-radius:10px; padding:8px 10px; margin-block-end:12px; }
+  /* tables */
+  table { border-collapse:separate; border-spacing:0; inline-size:100%; }
+  th { text-align:start; font-weight:600; font-size:11px; color:var(--ink2); }
+  thead th { position:sticky; inset-block-start:0; background:var(--win); z-index:2; block-size:28px; border-block-end:1px solid var(--line); padding-inline:10px; white-space:nowrap; }
+  tbody td, tbody th { border-block-end:1px solid var(--line); padding:0 10px; block-size:36px; }
+  tbody th { font-size:13px; color:var(--ink); font-weight:500; }
+  .who { display:flex; align-items:center; gap:8px; min-width:0; } .who bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ov { table-layout:fixed; } .ov .c1 { inline-size:17%; } .ov .c2 { inline-size:168px; } .ov .c4 { inline-size:204px; }
+  .ov .why { color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ov tr.wait { background:var(--mark); } .ov tr.wait .why { color:var(--ink); white-space:normal; padding-block:6px; }
+  .ov .acts { display:grid; grid-template-columns:88px 88px; gap:8px; } .ov .acts .b { inline-size:88px; overflow:hidden; text-overflow:ellipsis; padding-inline:4px; }
+  .ov tbody + tbody td, .ov tbody + tbody th { border-block-start:6px solid var(--side); }
+  .stw { display:flex; align-items:center; gap:7px; white-space:nowrap; }
+  .cmp { inline-size:max-content; min-inline-size:100%; } .cmp td { padding:0; min-inline-size:112px; } .cmp thead th { min-inline-size:112px; }
+  .cmp .a { position:sticky; inset-inline-start:0; background:var(--win); z-index:1; border-inline-end:1px solid var(--line); min-inline-size:190px; max-inline-size:190px; } .cmp thead .a { z-index:3; }
+  .cmp tr.on .a, .cmp tr.on td { background:var(--mark); }
+  .cmp td button { position:relative; inline-size:100%; block-size:35px; border:0; background:none; text-align:start; padding:0 10px; max-inline-size:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); }
+  .cmp td button:hover:not(:disabled) { background:var(--hover); } .cmp td button:focus-visible { outline-offset:-2px; }
+  .cmp td .x { color:var(--ink); font-weight:600; } .cmp td .x::before { content:"●"; font-size:8px; margin-inline-end:5px; vertical-align:2px; }
+  .cmp a { color:inherit; } input[type=checkbox] { inline-size:14px; block-size:14px; margin:0; accent-color:var(--accent); flex:none; }
 
-  /* the agent page */
-  .hero { display:flex; flex-direction:column; align-items:center; gap:8px; margin:6px 0 22px; text-align:center; }
-  .hero .name { font-size:24px; font-weight:700; }
-  .hero .acts { display:flex; gap:8px; margin-block-start:4px; }
-  .fld { position:relative; padding:10px 16px; }
-  .fld .top { display:flex; align-items:center; gap:10px; min-height:28px; }
-  .fld .lbl { flex:1; min-width:0; font-size:16px; }
-  .fld .lbl .chg { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--tint); margin-inline-start:6px; vertical-align:2px; visibility:hidden; }
-  .fld.dirty .lbl .chg { visibility:visible; }
-  .fld .foot { font-size:12.5px; color:var(--ink2); margin-block-start:5px; display:flex; gap:8px; flex-wrap:wrap; align-items:baseline; }
-  .badge { font-size:11px; font-weight:600; border-radius:5px; padding:1px 6px; background:var(--fill); color:var(--ink2); white-space:nowrap; }
-  .badge.start { color:var(--tint); background:color-mix(in srgb, var(--tint) 12%, transparent); }
-  .badge.pipe { color:var(--orange); background:color-mix(in srgb, var(--orange) 14%, transparent); }
-  .ro { color:var(--ink2); font-size:14px; word-break:break-all; direction:ltr; unicode-bidi:isolate; text-align:end; max-width:62%; }
-  .tin { border:0; background:var(--fill); border-radius:8px; padding:7px 10px; width:220px; max-width:100%; text-align:start; }
-  .tin.wide { width:100%; margin-block-start:8px; }
-  .tin.num { width:76px; text-align:center; font-variant-numeric:tabular-nums; direction:ltr; }
-  .tin.bad { box-shadow:0 0 0 2px var(--red); }
-  textarea.tin { width:100%; min-height:86px; resize:vertical; margin-block-start:8px; direction:ltr; text-align:left; font-family:ui-monospace, Menlo, monospace; font-size:13px; }
-  select.tin { appearance:none; -webkit-appearance:none; padding-inline-end:26px; width:auto;
-               background-image:linear-gradient(45deg, transparent 50%, var(--ink2) 50%), linear-gradient(135deg, var(--ink2) 50%, transparent 50%);
-               background-position:calc(100% - 13px) 52%, calc(100% - 8px) 52%; background-size:5px 5px; background-repeat:no-repeat; }
-  [dir="rtl"] select.tin { background-position:13px 52%, 8px 52%; padding-inline-end:10px; padding-inline-start:26px; }
-  .sw { position:relative; width:51px; height:31px; border-radius:99px; border:0; background:var(--fill2); flex:none; transition:background .2s; padding:0; }
-  .sw::after { content:""; position:absolute; inset-block-start:2px; inset-inline-start:2px; width:27px; height:27px; border-radius:50%; background:#fff;
-               box-shadow:0 2px 5px rgba(0,0,0,.2); transition:inset-inline-start .2s; }
-  .sw[aria-checked="true"] { background:var(--green); }
-  .sw[aria-checked="true"]::after { inset-inline-start:22px; }
-  .seg { display:inline-flex; background:var(--fill); border-radius:9px; padding:2px; gap:2px; flex-wrap:wrap; }
-  .seg button { border:0; background:none; border-radius:7px; padding:5px 12px; font-size:13.5px; font-weight:500; }
-  .seg button[aria-checked="true"] { background:var(--card); box-shadow:0 1px 3px rgba(0,0,0,.14); font-weight:600; }
-  .step { display:inline-flex; align-items:center; gap:0; background:var(--fill); border-radius:9px; }
-  .step button { border:0; background:none; width:34px; height:32px; font-size:19px; color:var(--tint); }
-  .step .tin { background:none; width:64px; padding:6px 2px; }
-  .colors { display:flex; gap:8px; flex-wrap:wrap; margin-block-start:10px; }
-  .colors button { width:28px; height:28px; border-radius:50%; border:0; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15); }
-  .colors button[aria-checked="true"] { box-shadow:0 0 0 2px var(--card), 0 0 0 4px var(--tint); }
-  input[type=color] { width:34px; height:34px; border:0; padding:0; background:none; border-radius:50%; }
-  .ed { margin-block-start:8px; display:grid; gap:6px; }
-  .ed .er { display:flex; gap:6px; align-items:center; }
-  .ed .er .tin { width:auto; flex:1; min-width:0; }
-  .ed .er .tin.k { flex:0 0 58px; }
-  .x { border:0; background:none; color:var(--red); width:28px; height:28px; border-radius:50%; font-size:18px; flex:none; }
-  .reset { border:0; background:none; color:var(--tint); font-size:12.5px; padding:0; }
-  .sched { display:flex; gap:8px; align-items:center; margin-block-start:8px; flex-wrap:wrap; }
+  /* a settings page */
+  .pg { padding:4px 16px 24px; max-inline-size:980px; }
+  .pg h2 { font-size:13px; font-weight:600; margin:18px 0 4px; } .pg .note { color:var(--ink2); margin:0 0 4px; }
+  .fld { display:grid; grid-template-columns:minmax(0,1fr) 78px 320px; gap:0 12px; padding:8px 0; border-block-start:1px solid var(--line); align-items:start; }
+  .fld .l { padding-block-start:3px; } .fld .help { color:var(--ink2); font-size:12px; } .fld .err { color:var(--bad); font-size:12px; }
+  .fld .s { font-size:12px; color:var(--ink2); padding-block-start:4px; text-align:end; } .fld .s.saved { color:var(--ok); } .fld .s.failed { color:var(--bad); }
+  .fld .c { min-width:0; } .ro { display:block; color:var(--ink2); padding-block-start:3px; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text; }
+  .chk { display:grid; grid-template-columns:20px minmax(0,1fr); gap:2px 8px; padding:9px 0; border-block-start:1px solid var(--line); } .chk .m { font-weight:700; } .chk .m.ok { color:var(--ok); } .chk .m.no { color:var(--bad); }
+  .chk .d { color:var(--ink2); grid-column:2; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text; }
+  .empty { padding:40px 20px; text-align:center; color:var(--ink2); }
 
-  /* doctor */
-  .chk { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; padding:11px 16px; position:relative; }
-  .chk + .chk::before { content:""; position:absolute; inset-block-start:0; inset-inline-start:58px; inset-inline-end:0; border-block-start:.5px solid var(--sep); }
-  .chk .m { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:700; grid-row:span 3; }
-  .chk .m.ok { background:var(--green); } .chk .m.bad { background:var(--orange); } .chk .m.opt { background:var(--ink3); }
-  .chk .d { color:var(--ink2); font-size:13px; }
-  .chk code { font:12px ui-monospace, Menlo, monospace; background:var(--fill); border-radius:6px; padding:4px 7px; direction:ltr; unicode-bidi:isolate;
-              display:block; white-space:pre-wrap; word-break:break-word; text-align:left; }
-
-  /* states */
-  .skel { height:46px; border-radius:12px; background:linear-gradient(90deg, var(--card) 0%, var(--fill) 50%, var(--card) 100%); background-size:200% 100%;
-          animation:sk 1.2s infinite; margin-block-end:8px; }
-  @keyframes sk { to { background-position:-200% 0; } }
-  .err, .empty { background:var(--card); border-radius:14px; padding:22px; text-align:center; color:var(--ink2); }
-  .err .btn { margin-block-start:12px; }
-  .spin { width:22px; height:22px; border:2.5px solid var(--fill2); border-block-start-color:var(--tint); border-radius:50%; animation:sp .8s linear infinite; margin:10px auto; }
-  @keyframes sp { to { transform:rotate(360deg); } }
-
-  /* the save bar, the sheet, the toast */
-  .savebar { position:absolute; inset-inline:14px; inset-block-end:14px; z-index:7; display:flex; gap:10px; align-items:center;
-             background:var(--bar); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); border-radius:16px; padding:10px 10px 10px 16px;
-             box-shadow:var(--shadow); transform:translateY(160%); transition:transform .28s cubic-bezier(.2,.8,.2,1); }
-  [dir="rtl"] .savebar { padding:10px 16px 10px 10px; }
-  .savebar.show { transform:none; }
-  .savebar .what { flex:1; font-size:14px; } .savebar .what small { display:block; color:var(--ink2); font-size:12px; }
-  .scrim { position:absolute; inset:0; z-index:9; background:rgba(0,0,0,.32); opacity:0; pointer-events:none; transition:opacity .25s; }
-  .scrim.show { opacity:1; pointer-events:auto; }
-  .sheet { position:absolute; inset-inline:0; inset-block-end:0; z-index:10; background:var(--card); border-radius:16px 16px 0 0; padding:10px 20px 22px;
-           box-shadow:var(--shadow); transform:translateY(105%); transition:transform .3s cubic-bezier(.2,.8,.2,1); max-height:86%; overflow-y:auto; }
-  .sheet.show { transform:none; }
-  .sheet .grab { width:36px; height:5px; border-radius:3px; background:var(--fill2); margin:0 auto 14px; }
-  .sheet h2 { font-size:19px; margin:0 0 6px; text-align:center; }
-  .sheet p { color:var(--ink2); text-align:center; margin:0 0 18px; }
-  .sheet .btns { display:grid; gap:8px; }
-  .sheet .form { display:grid; gap:10px; margin-block-end:16px; }
-  .sheet .form label { display:grid; gap:4px; font-size:13px; color:var(--ink2); }
-  .sheet .form .tin { width:100%; }
-  .toast { position:absolute; inset-inline:0; margin-inline:auto; width:max-content; max-width:calc(100% - 40px); inset-block-start:56px; z-index:11;
-           background:var(--ink); color:var(--bg); border-radius:99px; padding:9px 16px; font-size:14px; font-weight:500; box-shadow:var(--shadow);
-           opacity:0; transform:translateY(-12px); transition:opacity .2s, transform .2s; pointer-events:none; }
-  .toast.show { opacity:1; transform:none; }
-  .toast.bad { background:var(--red); color:#fff; }
-  @media (max-width:460px) { .ov { grid-template-columns:1fr 1fr; } .view { padding-inline:14px; } }
+  /* a value being edited, a menu, a dialog */
+  #pop { position:fixed; z-index:20; inline-size:344px; background:var(--win); border:1px solid var(--ctl-line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.28); padding:10px 12px; max-block-size:80vh; overflow:auto; }
+  #pop .fld { grid-template-columns:minmax(0,1fr) auto; border:0; padding:0; gap:6px 8px; } #pop .fld .c { grid-column:1 / 3; grid-row:2; } #pop .l b { font-weight:600; }
+  #pop label.ck { display:flex; gap:8px; align-items:center; padding:3px 0; }
+  #shade { position:fixed; inset:0; background:var(--shade); z-index:30; display:grid; place-items:center; }
+  #pop[hidden], #shade[hidden] { display:none; }
+  #dlg { inline-size:560px; max-inline-size:calc(100vw - 60px); max-block-size:calc(100vh - 60px); overflow:auto; background:var(--win); border-radius:10px; box-shadow:0 16px 50px rgba(0,0,0,.4); padding:18px 20px; }
+  #dlg h2 { font-size:15px; margin:0 0 6px; } #dlg p { margin:0 0 10px; color:var(--ink2); } #dlg .btns { display:flex; justify-content:flex-end; gap:8px; margin-block-start:16px; }
+  #dlg .row { display:grid; grid-template-columns:130px minmax(0,1fr); gap:10px; align-items:start; margin-block:8px; } #dlg .row > span { padding-block-start:3px; }
+  #dlg .fld { display:block; border:0; padding:0; } #dlg .prev { max-block-size:230px; overflow:auto; border:1px solid var(--line); border-radius:6px; margin-block-start:12px; }
+  #dlg .prev td, #dlg .prev th { block-size:28px; } #dlg .prev tr:last-child > * { border-block-end:0; } #dlg .old { color:var(--ink2); } #dlg .new { font-weight:600; } #dlg .err { color:var(--bad); margin-block-start:10px; }
+  .sr { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 </style>
 </head>
 <body>
-<div class="bar" id="bar">
-  <button class="back" id="back" hidden><svg class="chev back-chev" viewBox="0 0 9 15" aria-hidden="true"><path d="M1.5 1.5 7.5 7.5 1.5 13.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="back-t"></span></button>
-  <div class="mid" id="mid"></div>
-  <div class="end"><span class="demo" id="demo" hidden></span></div>
-</div>
-<div id="views"></div>
-<div class="savebar" id="savebar" role="region" aria-live="polite">
-  <div class="what"><span id="sb-n"></span><small id="sb-note"></small></div>
-  <button class="btn" id="sb-discard"></button><button class="btn prim" id="sb-save"></button>
-</div>
-<div class="scrim" id="scrim"></div>
-<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-h" hidden></div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<nav class="side" id="side" role="listbox" tabindex="0"></nav>
+<main><div class="tb" id="tb"></div><div class="body" id="body"></div>
+<div class="ft"><div id="fl" class="st"></div><span id="msg" class="grow" role="status" aria-live="polite"></span><div id="fr" style="display:flex;gap:8px"></div></div></main>
+<div id="pop" role="dialog" hidden></div>
+<div id="shade" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"></div></div>
 <script>
 'use strict';
 const KEY = location.hash.slice(1);
 const ALL = /*RAINBOW_TEXT*/null || {};
+const $ = id => document.getElementById(id);
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* a private window: this window only */ } } };
 let LANG = store.get('rb.lang') || document.documentElement.lang || 'en';
 if (!ALL[LANG]) LANG = Object.keys(ALL)[0] || 'en';
 let T = ALL[LANG] || {};
+const has = k => T[k] !== undefined;
 const tr = (k, v = {}) => String(T[k] ?? (ALL.en || {})[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
 const he = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const num = s => `<bdi class="n">${he(s)}</bdi>`;
-const CHEV = '<svg class="chev" viewBox="0 0 9 15" aria-hidden="true"><path d="M1.5 1.5 7.5 7.5 1.5 13.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const SW = ['#8E24AA','#E53935','#D81B60','#F4511E','#FB8C00','#43A047','#00897B','#00ACC1','#1E88E5','#3949AB','#6D4C41','#757575'];
-const ICON = {
-  general: ['#8e8e93', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.1-1.6Z"/></svg>'],
-  presence: ['#34c759', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5Z"/></svg>'],
-  protection: ['#007aff', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/></svg>'],
-  tabs: ['#ff9500', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 6h7l2 2h9v11H3V6Zm2 4v7h14v-7H5Z"/></svg>'],
-  updates: ['#5856d6', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4V1L7 5l5 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></svg>'],
-  doctor: ['#ff2d55', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7V3Z"/></svg>'],
-  update: ['#30b0c7', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 5 10h4v6h6v-6h4l-7-7Zm-7 15h14v2H5v-2Z"/></svg>'],
-  add: ['#34c759', '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>'],
-};
-const ico = k => `<span class="ico" style="background:${ICON[k][0]}" aria-hidden="true">${ICON[k][1]}</span>`;
-const D = { state: null, holds: {}, summary: null, settings: null, doctor: null, err: null };
-const stack = [{ page: 'home' }];
-let edits = {}, sheetBack = null, toastT = null, polling = false;
+const D = { state: null, holds: {}, pings: {}, summary: null, settings: null, doctor: null, err: null };
+const P = { page: 'overview', who: null };                         // what the sidebar chose
+const FIRST = ['idleMinutes', 'restoreTabs', 'maxTabs', 'tabSweep', 'stayUp', 'chrome'];
+let cols = (store.get('rb.cols') || FIRST.join()).split(',').filter(Boolean), onlyDiff = false, picked = new Set(), undo = null;
+const ST = {}, queue = {};                                         // per field: saving / saved / failed, and its saves in order
+let popped = null, dlg = null, msgT = null;
 
-// ── talking to the panel's server ──
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Panel-Key': KEY, 'Content-Type': 'application/json' },
-                                body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Panel-Key': KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok && !j.line) throw new Error('HTTP ' + r.status);
   return j;
 }
-async function post(path, body, okLine) {
-  try {
-    const r = await api(path, body);
-    toast(r.line || (r.ok ? okLine || tr('done') : tr('failed')), !r.ok);
-    return r;
-  } catch (e) { toast('✗ ' + e.message, true); return { ok: false }; }
+function say(text, bad) {
+  $('msg').textContent = text; $('msg').title = text; $('msg').classList.toggle('bad', !!bad);
+  clearTimeout(msgT); msgT = setTimeout(() => { $('msg').textContent = ''; }, bad ? 12000 : 5000);
 }
-function toast(text, bad) {
-  const el = document.getElementById('toast');
-  el.textContent = text; el.classList.toggle('bad', !!bad); el.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), bad ? 6000 : 3200);
+async function post(path, body) {
+  try { const r = await api(path, body); say(r.line || tr(r.ok ? 'done' : 'failed'), !r.ok); return r; }
+  catch (e) { say('✗ ' + e.message, true); return { ok: false }; }
 }
 
-// ── the sheet: every confirmation, keyboard first ──
-function sheet(html, onOpen) {
-  const sh = document.getElementById('sheet'), sc = document.getElementById('scrim');
-  sheetBack = document.activeElement;
-  sh.innerHTML = '<div class="grab"></div>' + html; sh.hidden = false;
-  requestAnimationFrame(() => { sh.classList.add('show'); sc.classList.add('show'); });
-  if (onOpen) onOpen(sh);
-  setTimeout(() => (sh.querySelector('[autofocus]') || sh.querySelector('input, button.prim, button'))?.focus(), 60);
-}
-function closeSheet() {
-  const sh = document.getElementById('sheet');
-  sh.classList.remove('show'); document.getElementById('scrim').classList.remove('show');
-  setTimeout(() => { sh.hidden = true; sh.innerHTML = ''; }, 300);
-  sheetBack?.focus?.();
-}
-function ask({ title, text = '', yes, danger = false }) {
-  return new Promise(res => {
-    sheet(`<h2 id="sheet-h">${he(title)}</h2>${text ? `<p>${he(text)}</p>` : ''}
-      <div class="btns"><button class="btn big ${danger ? 'danger' : 'prim'}" data-y autofocus>${he(yes || tr('confirm'))}</button>
-      <button class="btn big" data-n>${he(tr('cancel'))}</button></div>`, sh => {
-      sh.querySelector('[data-y]').onclick = () => { closeSheet(); res(true); };
-      sh.querySelector('[data-n]').onclick = () => { closeSheet(); res(false); };
-      sh._cancel = () => res(false);
-    });
-  });
-}
-document.getElementById('scrim').onclick = () => { document.getElementById('sheet')._cancel?.(); closeSheet(); };
-document.addEventListener('keydown', e => {
-  const sh = document.getElementById('sheet');
-  if (sh.hidden) return;
-  if (e.key === 'Escape') { sh._cancel?.(); closeSheet(); }
-  if (e.key === 'Tab') {                        // the focus stays in the sheet while it is open
-    const f = [...sh.querySelectorAll('button, input, select, textarea')].filter(x => !x.disabled);
-    if (!f.length) return;
-    const i = f.indexOf(document.activeElement);
-    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
-    else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+// ── putting html on the page: only the parts (data-k) that changed, never one the person is typing in ──
+const FOCUS = 'button, input, select, textarea, a[href]';
+const typing = el => { const a = document.activeElement; return el.dataset.busy || (el.contains(a) && a.matches('input:not([type=checkbox]), textarea, select')); };
+function put(box, html, fresh) {
+  const t = document.createElement('template'); t.innerHTML = html;
+  const now = [...box.querySelectorAll('[data-k]')], next = [...t.content.querySelectorAll('[data-k]')];
+  next.forEach(x => { x._src = x.outerHTML; });
+  if (fresh || now.length !== next.length || now.some((x, i) => x.dataset.k !== next[i].dataset.k)) {
+    if (!fresh && now.some(typing)) return;                        // what is being typed stays; the next look catches up
+    const at = document.activeElement, k = box.contains(at) && at.closest('[data-k]')?.dataset.k;
+    box.replaceChildren(t.content);
+    if (k) box.querySelector(`[data-k="${CSS.escape(k)}"]`)?.querySelector(FOCUS)?.focus({ preventScroll: true });
+    return;
   }
-});
+  now.forEach((x, i) => { if (x._src !== next[i]._src && !typing(x)) swap(x, next[i]); });
+}
+function swap(old, el) {
+  const i = old.contains(document.activeElement) ? [...old.querySelectorAll(FOCUS)].indexOf(document.activeElement) : -1;
+  old._gone = true; old.replaceWith(el);                            // Chrome says 'change' for a field as it is taken out
+  if (i >= 0) { const f = [...el.querySelectorAll(FOCUS)]; (f[i] || f[f.length - 1])?.focus({ preventScroll: true }); }
+}
 
 // ── words that come from the state ──
-function ink(hex) {                                 // white or black text on a color, whichever reads
-  const v = parseInt(String(hex).slice(1), 16), r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255;
-  return (0.299 * r + 0.587 * g + 0.114 * b) > 170 ? '#000' : '#fff';
-}
-const avatar = (label, color, big) => `<span class="avatar${big ? ' big' : ''}" style="background:${he(color)};color:${ink(color)}" aria-hidden="true">${he((label || '?').trim().charAt(0).toUpperCase())}</span>`;
-function statusPill(a) {
-  const h = D.holds[a.agent];
-  if (h) return `<span class="pill warn">⏳ ${he(tr('hold_resume'))}</span>`;
-  if (a.up && a.updatePending) return `<span class="pill warn">${he(tr('st_update'))}</span>`;
-  if (a.up) return `<span class="pill ok">${he(tr('st_open'))}</span>`;
-  if (a.status === 'down') return `<span class="pill off">${he(tr('st_closed'))}</span>`;
-  const m = { hung: tr('st_hung'), blocked: tr('st_blocked'), 'profile-busy': tr('st_busy') };
-  return `<span class="pill bad">${he(m[a.status] || a.status)}</span>`;
-}
-function detail(a) {
-  let s = tr('agent_detail', { port: a.port });
-  if (!a.up && a.offByHuman) s += tr('off_by_human', { at: String(a.offAt || '').slice(11, 16) });
-  else if (!a.up && a.lastStop && a.lastStop.by) s += tr('stopped_by', { by: a.lastStop.by, at: String(a.lastStop.at || '').slice(11, 16) });
-  if (a.managedBy) s += tr('managed');
-  return s;
-}
 const agentOf = who => (D.state?.agents || []).find(a => a.agent === who);
+const label = who => agentOf(who)?.label || D.settings?.values.agents[who]?.label?.value || who;
+const sq = c => `<span class="sq" style="background:${he(c)}" aria-hidden="true"></span>`;
+function status(a) {
+  if (D.holds[a.agent]) return ['wait', tr('st_waiting')];
+  if (a.up) return ['up', a.updatePending ? tr('st_update') : tr('st_open')];
+  if (a.status === 'down') return ['', tr('st_closed')];
+  return ['bad', { hung: tr('st_hung'), blocked: tr('st_blocked'), 'profile-busy': tr('st_busy') }[a.status] || a.status];
+}
+const dot = (a, named) => { const [c, w] = status(a); return `<span class="dot ${c}" ${named ? `role="img" aria-label="${he(w)}" title="${he(w)}"` : 'aria-hidden="true"'}></span>`; };
+function ago(at) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
+  return new Intl.RelativeTimeFormat(LANG, { numeric: 'auto' }).format(...(m < 60 ? [-m, 'minute'] : m < 2880 ? [-Math.round(m / 60), 'hour'] : [-Math.round(m / 1440), 'day']));
+}
+function reason(a) {
+  const h = D.holds[a.agent], p = D.pings[a.agent];
+  if (h) return tr('hold_' + h.state) + (h.why && h.state !== 'intervened' ? ` \u2068${h.why}\u2069` : '');
+  if (p) return tr('ping_' + p.status) + (p.why ? ` (${p.why})` : '');
+  if (a.managedBy) return tr('a_managed');
+  if (a.up) return a.lastActivity ? ago(a.lastActivity) : '';
+  if (a.offByHuman) return tr('off_by_human', { at: String(a.offAt || '').slice(11, 16) });
+  return a.lastStop?.by ? tr('stopped_by', { by: a.lastStop.by, at: String(a.lastStop.at || '').slice(11, 16) }) : '';
+}
 
-// ── pages ──
-function pHome() {
-  const s = D.state;
-  if (D.err && !s) return `<h1 class="large"><span class="rb">RainbowOMMA</span></h1><div class="err">${he(tr('read_failed', { why: D.err }))}<br><button class="btn prim" data-retry>${he(tr('retry'))}</button></div>`;
-  if (!s) return `<h1 class="large"><span class="rb">RainbowOMMA</span></h1><div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
-  const up = s.agents.filter(a => a.up).length, sm = D.summary || {};
-  const pres = sm.presence || {}, here = !!pres.present;
-  const youSub = sm.screen?.holder === 'human' ? tr('ov_screen_yours') : /^remote/.test(pres.why || '') ? tr('ov_remote') : '';
-  let out = `<h1 class="large"><span class="rb">RainbowOMMA</span></h1>
-  <div class="ov">
-    <div class="tile"><div class="k">${he(tr('ov_browsers'))}</div><div class="v">${num(up + '/' + s.agents.length)}</div><div class="s">${he(tr('ov_agents'))}</div></div>
-    <div class="tile"><div class="k">${he(tr('ov_agents'))}</div><div class="v" style="font-size:18px;padding-block:5px"><span class="dot" style="background:${sm.paused ? 'var(--orange)' : 'var(--green)'}"></span>${he(sm.paused ? tr('ov_paused') : tr('ov_running'))}</div><div class="s">⌘⌥⌃P</div></div>
-    <div class="tile"><div class="k">${he(tr('ov_you'))}</div><div class="v" style="font-size:18px;padding-block:5px"><span class="dot" style="background:${here ? 'var(--tint)' : 'var(--ink3)'}"></span>${he(here ? tr('ov_here') : tr('ov_away'))}</div><div class="s">${he(youSub)}</div></div>
-  </div>`;
-  for (const [who, h] of Object.entries(D.holds)) {
-    const a = agentOf(who) || { label: who, color: '#757575' };
-    out += `<div class="hold" style="--c:${he(a.color)}"><div class="h">${avatar(a.label, a.color)}<div><div style="font-weight:600;font-size:16px">${he(tr('hold_title', { label: a.label }))}</div>
-      <div class="why" style="margin:0">${he(tr('hold_' + h.state))}</div></div></div>
-      ${h.why ? `<div class="q" dir="auto">${he(h.why)}</div>` : ''}
-      <button class="btn prim big" data-resume="${he(who)}">▶ ${he(tr('hold_resume'))}</button></div>`;
-  }
-  const hum = s.human;
-  out += `<div class="group"><div class="ghead">${he(tr('sec_browsers'))}</div><div class="list">
-    <div class="row icon-row">${avatar(hum.label, hum.color)}<div class="main"><div class="t1">${he(tr('you_row'))}</div><div class="t2">${he(hum.label)}</div></div>
-      ${hum.running ? `<span class="pill ok">${he(tr('st_open'))}</span>` : ''}<button class="btn" data-act="${hum.running ? 'front' : 'open'}" data-who="human">${he(hum.running ? tr('a_front') : tr('a_open'))}</button></div>`;
-  for (const a of s.agents) {
-    out += `<div class="row icon-row" style="padding-inline-end:10px">
-      <button class="rowbtn" style="flex:1" data-go="agent" data-who="${he(a.agent)}" aria-label="${he(a.label)}">
-        ${avatar(a.label, a.color)}<div class="main"><div class="t1"><bdi>${he(a.label)}</bdi></div><div class="t2">${he(detail(a))}</div></div>${statusPill(a)}</button>
-      ${a.managedBy ? '' : `<button class="btn" data-act="${a.up ? 'close' : 'open'}" data-who="${he(a.agent)}">${he(a.up ? tr('a_close') : tr('a_open'))}</button>`}
-      <button class="rowbtn" style="flex:none" data-go="agent" data-who="${he(a.agent)}" tabindex="-1" aria-hidden="true">${CHEV}</button></div>`;
-  }
-  if (!s.agents.length) out += `<div class="row"><div class="main t2">${he(tr('empty_agents'))}</div></div>`;
-  out += `<button class="row icon-row" data-add>${ico('add')}<div class="main"><div class="t1" style="color:var(--tint)">${he(tr('add_row'))}</div></div></button>
-    </div><div class="gfoot">${he(tr('sec_browsers_f'))}</div></div>`;
-  out += `<div class="group"><div class="ghead">${he(tr('sec_settings'))}</div><div class="list">` +
-    ['general', 'presence', 'protection', 'tabs', 'updates'].map(p => navRow(p, 'pg_' + p)).join('') + `</div></div>`;
-  out += `<div class="group"><div class="ghead">${he(tr('sec_diag'))}</div><div class="list">${navRow('doctor', 'pg_doctor')}
-    <button class="row icon-row" data-update-all>${ico('update')}<div class="main"><div class="t1">${he(tr('upd_row'))}</div></div></button></div></div>`;
-  return out;
+// ── sidebar ──
+const I = { overview: 'M2 3h12v10H2zM2 6.5h12M6 6.5V13', compare: 'M2 3h12v10H2zM6 3v10M10 3v10', global: 'M2 5h7M12 5h2M2 11h2M7 11h7M10.5 3.2v3.6M5.5 9.2v3.6', doctor: 'M2 8h3l2-4 3 8 1.5-4H14' };
+const icon = k => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${I[k]}"/></svg>`;
+const places = () => [['overview'], ['compare'], ...(D.state?.agents || []).map(a => ['agent', a.agent]), ['global'], ['doctor']];
+function side() {
+  const sel = (p, w) => P.page === p && (p !== 'agent' || P.who === w);
+  const it = (p, w, inner, id) => `<div class="it" role="option" id="${id}" data-k="${id}" data-go="${p}" ${w ? `data-who="${he(w)}"` : ''} aria-selected="${sel(p, w)}">${inner}</div>`;
+  const pl = p => it(p, null, `<span style="display:flex">${icon(p)}</span><span>${he(tr('nav_' + p))}</span>`, 'nav-' + p);
+  put($('side'), pl('overview') + pl('compare') + `<div class="h" role="presentation"><span>${he(tr('ov_agents'))}</span><button data-add aria-label="${he(tr('add_row'))}" title="${he(tr('add_row'))}">+</button></div>`
+    + (D.state?.agents || []).map(a => it('agent', a.agent, `${sq(a.color)}<span><bdi>${he(a.label)}</bdi></span>${dot(a, true)}`, 'nav-a-' + a.agent)).join('')
+    + `<div class="h" role="presentation"><span>${he(tr('pg_general'))}</span></div>` + pl('global') + pl('doctor'));
+  $('side').setAttribute('aria-label', tr('title2'));
+  $('side').setAttribute('aria-activedescendant', P.page === 'agent' ? 'nav-a-' + P.who : 'nav-' + P.page);
 }
-const navRow = (p, k) => `<button class="row icon-row" data-go="${p}">${ico(p)}<div class="main"><div class="t1">${he(tr(k))}</div><div class="t2">${he(tr(k + '_s'))}</div></div>${CHEV}</button>`;
+$('side').addEventListener('click', e => {
+  if (e.target.closest('[data-add]')) return addAgent();
+  const t = e.target.closest('[data-go]'); if (t) go(t.dataset.go, t.dataset.who);
+});
+$('side').addEventListener('keydown', e => {
+  const all = places(), i = all.findIndex(([p, w]) => p === P.page && (p !== 'agent' || w === P.who));
+  const n = { ArrowDown: Math.min(all.length - 1, i + 1), ArrowUp: Math.max(0, i - 1), Home: 0, End: all.length - 1 }[e.key];
+  if (n === undefined) return;
+  e.preventDefault(); if (n !== i) go(...all[n]);
+  document.querySelector('.it[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+});
+function go(page, who = null) {
+  document.activeElement?.closest?.('.fld') && document.activeElement.blur();            // a value being typed is saved first
+  const body = $('body'), keep = P.page === 'agent' && page === 'agent' ? place() : null, changed = P.page !== page || P.who !== who;
+  closePop(); P.page = page; P.who = who;
+  if (changed) { undo = null; for (const id in ST) if (ST[id].s === 'failed') delete ST[id]; }
+  if (page === 'doctor' && !D.doctor) checkup();
+  draw(true);
+  if (keep) seek(keep); else body.scrollTop = 0;
+}
+function place() {                                                  // which section is at the top, and how far into it
+  const y = $('body').scrollTop, secs = [...$('body').querySelectorAll('section')], s = secs.filter(x => x.offsetTop - $('body').offsetTop <= y).pop();
+  return s ? { sec: s.dataset.sec, by: y - (s.offsetTop - $('body').offsetTop) } : { by: y };
+}
+function seek(k) { const s = k.sec && $('body').querySelector(`section[data-sec="${k.sec}"]`); $('body').scrollTop = (s ? s.offsetTop - $('body').offsetTop : 0) + k.by; }
 
-function fields(scope, section) { return (D.settings?.schema || []).filter(f => f.scope === scope && f.section === section); }
-function current(scope, who, key) {
-  const e = edits[scope === 'agent' ? who : 'global'] || {};
-  if (key in e) return e[key];
-  const v = scope === 'agent' ? D.settings.values.agents[who]?.[key] : D.settings.values.global[key];
-  return v ? v.value : null;
+// ── settings: a field's value, its default, how it reads in one line ──
+const schema = scope => (D.settings?.schema || []).filter(f => f.scope === scope);
+const fieldOf = (scope, key) => schema(scope).find(f => f.key === key);
+const cell = (who, key) => (who === 'global' ? D.settings.values.global : D.settings.values.agents[who] || {})[key] || { value: null, set: false };
+const val = (who, key) => cell(who, key).value;
+const raw = (who, key) => (cell(who, key).set ? val(who, key) : null);
+const dflt = (f, who) => (f.key === 'restoreTabs' && who !== 'global' && val(who, 'stayUp') ? 'lastJob' : f.default);
+const differs = (f, who) => 'default' in f && !same(val(who, f.key), dflt(f, who));
+const fname = f => tr(f.scope === 'global' && f.key === 'keepTabs' ? 'f.keepTabs.g' : 'f.' + f.key);
+const choice = (f, v) => (has(`c.${f.key}.${v}`) ? tr(`c.${f.key}.${v}`) : v);
+function brief(f, v) {
+  if (v === null || v === undefined || v === '') return tr(f.key === 'stayUp' ? 'off' : 'not_set');
+  if (f.key === 'idleMinutes') return v === 0 ? tr('never') : tr('minutes', { n: v });
+  if (f.kind === 'bool') return tr(v ? 'on' : 'off');
+  if (f.kind === 'choice') return choice(f, v);
+  if (f.kind === 'url') { try { return new URL(v).host; } catch (e) { return v; } }
+  if (f.kind === 'schedule') return `${tr('day_' + v.day)} ${v.time}`;
+  if (f.kind === 'apps') return Object.entries(v).map(([n, r]) => `${n}: ${tr(r)}`).join(', ') || tr('none');
+  if (f.kind === 'rules') return v.map(r => r.match).join(', ') || tr('none');
+  return Array.isArray(v) ? v.join(', ') || tr('none') : typeof v === 'object' ? JSON.stringify(v) : String(v);
 }
-function original(scope, who, key) {
-  const v = scope === 'agent' ? D.settings.values.agents[who]?.[key] : D.settings.values.global[key];
-  return v ? v.value : null;
-}
-function isSet(scope, who, key) {
-  const v = scope === 'agent' ? D.settings.values.agents[who]?.[key] : D.settings.values.global[key];
-  return !!(v && v.set);
-}
-const fname = (f, scope) => tr(scope === 'global' && f.key === 'keepTabs' ? 'f.keepTabs.g' : 'f.' + f.key);
-function badge(f, scope, who) {
-  if (!f.editable) return `<span class="badge">${he(tr('readonly'))}</span>`;
-  const pipe = f.pipeRestart && (scope === 'global' || current('agent', who, 'cdp') === 'pipe');
-  return `<span class="badge ${f.timing === 'start' ? 'start' : ''}">${he(tr(f.timing === 'start' ? 't_start' : 't_op'))}</span>` +
-         (pipe ? `<span class="badge pipe">${he(tr('t_pipe'))}</span>` : '');
-}
-function control(f, scope, who, managed) {
-  const v = current(scope, who, f.key), dis = managed || !f.editable ? 'disabled' : '';
-  const choice = (val) => tr(`c.${f.key}.${val}`) === `c.${f.key}.${val}` ? val : tr(`c.${f.key}.${val}`);
+function control(f, v, off) {
+  const dis = off ? 'disabled' : '', nm = `aria-label="${he(fname(f))}"`;
+  const seg = (list, cur, more = '') => `<div class="seg" role="radiogroup" ${nm} ${more}>${list.map(([x, w]) => `<button type="button" role="radio" aria-checked="${cur === x}" tabindex="${cur === x || (!list.some(l => l[0] === cur) && x === list[0][0]) ? 0 : -1}" data-v="${he(x)}" ${dis}>${he(w)}</button>`).join('')}</div>`;
+  const pick = (list, cur, at) => `<select class="in" ${at} ${nm} ${dis}>${list.map(([x, w]) => `<option value="${he(x)}" ${cur === x ? 'selected' : ''}>${he(w)}</option>`).join('')}</select>`;
   switch (f.kind) {
-    case 'readonly': {
-      const shown = Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? JSON.stringify(v) : v;
-      return { side: `<span class="ro">${he(shown === null || shown === undefined || shown === '' ? tr('not_set') : shown)}</span>` };
-    }
-    case 'text': return { side: `<input class="tin" data-in value="${he(v)}" maxlength="${f.max}" ${dis}>` };
-    case 'url': return { below: `<input class="tin wide" data-in type="url" dir="ltr" placeholder="https://" value="${he(v || '')}" ${dis}>` };
-    case 'color': return { side: `<input type="color" data-in value="${he(v)}" ${dis} aria-label="${he(fname(f, scope))}">`,
-      below: `<div class="colors" role="radiogroup">${SW.map(c => `<button role="radio" aria-checked="${String(v).toUpperCase() === c}" data-sw="${c}" style="background:${c}" aria-label="${c}" ${dis}></button>`).join('')}</div>` };
-    case 'bool': return { side: `<button class="sw" role="switch" aria-checked="${!!v}" data-in aria-label="${he(fname(f, scope))}" ${dis}></button>` };
-    case 'int': case 'float': {
-      const step = f.kind === 'int' ? 1 : (f.max > 100 ? 5 : 1);
-      return { side: `<span class="step"><button data-step="-${step}" aria-label="−" ${dis}>−</button><input class="tin num" data-in inputmode="decimal" value="${he(v ?? '')}" aria-label="${he(fname(f, scope))}" ${dis}><button data-step="${step}" aria-label="+" ${dis}>+</button></span>` };
-    }
-    case 'choice':
-      if (f.choices.length <= 3) return { [f.choices.length === 3 ? 'below' : 'side']: `<span class="seg" role="radiogroup" aria-label="${he(fname(f, scope))}" ${f.choices.length === 3 ? 'style="margin-block-start:8px"' : ''}>${f.choices.map(c => `<button role="radio" aria-checked="${v === c}" data-v="${he(c)}" ${dis}>${he(choice(c))}</button>`).join('')}</span>` };
-      return { side: `<select class="tin" data-in ${dis}>${f.choices.map(c => `<option value="${he(c)}" ${v === c ? 'selected' : ''}>${he(choice(c))}</option>`).join('')}</select>` };
-    case 'chrome': {
-      const ch = ['stable', 'beta', 'dev', 'canary', 'cft'], custom = !ch.includes(v);
-      return { side: `<select class="tin" data-chan ${dis}>${ch.map(c => `<option value="${c}" ${v === c ? 'selected' : ''}>${c}</option>`).join('')}<option value="" ${custom ? 'selected' : ''}>${he(tr('custom_app'))}</option></select>`,
-               below: `<input class="tin wide" data-path dir="ltr" placeholder="/Applications/….app" value="${custom ? he(v) : ''}" ${custom ? '' : 'hidden'} ${dis}>` };
-    }
-    case 'list': case 'hosts': case 'ports':
-      return { below: `<textarea class="tin" data-in spellcheck="false" placeholder="${he(tr('le_hint'))}" ${dis}>${he((v || []).join('\n'))}</textarea>` };
-    case 'apps': {
-      const rows = Object.entries(v || {});
-      return { below: `<div class="ed" data-apps>${rows.map(([n, r]) => appRow(n, r, dis)).join('')}
-        <button class="link" data-add-app ${dis} style="justify-self:start">＋ ${he(tr('app_add'))}</button></div>` };
-    }
-    case 'rules': return { below: `<div class="ed" data-rules>${(v || []).map(r => ruleRow(r, dis)).join('')}
-        <button class="link" data-add-rule ${dis} style="justify-self:start">＋ ${he(tr('rule_add'))}</button></div>` };
-    case 'schedule': {
-      const on = !!v, d = v?.day || 'daily', tm = v?.time || '20:00';
-      const days = ['daily', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-      return { side: `<button class="sw" role="switch" aria-checked="${on}" data-sched-on aria-label="${he(fname(f, scope))}" ${dis}></button>`,
-               below: `<div class="sched" ${on ? '' : 'hidden'}><select class="tin" data-day ${dis}>${days.map(x => `<option value="${x}" ${d === x ? 'selected' : ''}>${x === 'daily' ? he(tr('daily')) : x}</option>`).join('')}</select>
-                 <input class="tin" type="time" data-time value="${he(tm)}" style="width:auto" ${dis}></div>` };
-    }
+    case 'readonly': return `<span class="ro"><bdi>${he(brief(f, v))}</bdi></span>`;
+    case 'text': return `<input class="in" data-in dir="auto" value="${he(v)}" maxlength="${f.max}" ${nm} ${dis}>`;
+    case 'url': return `<input class="in ltr" data-in type="url" placeholder="https://" value="${he(v || '')}" ${nm} ${dis}>`;
+    case 'color': return `<div class="colr"><input type="color" data-pick value="${he(v)}" ${nm} ${dis}><input class="in ltr" data-in value="${he(v)}" maxlength="7" ${nm} ${dis}></div>
+      <div class="cols" role="radiogroup" ${nm}>${SW.map(c => `<button type="button" role="radio" aria-checked="${String(v).toUpperCase() === c}" data-sw="${c}" style="background:${c}" aria-label="${c}" ${dis}></button>`).join('')}</div>`;
+    case 'bool': return `<button type="button" class="sw" role="switch" aria-checked="${!!v}" data-in ${nm} ${dis}></button>`;
+    case 'int': case 'float': { const s = f.kind === 'float' && f.max > 100 ? 5 : 1;
+      return `<div class="step"><button type="button" class="b" data-step="-${s}" aria-label="${he(tr('less'))}" ${dis}>−</button><input class="in" data-in inputmode="decimal" value="${he(v ?? '')}" ${nm} ${dis}><button type="button" class="b" data-step="${s}" aria-label="${he(tr('more'))}" ${dis}>+</button></div>`; }
+    case 'choice': { const l = f.choices.map(c => [c, choice(f, c)]); return l.length <= 3 ? seg(l, v) : pick(l, v, 'data-in'); }
+    case 'chrome': { const ch = ['stable', 'beta', 'dev', 'canary', 'cft'], own = !ch.includes(v);
+      return pick([...ch.map(c => [c, c]), ['', tr('custom_app')]], own ? '' : v, 'data-chan') + `<input class="in ltr path" data-path placeholder="/Applications/….app" value="${own ? he(v) : ''}" ${own ? '' : 'hidden'} ${nm} ${dis}>`; }
+    case 'list': case 'hosts': case 'ports': return `<textarea class="in" data-in spellcheck="false" placeholder="${he(tr('le_hint'))}" ${nm} ${dis}>${he((v || []).join('\n'))}</textarea>`;
+    case 'apps': return `<div class="ed">${Object.entries(v || {}).map(([n, r]) => appRow(n, r, dis)).join('')}<button type="button" class="b" data-more="app" ${dis}>${he(tr('app_add'))}</button></div>`;
+    case 'rules': return `<div class="ed">${(v || []).map(r => ruleRow(r, dis)).join('')}<button type="button" class="b" data-more="rule" ${dis}>${he(tr('rule_add'))}</button></div>`;
+    case 'schedule': { const days = ['daily', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+      return `<button type="button" class="sw" role="switch" aria-checked="${!!v}" data-on ${nm} ${dis}></button><div class="two" ${v ? '' : 'hidden style="display:none"'}>${pick(days.map(x => [x, tr('day_' + x)]), v?.day || 'daily', 'data-day')}<input class="in" type="time" data-time value="${he(v?.time || '20:00')}" ${nm} ${dis}></div>`; }
   }
-  return { side: '' };
+  return '';
 }
-const appRow = (n, r, dis = '') => `<div class="er" data-app><input class="tin" data-an placeholder="${he(tr('app_name'))}" value="${he(n)}" ${dis}>
-  <span class="seg" role="radiogroup">${['allow', 'deny'].map(x => `<button role="radio" aria-checked="${r === x}" data-v="${x}" ${dis}>${he(tr(x))}</button>`).join('')}</span>
-  <button class="x" data-rm aria-label="${he(tr('remove'))}" ${dis}>⊖</button></div>`;
-const ruleRow = (r, dis = '') => `<div class="er" data-rule><input class="tin" data-rm-match dir="ltr" placeholder="${he(tr('rule_match'))}" value="${he(r.match || '')}" ${dis}>
-  <input class="tin num k" data-rm-keep inputmode="numeric" placeholder="${he(tr('rule_keep'))}" value="${he(r.keep ?? 1)}" ${dis}>
-  <input class="tin" dir="auto" data-rm-why placeholder="${he(tr('rule_why'))}" value="${he(r.why || '')}" ${dis}>
-  <button class="x" data-rm aria-label="${he(tr('remove'))}" ${dis}>⊖</button></div>`;
-function fieldHtml(f, scope, who, managed) {
-  const c = control(f, scope, who, managed);
-  const dirty = (edits[scope === 'agent' ? who : 'global'] || {}).hasOwnProperty(f.key);
-  const foot = tr('fd.' + f.key) !== 'fd.' + f.key ? tr('fd.' + f.key) : '';
-  const canReset = f.editable && !managed && !f.required && isSet(scope, who, f.key) && f.default !== undefined;
-  return `<div class="fld ${dirty ? 'dirty' : ''}" data-key="${he(f.key)}" data-kind="${f.kind}">
-    <div class="top"><div class="lbl">${he(fname(f, scope))}<span class="chg" aria-hidden="true"></span></div>${c.side || ''}</div>
-    ${c.below || ''}<div class="foot">${badge(f, scope, who)}<span>${he(foot)}</span>${canReset ? `<button class="reset" data-reset>${he(tr('reset'))}</button>` : ''}</div></div>`;
-}
-function groupHtml(title, inner, foot) {
-  return `<div class="group">${title ? `<div class="ghead">${he(title)}</div>` : ''}<div class="list">${inner}</div>${foot ? `<div class="gfoot">${he(foot)}</div>` : ''}</div>`;
-}
-function needSettings() {
-  if (D.settings) return '';
-  return D.err ? `<div class="err">${he(tr('read_failed', { why: D.err }))}<br><button class="btn prim" data-retry>${he(tr('retry'))}</button></div>`
-               : '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
-}
-function pAgent(who) {
-  const a = agentOf(who);
-  if (!a) return `<div class="empty">${he(tr('not_registered'))}</div>`;
-  let out = `<div class="hero" id="hero">${heroInner(a)}</div>`;
-  const w = needSettings(); if (w) return out + w;
-  const managed = !!a.managedBy;
-  for (const sec of ['identity', 'behavior', 'connection', 'protection', 'infrastructure']) {
-    out += groupHtml(tr('s_' + sec), fields('agent', sec).map(f => fieldHtml(f, 'agent', who, managed)).join(''),
-                     sec === 'infrastructure' ? tr('s_infrastructure_f') : '');
-  }
-  return out;
-}
-function heroInner(a) {
-  return `${avatar(a.label, a.color, true)}<div class="name" dir="auto">${he(a.label)}</div><div>${statusPill(a)}</div>
-    <div class="t2" style="color:var(--ink2);font-size:13px">${he(detail(a))}</div>
-    ${a.managedBy ? `<div class="t2" style="color:var(--ink2);font-size:13px">${he(tr('a_managed'))}</div>` : `<div class="acts">
-      ${a.up ? `<button class="btn" data-act="front" data-who="${he(a.agent)}">${he(tr('a_front'))}</button><button class="btn danger" data-act="close" data-who="${he(a.agent)}">${he(tr('a_close'))}</button>`
-             : `<button class="btn prim" data-act="open" data-who="${he(a.agent)}">${he(tr('a_open'))}</button>`}</div>`}`;
-}
-function pGlobal(page) {
-  const w = needSettings(); if (w) return `<h1 class="large">${he(tr('pg_' + page))}</h1>` + w;
-  const secs = { presence: ['presence'], protection: ['protection'], tabs: ['tabs'], updates: ['updates'] }[page];
-  return `<h1 class="large">${he(tr('pg_' + page))}</h1>` + secs.map(sec => groupHtml('', fields('global', sec).map(f => fieldHtml(f, 'global', null)).join(''))).join('');
-}
-function pGeneral() {
-  const sm = D.summary || {}, mine = sm.screen?.holder === 'human';
-  const theme = store.get('rb.theme') || 'system';
-  let out = `<h1 class="large">${he(tr('pg_general'))}</h1>`;
-  out += groupHtml('', `<div class="fld"><div class="top"><div class="lbl">${he(tr('g_pause'))}</div><button class="sw" role="switch" aria-checked="${!!sm.paused}" data-ctl="${sm.paused ? 'unpause' : 'pause'}" aria-label="${he(tr('g_pause'))}"></button></div><div class="foot">${he(tr('g_pause_f'))}</div></div>
-    <div class="fld"><div class="top"><div class="lbl">${he(tr('g_screen'))}</div><button class="sw" role="switch" aria-checked="${mine}" data-ctl="${mine ? 'handback' : 'takeover'}" aria-label="${he(tr('g_screen'))}"></button></div><div class="foot">${he(tr('g_screen_f'))}</div></div>`);
-  if (D.settings) out += groupHtml('', fields('global', 'general').map(f => fieldHtml(f, 'global', null)).join(''));
-  else out += needSettings();
-  out += groupHtml('', `<div class="fld"><div class="top"><div class="lbl">${he(tr('g_lang'))}</div><span class="seg" role="radiogroup">${Object.keys(ALL).map(l => `<button role="radio" aria-checked="${l === LANG}" data-lang="${l}">${he((ALL[l] || {}).lang_name || l)}</button>`).join('')}</span></div><div class="foot">${he(tr('g_lang_f'))}</div></div>
-    <div class="fld"><div class="top"><div class="lbl">${he(tr('g_theme'))}</div><span class="seg" role="radiogroup">${['system', 'light', 'dark'].map(x => `<button role="radio" aria-checked="${theme === x}" data-theme-set="${x}">${he(tr('g_theme_' + (x === 'system' ? 'sys' : x)))}</button>`).join('')}</span></div></div>`);
-  out += groupHtml('', `<button class="row icon-row" data-update-all>${ico('update')}<div class="main"><div class="t1">${he(tr('upd_row'))}</div></div></button>${navRow('doctor', 'pg_doctor')}`);
-  return out;
-}
-function pDoctor() {
-  let out = `<h1 class="large">${he(tr('pg_doctor'))}</h1>`;
-  const d = D.doctor;
-  if (!d) return out + `<div class="empty"><div class="spin"></div>${he(tr('doctor_running'))}</div>`;
-  const bad = (d.checks || []).filter(c => c.needed && !c.ok).length;
-  out += `<div class="tile" style="margin-block-end:18px;display:flex;align-items:center;gap:12px"><span class="avatar" style="background:${bad ? 'var(--orange)' : 'var(--green)'};color:#fff">${bad ? '!' : '✓'}</span>
-    <div style="font-weight:600;font-size:17px">${he(bad ? (bad === 1 ? tr('doctor_bad1') : tr('doctor_bad', { n: bad })) : tr('doctor_ok'))}</div>
-    <button class="btn" style="margin-inline-start:auto" data-recheck>${he(tr('retry'))}</button></div>`;
-  out += `<div class="list">${(d.checks || []).map(c => `<div class="chk"><span class="m ${c.ok ? 'ok' : c.needed ? 'bad' : 'opt'}" aria-hidden="true">${c.ok ? '✓' : '!'}</span>
-    <div style="font-weight:500">${he(c.check)}${!c.ok && !c.needed ? ` <span class="badge">${he(tr('doctor_optional'))}</span>` : ''}</div>
-    ${c.detail ? `<div class="d">${he(c.detail)}</div>` : ''}${!c.ok && c.fix ? `<div><div class="d" style="margin-block-end:3px">${he(tr('doctor_fix'))}</div><code>${he(c.fix)}</code></div>` : ''}</div>`).join('')}</div>`;
-  return out;
-}
-
-// ── the stack ──
-function titleOf(e) {
-  return { home: 'RainbowOMMA', agent: agentOf(e.who)?.label || e.who, general: tr('pg_general'), presence: tr('pg_presence'),
-           protection: tr('pg_protection'), tabs: tr('pg_tabs'), updates: tr('pg_updates'), doctor: tr('pg_doctor') }[e.page];
-}
-function html(e) {
-  if (e.page === 'home') return pHome();
-  if (e.page === 'agent') return pAgent(e.who);
-  if (e.page === 'general') return pGeneral();
-  if (e.page === 'doctor') return pDoctor();
-  return pGlobal(e.page);
-}
-function topView() { return document.querySelector('#views .view:last-child'); }
-function chrome() {
-  const e = stack[stack.length - 1];
-  document.getElementById('back').hidden = stack.length < 2;
-  document.getElementById('back-t').textContent = stack.length > 1 ? (stack.length > 2 ? titleOf(stack[stack.length - 2]) : tr('back')) : '';
-  document.getElementById('mid').textContent = titleOf(e);
-  document.getElementById('bar').classList.toggle('always', e.page === 'agent');
-  const dm = document.getElementById('demo'); dm.hidden = !(D.state?.demo || D.settings?.demo); dm.textContent = tr('demo_badge');
-  saveBar();
-}
-function render() {                                 // the page on top, again, in place (scroll kept)
-  const v = topView(); if (!v) return;
-  const y = v.scrollTop; v.innerHTML = html(stack[stack.length - 1]); v.scrollTop = y; chrome();
-}
-function mount(dir) {
-  const box = document.getElementById('views'), old = topView();
-  const v = document.createElement('section'); v.className = 'view'; v.innerHTML = html(stack[stack.length - 1]);
-  v.addEventListener('scroll', () => document.getElementById('bar').classList.toggle('solid', v.scrollTop > 30), { passive: true });
-  if (dir && old) {
-    v.classList.add(dir === 'fwd' ? 'from-end' : 'from-start'); box.appendChild(v);
-    requestAnimationFrame(() => requestAnimationFrame(() => { v.classList.remove('from-end', 'from-start'); old.classList.add(dir === 'fwd' ? 'to-start' : 'to-end'); }));
-    setTimeout(() => old.remove(), 340);
-  } else { box.innerHTML = ''; box.appendChild(v); }
-  document.getElementById('bar').classList.remove('solid');
-  chrome();
-  setTimeout(() => v.querySelector('h1, .hero, .row')?.focus?.(), 360);
-}
-async function go(e) {
-  stack.push(e); mount('fwd');
-  if (e.page !== 'home' && e.page !== 'doctor' && !D.settings) { await loadSettings(); render(); }
-  if (e.page === 'doctor') { D.doctor = null; render(); D.doctor = await api('/api/doctor').catch(() => ({ checks: [] })); if (stack[stack.length - 1] === e) render(); }
-}
-async function back() {
-  const scope = stack[stack.length - 1].page === 'agent' ? stack[stack.length - 1].who : 'global';
-  if (Object.keys(edits[scope] || {}).length && !(await ask({ title: tr('discard'), text: tr('unsaved', { n: Object.keys(edits[scope]).length }), yes: tr('discard'), danger: true }))) return;
-  delete edits[scope];
-  stack.pop(); mount('back'); refresh();
-}
-document.getElementById('back').onclick = back;
-
-// ── edits: each field reads its own value from the page ──
-function readField(fe) {
-  const k = fe.dataset.kind, q = s => fe.querySelector(s);
-  switch (k) {
-    case 'text': case 'url': return q('[data-in]').value.trim() === '' && k === 'url' ? null : q('[data-in]').value;
-    case 'color': return q('[data-in]').value.toUpperCase();
+const appRow = (n, r, dis = '') => `<div class="er" data-app><input class="in" data-an placeholder="${he(tr('app_name'))}" aria-label="${he(tr('app_name'))}" value="${he(n)}" ${dis}>
+  <select class="in" data-ar aria-label="${he(tr('allow'))} / ${he(tr('deny'))}" ${dis}>${['allow', 'deny'].map(x => `<option value="${x}" ${r === x ? 'selected' : ''}>${he(tr(x))}</option>`).join('')}</select>
+  <button type="button" class="b rm" data-rm aria-label="${he(tr('remove'))}" ${dis}>−</button></div>`;
+const ruleRow = (r, dis = '') => `<div class="er rule" data-rule><input class="in ltr" data-match placeholder="${he(tr('rule_match'))}" aria-label="${he(tr('rule_match'))}" value="${he(r.match || '')}" ${dis}>
+  <input class="in" data-keep inputmode="numeric" title="${he(tr('rule_keep'))}" aria-label="${he(tr('rule_keep'))}" value="${he(r.keep ?? 1)}" ${dis}><button type="button" class="b rm" data-rm aria-label="${he(tr('remove'))}" ${dis}>−</button>
+  <input class="in why" dir="auto" data-why placeholder="${he(tr('rule_why'))}" aria-label="${he(tr('rule_why'))}" value="${he(r.why || '')}" ${dis}></div>`;
+function read(fe) {                                                 // what the control says now; undefined: not finished yet
+  const q = s => fe.querySelector(s);
+  switch (fe.dataset.kind) {
+    case 'text': return q('[data-in]').value;
+    case 'url': return q('[data-in]').value.trim() || null;
+    case 'color': return q('[data-in]').value.trim().toUpperCase();
     case 'bool': return q('[data-in]').getAttribute('aria-checked') === 'true';
-    case 'int': case 'float': { const s = q('[data-in]').value.trim(); return s === '' ? null : Number(s.replace(',', '.')); }
-    case 'choice': return q('[aria-checked="true"]')?.dataset.v ?? q('[data-in]')?.value;
-    case 'chrome': return q('[data-chan]').value || q('[data-path]').value.trim();
+    case 'int': case 'float': { const s = q('[data-in]').value.trim().replace(',', '.'); return s === '' ? null : isNaN(Number(s)) ? s : Number(s); }
+    case 'choice': return q('[aria-checked=true]')?.dataset.v ?? q('[data-in]')?.value;
+    case 'chrome': return q('[data-chan]').value || q('[data-path]').value.trim() || undefined;
     case 'list': case 'hosts': return q('[data-in]').value.split('\n').map(x => x.trim()).filter(Boolean);
-    case 'ports': return q('[data-in]').value.split(/[\n,\s]+/).map(x => x.trim()).filter(Boolean).map(Number);
-    case 'apps': { const o = {}; fe.querySelectorAll('[data-app]').forEach(r => { const n = r.querySelector('[data-an]').value.trim(); if (n) o[n] = r.querySelector('[aria-checked="true"]')?.dataset.v || 'deny'; }); return o; }
-    case 'rules': return [...fe.querySelectorAll('[data-rule]')].map(r => ({ match: r.querySelector('[data-rm-match]').value.trim(),
-                     keep: Number(r.querySelector('[data-rm-keep]').value || 1), why: r.querySelector('[data-rm-why]').value.trim() })).filter(r => r.match)
-                     .map(r => (r.why ? r : { match: r.match, keep: r.keep }));
-    case 'schedule': return q('[data-sched-on]').getAttribute('aria-checked') === 'true' ? { day: q('[data-day]').value, time: q('[data-time]').value } : null;
+    case 'ports': return q('[data-in]').value.split(/[\n,\s]+/).filter(Boolean).map(Number);
+    case 'apps': { const rows = [...fe.querySelectorAll('[data-app]')].map(r => [r.querySelector('[data-an]').value.trim(), r.querySelector('[data-ar]').value]);
+      return rows.some(r => !r[0]) ? undefined : Object.fromEntries(rows); }
+    case 'rules': { const rows = [...fe.querySelectorAll('[data-rule]')].map(r => { const w = r.querySelector('[data-why]').value.trim();
+        return { match: r.querySelector('[data-match]').value.trim(), keep: Number(r.querySelector('[data-keep]').value || 1), ...(w ? { why: w } : {}) }; });
+      return rows.some(r => !r.match) ? undefined : rows; }
+    case 'schedule': return q('[data-on]').getAttribute('aria-checked') === 'true' ? { day: q('[data-day]').value, time: q('[data-time]').value } : null;
   }
 }
-const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-function noteEdit(fe) {
-  const e = stack[stack.length - 1], scope = e.page === 'agent' ? 'agent' : 'global', who = e.page === 'agent' ? e.who : null, bucket = who || 'global';
-  const key = fe.dataset.key, val = readField(fe);
-  edits[bucket] = edits[bucket] || {};
-  if (same(val, original(scope, who, key)) || (val === null && !isSet(scope, who, key))) delete edits[bucket][key];
-  else edits[bucket][key] = val;
-  fe.classList.toggle('dirty', key in edits[bucket]);
-  saveBar();
+const stText = s => (s ? tr({ saving: 'saving', saved: 'saved_word', failed: 'failed_word' }[s.s]) : '');
+function fieldHtml(f, who, title) {
+  const s = ST[who + ' ' + f.key], managed = who !== 'global' && !!agentOf(who)?.managedBy, off = managed || !f.editable;
+  const help = [f.key !== 'cdp' && 'default' in f && f.editable && !['apps', 'rules', 'list', 'hosts', 'ports'].includes(f.kind) ? tr('default_is', { v: brief(f, dflt(f, who)) }) : '',
+    f.editable ? tr(f.pipeRestart && (who === 'global' || val(who, 'cdp') === 'pipe') ? 't_pipe' : f.timing === 'start' ? 't_start' : 't_op') : ''].filter(Boolean).join(' · ');
+  const reset = !off && !f.required && cell(who, f.key).set && 'default' in f;
+  return `<div class="fld" data-k="f ${he(who)} ${he(f.key)}" data-who="${he(who)}" data-key="${he(f.key)}" data-kind="${f.kind}">
+    <div class="l">${title ? `<b>${title}</b><br>` : ''}${he(fname(f))}<div class="help">${has('fd.' + f.key) ? he(tr('fd.' + f.key)) + '<br>' : ''}${he(help.charAt(0).toUpperCase() + help.slice(1))}${reset ? ` · <button type="button" class="link" data-reset>${he(tr('reset'))}</button>` : ''}</div>${s?.s === 'failed' ? `<div class="err">${he(s.why)}</div>` : ''}</div>
+    <div class="s ${s?.s || ''}" role="status">${he(stText(s))}</div><div class="c">${control(f, val(who, f.key), off)}</div></div>`;
 }
-function saveBar() {
-  const e = stack[stack.length - 1], bucket = e.page === 'agent' ? e.who : 'global';
-  const n = Object.keys(edits[bucket] || {}).length, sb = document.getElementById('savebar');
-  sb.classList.toggle('show', n > 0 && e.page !== 'home' && e.page !== 'doctor');
-  document.getElementById('sb-n').textContent = tr('unsaved', { n });
-  document.getElementById('sb-note').textContent = tr('save_note');
-  document.getElementById('sb-save').textContent = tr('save_changes');
-  document.getElementById('sb-discard').textContent = tr('discard');
-}
-document.getElementById('sb-discard').onclick = () => { const e = stack[stack.length - 1]; delete edits[e.page === 'agent' ? e.who : 'global']; render(); };
-document.getElementById('sb-save').onclick = async () => {
-  const e = stack[stack.length - 1], who = e.page === 'agent' ? e.who : 'global';
-  const b = document.getElementById('sb-save'); b.disabled = true;
-  const r = await post('/api/settings', { who, changes: edits[who] || {} }, tr('saved_settings'));
-  b.disabled = false;
-  if (r.ok) { delete edits[who]; await loadSettings(); await refresh(); render(); }
-};
 
-// ── one listener for every page ──
-document.getElementById('views').addEventListener('click', async ev => {
-  const t = ev.target.closest('button'); if (!t || t.disabled) return;
-  const fe = t.closest('.fld[data-key]');
-  if (t.dataset.go) { if (t.dataset.go === 'agent') return go({ page: 'agent', who: t.dataset.who }); return go({ page: t.dataset.go }); }
-  if (t.dataset.retry !== undefined) { D.err = null; render(); await refresh(); if (stack.length > 1) await loadSettings(); return render(); }
-  if (t.dataset.recheck !== undefined) { D.doctor = null; render(); D.doctor = await api('/api/doctor').catch(() => ({ checks: [] })); return render(); }
-  if (t.dataset.resume) {
-    const a = agentOf(t.dataset.resume) || { label: t.dataset.resume };
-    if (await ask({ title: tr('hold_resume_q', { label: a.label }), text: tr('hold_resume_m'), yes: tr('hold_resume') })) {
-      await post('/api/resume', { who: t.dataset.resume }); await refresh();
-    }
-    return;
-  }
-  if (t.dataset.act) {
-    const who = t.dataset.who, a = agentOf(who), act = t.dataset.act;
-    if (act === 'close' && a?.up && !(await ask({ title: tr('a_close_q', { label: a.label }), text: tr('a_close_m'), yes: tr('a_close'), danger: true }))) return;
-    t.disabled = true; t.textContent = act === 'open' ? tr('act_opening') : act === 'close' ? tr('act_closing') : '…';
-    await post('/api/act', { action: act, who }); return refresh();
-  }
-  if (t.dataset.add !== undefined) return addAgent();
-  if (t.dataset.updateAll !== undefined) {
-    if (await ask({ title: tr('upd_q'), text: tr('update_confirm'), yes: tr('upd_row') })) { toast(tr('updating')); await post('/api/act', { action: 'update-all', who: 'all' }); refresh(); }
-    return;
-  }
-  if (t.dataset.ctl) { await post('/api/control', { action: t.dataset.ctl }); await refresh(); return render(); }
-  if (t.dataset.lang) { LANG = t.dataset.lang; T = ALL[LANG] || {}; store.set('rb.lang', LANG); document.documentElement.lang = LANG;
-                        document.documentElement.dir = LANG === 'he' ? 'rtl' : 'ltr'; document.title = tr('title'); return render(); }
-  if (t.dataset.themeSet) { const x = t.dataset.themeSet; store.set('rb.theme', x); applyTheme(); return render(); }
-  if (!fe) return;
-  if (t.dataset.reset !== undefined) { const e = stack[stack.length - 1], b = e.page === 'agent' ? e.who : 'global';
-                                        edits[b] = edits[b] || {}; edits[b][fe.dataset.key] = null; return render(); }
+// ── saving: at once, field by field ──
+function mark(who, key, s, why) {
+  const id = who + ' ' + key; if (s) ST[id] = { s, why }; else delete ST[id];
+  document.querySelectorAll('.fld[data-key]').forEach(fe => { if (fe.dataset.who === who && fe.dataset.key === key) { const el = fe.querySelector('.s'); if (el) { el.className = 's ' + (s || ''); el.textContent = stText(ST[id]); } } });
+  if (s === 'saved') setTimeout(() => { if (ST[id]?.s === 'saved') { delete ST[id]; mark(who, key); draw(); } }, 2500);
+}
+function redo(who, key) {                                           // the field again, as the file has it
+  document.querySelectorAll('.fld[data-k]').forEach(fe => { if (fe.dataset.who !== who || fe.dataset.key !== key) return;
+    delete fe.dataset.busy; const t = document.createElement('template'); t.innerHTML = fieldHtml(fieldOf(who === 'global' ? 'global' : 'agent', key), who, fe.closest('#pop') && he(label(who)));
+    const el = t.content.firstElementChild; el._src = el.outerHTML; swap(fe, el); });
+}
+async function commit(fe, given) {
+  const { who, key } = fe.dataset, v = given === null ? null : read(fe);
+  if (v === undefined) return;
+  delete fe.dataset.busy;
+  if (same(v, val(who, key)) && !(given === null && cell(who, key).set)) { if (ST[who + ' ' + key]?.s === 'failed') { mark(who, key); redo(who, key); } return; }
+  if (key === 'cdp' && v === 'pipe' && !(await ask(tr('pipe_q', { label: label(who) }), tr('pipe_m'), tr('pipe_yes')))) return redo(who, key);
+  mark(who, key, 'saving');
+  const id = who + ' ' + key;
+  const run = async () => {
+    let r; try { r = await api('/api/settings', { who, changes: { [key]: v } }); } catch (e) { r = { ok: false, line: e.message }; }
+    if (r.ok) await loadSettings(); else say(r.line, true);
+    mark(who, key, r.ok ? 'saved' : 'failed', String(r.line || '').replace(/^✗ /, ''));
+    const now = [...document.querySelectorAll('.fld[data-k]')].find(x => x.dataset.who === who && x.dataset.key === key);
+    if (now && (!r.ok || !typing(now) || same(read(now), v))) redo(who, key);
+    draw(); if (key === 'label' || key === 'color') refresh();
+  };
+  queue[id] = (queue[id] || Promise.resolve()).then(run); return queue[id];
+}
+let stepT = null;
+function changed(fe, soon) { if (fe._gone) return; if (fe.dataset.draft !== undefined) return dlg?.changed?.(); if (soon) { fe.dataset.busy = 1; clearTimeout(stepT); stepT = setTimeout(() => commit(fe), 450); } else commit(fe); }
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'), fe = t?.closest('.fld[data-key]'); if (!fe || t.disabled) return;
+  if (t.dataset.reset !== undefined) return commit(fe, null);
   if (t.getAttribute('role') === 'switch') {
     const on = t.getAttribute('aria-checked') !== 'true'; t.setAttribute('aria-checked', on);
-    if (t.dataset.schedOn !== undefined) fe.querySelector('.sched').hidden = !on;
+    if (t.dataset.on !== undefined) { const w = fe.querySelector('.two'); w.hidden = !on; w.style.display = on ? '' : 'none'; }
   } else if (t.getAttribute('role') === 'radio') {
-    t.parentElement.querySelectorAll('[role=radio]').forEach(x => x.setAttribute('aria-checked', x === t));
-    if (t.dataset.sw) { const ci = fe.querySelector('[data-in]'); ci.value = t.dataset.sw; }
+    t.parentElement.querySelectorAll('[role=radio]').forEach(x => { x.setAttribute('aria-checked', x === t); if (!t.dataset.sw) x.tabIndex = x === t ? 0 : -1; });
+    if (t.dataset.sw) fe.querySelector('[data-in]').value = fe.querySelector('[data-pick]').value = t.dataset.sw;
   } else if (t.dataset.step) {
-    const i = fe.querySelector('[data-in]'), f = D.settings.schema.find(x => x.key === fe.dataset.key && x.scope === (stack.at(-1).page === 'agent' ? 'agent' : 'global'));
-    const v = Math.min(f.max, Math.max(f.min, (Number(i.value) || 0) + Number(t.dataset.step))); i.value = f.kind === 'int' ? Math.round(v) : v;
-  } else if (t.dataset.addRule !== undefined) { t.insertAdjacentHTML('beforebegin', ruleRow({ keep: 1 })); t.previousElementSibling.querySelector('input').focus(); return; }
-  else if (t.dataset.addApp !== undefined) { t.insertAdjacentHTML('beforebegin', appRow('', 'deny')); t.previousElementSibling.querySelector('input').focus(); return; }
-  else if (t.dataset.rm !== undefined) { t.closest('.er').remove(); }
-  noteEdit(fe);
+    const i = fe.querySelector('[data-in]'), f = fieldOf(fe.dataset.who === 'global' ? 'global' : 'agent', fe.dataset.key);
+    i.value = Math.min(f.max, Math.max(f.min, (Number(i.value) || 0) + Number(t.dataset.step))); return changed(fe, true);
+  } else if (t.dataset.more) {
+    t.insertAdjacentHTML('beforebegin', t.dataset.more === 'app' ? appRow('', 'deny') : ruleRow({})); fe.dataset.busy = 1; t.previousElementSibling.querySelector('input').focus(); return;
+  } else if (t.dataset.rm !== undefined) t.closest('.er').remove();
+  else return;
+  changed(fe);
 });
-document.getElementById('views').addEventListener('input', ev => {
-  const fe = ev.target.closest('.fld[data-key]'); if (!fe) return;
-  if (ev.target.dataset.chan !== undefined) { const p = fe.querySelector('[data-path]'); p.hidden = !!ev.target.value; if (!ev.target.value) p.focus(); }
-  if (fe.dataset.kind === 'color') fe.querySelectorAll('[data-sw]').forEach(x => x.setAttribute('aria-checked', x.dataset.sw === fe.querySelector('[data-in]').value.toUpperCase()));
-  if (fe.dataset.kind === 'int' || fe.dataset.kind === 'float') { const v = fe.querySelector('[data-in]').value; fe.querySelector('[data-in]').classList.toggle('bad', v.trim() !== '' && isNaN(Number(v.replace(',', '.')))); }
-  noteEdit(fe);
+document.addEventListener('change', e => {
+  const fe = e.target.closest?.('.fld[data-key]'); if (!fe) return;
+  if (e.target.dataset.pick !== undefined) fe.querySelector('[data-in]').value = e.target.value;
+  if (e.target.dataset.chan !== undefined) { const p = fe.querySelector('[data-path]'); p.hidden = !!e.target.value; if (!e.target.value) { fe.dataset.busy = 1; p.focus(); return; } }
+  changed(fe);
 });
-document.getElementById('views').addEventListener('change', ev => { const fe = ev.target.closest('.fld[data-key]'); if (fe) noteEdit(fe); });
-document.getElementById('views').addEventListener('keydown', ev => {      // arrows move inside a segmented control, as in macOS
-  const r = ev.target.closest('[role=radio]'); if (!r || !['ArrowLeft', 'ArrowRight'].includes(ev.key)) return;
-  const all = [...r.parentElement.querySelectorAll('[role=radio]')], i = all.indexOf(r);
-  const fwd = (ev.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl');
-  const n = all[(i + (fwd ? 1 : -1) + all.length) % all.length]; n.focus(); n.click(); ev.preventDefault();
+document.addEventListener('keydown', e => {
+  const fe = e.target.closest?.('.fld[data-key]');
+  if (fe && fe.dataset.draft === undefined && e.key === 'Escape' && e.target.matches('input, textarea') && !same(read(fe), val(fe.dataset.who, fe.dataset.key))) {
+    e.stopImmediatePropagation(); return redo(fe.dataset.who, fe.dataset.key); }           // Esc: as it was
+  if (fe && e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); return changed(fe); }
+  const r = e.target.closest?.('[role=radio]'); if (!r || !e.key.startsWith('Arrow')) return;             // arrows inside a choice, as in macOS
+  const all = [...r.parentElement.querySelectorAll('[role=radio]')], fwd = e.key === 'ArrowDown' || (e.key === 'ArrowRight') !== (document.documentElement.dir === 'rtl') && e.key !== 'ArrowUp';
+  const n = all[(all.indexOf(r) + (fwd ? 1 : -1) + all.length) % all.length]; e.preventDefault(); n.focus(); n.click();
+}, true);
+
+// ── a dialog: focus stays in it, Esc cancels ──
+function dialog(html, onOpen, big) {
+  const back = document.activeElement; closePop();
+  $('dlg').innerHTML = html; $('shade').hidden = false; dlg = { back };
+  onOpen?.($('dlg')); ($('dlg').querySelector('[autofocus]') || $('dlg').querySelector(FOCUS))?.focus();
+}
+function closeDlg() { const d = dlg; dlg = null; $('shade').hidden = true; $('dlg').innerHTML = ''; d?.cancel?.(); if (d?.back?.isConnected) d.back.focus(); }
+const btns = (yes, off) => `<div class="btns"><button class="b" data-no>${he(tr('cancel'))}</button><button class="b prim" data-yes ${off ? 'disabled' : 'autofocus'}>${he(yes)}</button></div>`;
+function ask(title, text, yes, more = '') {
+  return new Promise(res => dialog(`<h2 id="dlg-h">${he(title)}</h2>${text ? `<p>${he(text)}</p>` : ''}${more}${btns(yes)}`, d => {
+    dlg.cancel = () => res(false);
+    d.querySelector('[data-no]').onclick = closeDlg; d.querySelector('[data-yes]').onclick = () => { dlg.cancel = null; closeDlg(); res(true); };
+  }));
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (dlg) closeDlg(); else if (popped) closePop(true); return; }
+  if (e.key === 'Enter' && dlg && e.target.matches('#dlg input')) { e.preventDefault(); return $('dlg').querySelector('[data-yes]:not(:disabled)')?.click(); }
+  if (e.key !== 'Tab' || !dlg) return;
+  const f = [...$('dlg').querySelectorAll(FOCUS)].filter(x => !x.disabled && x.tabIndex >= 0 && x.offsetParent), i = f.indexOf(document.activeElement);
+  if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0]?.focus(); }
 });
 
+// ── the small window over a cell (its value) or under a button (the columns) ──
+function pop(at, html, what) {
+  popped = { ...what, k: at.closest('[data-k]')?.dataset.k }; const p = $('pop'), r = at.getBoundingClientRect();
+  p.setAttribute('aria-label', what.name || ''); put(p, html, true); p.hidden = false;
+  const w = p.offsetWidth, h = p.offsetHeight, rtl = document.documentElement.dir === 'rtl';
+  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, rtl ? r.right - w : r.left)) + 'px';
+  p.style.top = Math.max(8, Math.min(innerHeight - h - 8, what.under ? r.bottom + 4 : r.top)) + 'px';
+  (p.querySelector('.c')?.querySelector('[aria-checked=true][tabindex="0"], ' + FOCUS) || p.querySelector(FOCUS))?.focus();
+}
+function closePop(back) {
+  if (!popped) return; const k = popped.k; $('pop').contains(document.activeElement) && document.activeElement.blur();
+  popped = null; $('pop').hidden = true; $('pop').innerHTML = '';
+  if (back && k) document.querySelector(`[data-k="${CSS.escape(k)}"] button`)?.focus();
+}
+document.addEventListener('mousedown', e => { if (popped && !dlg && !e.target.closest('#pop')) closePop(); });
+
+// ── overview ──
+const btn = (word, act, who, more = '') => `<button class="b" data-act="${act}" data-who="${he(who)}" ${more}>${he(word)}</button>`;
+function overview() {
+  const s = D.state; if (!s) return wait();
+  const rows = [...s.agents].sort((a, b) => !!D.holds[b.agent] - !!D.holds[a.agent]);
+  const row = a => {
+    const held = D.holds[a.agent], [c, w] = status(a), again = !held && ['failed', 'no-answer'].includes(D.pings[a.agent]?.status), why = reason(a);
+    const first = held ? `<button class="b prim" data-resume="${he(a.agent)}">${he(tr('hold_resume'))}</button>` : a.up ? btn(tr('a_show'), 'front', a.agent) : btn(tr('a_open'), 'open', a.agent, a.managedBy ? 'disabled' : '');
+    return `<tr data-k="o ${he(a.agent)}" class="${held ? 'wait' : ''}"><th scope="row"><div class="who">${sq(a.color)}<bdi>${he(a.label)}</bdi></div></th><td><span class="stw">${dot(a)}${he(w)}</span></td>
+      <td class="why" title="${he(why)}">${again ? `<button class="link" data-again="${he(a.agent)}">${he(tr('ping_again'))}</button> · ` : ''}<span dir="auto">${he(why)}</span></td><td><div class="acts">${first}${btn(tr('a_close'), 'close', a.agent, a.managedBy || !(a.up || a.status === 'hung') ? 'disabled' : '')}</div></td></tr>`; };
+  const h = s.human;
+  return `<table class="ov"><thead><tr><th class="c1">${he(tr('h_agent'))}</th><th class="c2">${he(tr('h_status'))}</th><th>${he(tr('h_last'))}</th><th class="c4">${he(tr('h_action'))}</th></tr></thead>
+    <tbody>${rows.map(row).join('') || `<tr><td colspan="4">${he(tr('empty_agents'))}</td></tr>`}</tbody>
+    <tbody><tr data-k="o human"><th scope="row"><div class="who">${sq(h.color)}<bdi>${he(tr('you_row'))}</bdi></div></th><td><span class="stw"><span class="dot ${h.running ? 'up' : ''}" aria-hidden="true"></span>${he(tr(h.running ? 'st_open' : 'st_closed'))}</span></td>
+      <td class="why">${he(tr('human_note'))}</td><td><div class="acts">${h.running ? btn(tr('a_show'), 'front', 'human') : btn(tr('a_open'), 'open', 'human')}</div></td></tr></tbody></table>`;
+}
+const wait = () => `<div class="empty">${D.err ? `${he(tr('read_failed', { why: D.err }))}<br><br><button class="b" data-retry>${he(tr('retry'))}</button>` : he(tr('loading'))}</div>`;
+
+// ── compare ──
+const columns = () => { const all = schema('agent').filter(f => !['label', 'color'].includes(f.key)); return [...FIRST.map(k => all.find(f => f.key === k)), ...all.filter(f => !FIRST.includes(f.key))].filter(Boolean); };
+const names = () => Object.keys(D.settings?.values.agents || {});
+function shown() { const n = names(); return columns().filter(f => cols.includes(f.key) && !(onlyDiff && n.every(w => same(val(w, f.key), val(n[0], f.key))))); }
+const free = who => !agentOf(who)?.managedBy;
+function compare() {
+  if (!D.settings) return wait();
+  const cs = shown(), ns = names(), can = ns.filter(free), all = can.length > 0 && can.every(n => picked.has(n));
+  if (!cs.length) return `<div class="empty">${he(tr('all_match'))}</div>`;
+  return `<table class="cmp"><thead><tr><th class="a" data-k="ch"><label class="who"><input type="checkbox" data-all ${all ? 'checked' : ''} aria-label="${he(tr('pick_all'))}">${he(tr('h_agent'))}</label></th>${cs.map(f => `<th scope="col">${he(fname(f))}</th>`).join('')}</tr></thead><tbody>`
+    + ns.map(w => `<tr class="${picked.has(w) || P.who === w ? 'on' : ''}"><th class="a" scope="row" data-k="cr ${he(w)}"><label class="who"><input type="checkbox" data-pick-who="${he(w)}" ${picked.has(w) ? 'checked' : ''} ${free(w) ? '' : `disabled title="${he(tr('a_managed'))}"`}>${sq(val(w, 'color'))}<bdi>${he(label(w))}</bdi></label></th>`
+      + cs.map(f => { const x = differs(f, w), b = brief(f, val(w, f.key)); return `<td data-k="c ${he(w)} ${he(f.key)}"><button data-cell="${he(f.key)}" data-who="${he(w)}" class="${x ? 'x' : ''}" title="${he(b)}" ${f.editable && free(w) ? '' : 'disabled'}><bdi>${he(b)}</bdi>${x ? `<span class="sr"> ${he(tr('not_default'))}</span>` : ''}</button></td>`; }).join('') + '</tr>').join('') + '</tbody></table>';
+}
+$('body').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.all !== undefined) picked = new Set(t.checked ? names().filter(free) : []);
+  else if (t.dataset.pickWho) t.checked ? picked.add(t.dataset.pickWho) : picked.delete(t.dataset.pickWho);
+  else return;
+  draw(true);
+});
+const arrow = () => (document.documentElement.dir === 'rtl' ? '←' : '→');
+function plan(f, whos, v) {                                         // who changes, from what to what
+  return whos.map(w => ({ w, old: val(w, f.key), now: v === null ? (f.key === 'restoreTabs' && val(w, 'stayUp') ? 'lastJob' : f.default) : v, raw: raw(w, f.key) }))
+    .map(x => ({ ...x, same: same(x.old, x.now) && !(v === null && cell(x.w, f.key).set) }));
+}
+const preview = (f, rows) => `<div class="prev"><table><tbody>${rows.map(x => `<tr><th scope="row"><div class="who">${sq(val(x.w, 'color'))}<bdi>${he(label(x.w))}</bdi></div></th><td>${x.same ? `<span class="old">${he(tr('no_change'))}</span>` : `<span class="old"><bdi>${he(brief(f, x.old))}</bdi></span> ${arrow()} <span class="new"><bdi>${he(brief(f, x.now))}</bdi></span>`}</td></tr>`).join('')}</tbody></table></div>`;
+async function many(changes, expect, line) {
+  let r; try { r = await api('/api/settings/many', { changes, expect }); } catch (e) { r = { ok: false, line: '✗ ' + e.message }; }
+  await loadSettings();
+  if (r.ok) { undo = line ? { changes: r.before, expect: r.after, line } : null; say(line || tr('undone')); clearTimeout(line ? msgT : 0); }
+  return r;
+}
+function bulk(copy) {
+  const fs = columns().filter(f => f.bulk), whos = names().filter(w => picked.has(w));
+  let f = fs[0], from = names().find(w => !picked.has(w)) || names()[0], rows = [], v = null;
+  const opts = (l, cur) => l.map(([x, w]) => `<option value="${he(x)}" ${x === cur ? 'selected' : ''}>${he(w)}</option>`).join('');
+  dialog(`<h2 id="dlg-h">${he(tr(copy ? 'copy_t' : 'bulk_t', { n: whos.length }))}</h2>
+    ${copy ? `<label class="row"><span>${he(tr('copy_from'))}</span><select class="in" id="b-from">${opts(names().map(w => [w, label(w)]), from)}</select></label>` : ''}
+    <label class="row"><span>${he(tr('setting'))}</span><select class="in" id="b-key">${opts(fs.map(x => [x.key, fname(x)]), f.key)}</select></label>
+    ${copy ? '' : `<div class="row"><span>${he(tr('new_value'))}</span><div id="b-ctl"></div></div>`}<div id="b-prev"></div><div class="err" role="alert"></div>${btns(tr('apply'), true)}`, d => {
+    const q = s => d.querySelector(s);
+    const show = () => {
+      const fe = q('.fld'); v = copy ? raw(from, f.key) : read(fe);
+      const targets = whos.filter(w => !copy || w !== from);
+      rows = v === undefined ? [] : plan(f, targets, v); q('#b-prev').innerHTML = v === undefined ? '' : preview(f, rows); q('.err').textContent = '';
+      q('[data-yes]').disabled = !rows.some(x => !x.same); };
+    const draft = () => { if (!copy) q('#b-ctl').innerHTML = `<div class="fld" data-draft data-who="" data-key="${f.key}" data-kind="${f.kind}">${control(f, val(whos[0], f.key), false)}</div>`; show(); };
+    dlg.changed = show;
+    d.addEventListener('input', e => { if (e.target.closest('.fld')) show(); });
+    q('#b-key').onchange = e => { f = fs.find(x => x.key === e.target.value); draft(); };
+    if (copy) q('#b-from').onchange = e => { from = e.target.value; show(); };
+    q('[data-no]').onclick = closeDlg;
+    q('[data-yes]').onclick = async e => {
+      const go = rows.filter(x => !x.same), send = JSON.parse(JSON.stringify(v)); e.target.disabled = true;
+      const r = await many(Object.fromEntries(go.map(x => [x.w, { [f.key]: send }])), Object.fromEntries(go.map(x => [x.w, { [f.key]: x.raw }])), tr('bulk_done', { what: fname(f), n: go.length }));
+      if (r.ok) { if (dlg) closeDlg(); draw(true); } else if (dlg) { show(); q('.err').textContent = r.line; }
+    };
+    draft();
+  });
+}
+function chooser(at) {
+  pop(at, columns().map(f => `<label class="ck"><input type="checkbox" data-col="${he(f.key)}" ${cols.includes(f.key) ? 'checked' : ''}>${he(fname(f))}</label>`).join(''), { under: true, name: tr('columns') });
+}
+$('pop').addEventListener('change', e => {
+  const k = e.target.dataset.col; if (!k) return;
+  cols = e.target.checked ? [...cols, k] : cols.filter(x => x !== k); store.set('rb.cols', cols.join()); draw();
+});
+
+// ── one agent · the settings for all · the health check ──
+const section = (id, title, inner, note) => `<section data-sec="${id}"><h2>${he(title)}</h2>${note ? `<p class="note">${he(note)}</p>` : ''}${inner}</section>`;
+function agentPage() {
+  if (!D.settings || !D.state) return wait();
+  if (!agentOf(P.who)) return `<div class="empty">${he(tr('not_registered'))}</div>`;
+  return `<div class="pg">${['identity', 'behavior', 'connection', 'protection', 'infrastructure'].map(s => section(s, tr('s_' + s),
+    schema('agent').filter(f => f.section === s).map(f => fieldHtml(f, P.who)).join(''), s === 'infrastructure' ? tr('s_infrastructure_f') : '')).join('')}</div>`;
+}
+const plain = (k, name, help, ctl) => `<div class="fld" data-k="${k}"><div class="l">${he(name)}<div class="help">${he(help)}</div></div><div class="s"></div><div class="c">${ctl}</div></div>`;
+function globalPage() {
+  if (!D.settings) return wait();
+  const g = s => schema('global').filter(f => f.section === s).map(f => fieldHtml(f, 'global')).join('');
+  const mine = D.summary?.screen?.holder === 'human', theme = store.get('rb.theme') || 'system';
+  const seg = (at, list, cur, name) => `<div class="seg" role="radiogroup" aria-label="${he(name)}">${list.map(([x, w]) => `<button role="radio" aria-checked="${x === cur}" tabindex="${x === cur ? 0 : -1}" data-${at}="${x}">${he(w)}</button>`).join('')}</div>`;
+  return `<div class="pg">${section('general', tr('pg_general'), plain('p screen', tr('g_screen'), tr('g_screen_f'), `<button class="sw" role="switch" aria-checked="${mine}" data-ctl="${mine ? 'handback' : 'takeover'}" aria-label="${he(tr('g_screen'))}"></button>`) + g('general'))}
+    ${['presence', 'protection', 'tabs'].map(s => section(s, tr('pg_' + s), g(s))).join('')}
+    ${section('updates', tr('pg_updates'), g('updates') + plain('p update', tr('upd_row'), tr('upd_f'), `<button class="b" data-update-all>${he(tr('upd_go'))}</button>`))}
+    ${section('window', tr('s_window'), plain('p lang', tr('g_lang'), tr('g_lang_f'), seg('lang', Object.keys(ALL).map(l => [l, ALL[l].lang_name || l]), LANG, tr('g_lang')))
+      + plain('p theme', tr('g_theme'), '', seg('look', ['system', 'light', 'dark'].map(x => [x, tr('g_theme_' + (x === 'system' ? 'sys' : x))]), theme, tr('g_theme'))))}</div>`;
+}
+function doctorPage() {
+  if (!D.doctor) return `<div class="empty">${he(tr('doctor_running'))}</div>`;
+  return `<div class="pg">${(D.doctor.checks || []).map(c => `<div class="chk"><span class="m ${c.ok ? 'ok' : c.needed ? 'no' : ''}" role="img" aria-label="${he(tr(c.ok ? 'chk_ok' : c.needed ? 'chk_bad' : 'doctor_optional'))}">${c.ok ? '✓' : c.needed ? '✗' : '–'}</span><div>${he(c.check)}${!c.ok && !c.needed ? ` (${he(tr('doctor_optional'))})` : ''}</div>
+    ${c.detail ? `<div class="d"><bdi>${he(c.detail)}</bdi></div>` : ''}${!c.ok && c.fix ? `<div class="d">${he(tr('doctor_fix'))}: <code>${he(c.fix)}</code></div>` : ''}</div>`).join('') || `<div class="empty">${he(tr('failed'))}</div>`}</div>`;
+}
+async function checkup() { D.doctor = null; draw(); D.doctor = await api('/api/doctor').catch(() => ({ checks: [] })); draw(true); }
+const resets = who => schema('agent').filter(f => f.resets && f.bulk && cell(who, f.key).set);
+async function resetAll(who) {
+  const fs = resets(who), rows = fs.map(f => ({ f, x: plan(f, [who], null)[0] }));
+  const dl = f => (f.key === 'restoreTabs' ? f.default : null);                       // "stay open on" goes too, so its own default does not apply
+  const list = `<div class="prev"><table><tbody>${rows.map(({ f, x }) => `<tr><th scope="row">${he(fname(f))}</th><td><span class="old"><bdi>${he(brief(f, x.old))}</bdi></span> ${arrow()} <span class="new"><bdi>${he(brief(f, dl(f) ?? f.default))}</bdi></span></td></tr>`).join('')}</tbody></table></div>`;
+  if (!(await ask(tr('reset_q', { label: label(who) }), tr('reset_m'), tr('reset_all'), list))) return;
+  const r = await many({ [who]: Object.fromEntries(fs.map(f => [f.key, null])) }, { [who]: Object.fromEntries(fs.map(f => [f.key, raw(who, f.key)])) }, tr('reset_done', { label: label(who) }));
+  if (!r.ok) say(r.line, true); draw();
+}
+
+// ── drawing: the sidebar, the toolbar, the page, the footer ──
+function draw(fresh) {
+  const a = P.page === 'agent' && agentOf(P.who), s = D.state, sm = D.summary || {};
+  side();
+  const demo = s?.demo ? `<span class="demo">${he(tr('demo_badge'))}</span>` : '';
+  put($('tb'), `<span data-k="tb ${P.page} ${he(P.who || '')} ${LANG}" style="display:contents">${{
+    overview: () => `<h1>${he(tr('nav_overview'))}</h1>${demo}<span class="grow"></span>${sm.paused ? `<span class="st">${he(tr('ov_paused'))}</span>` : ''}<button class="b" data-ctl="${sm.paused ? 'unpause' : 'pause'}">${he(tr(sm.paused ? 'g_unpause' : 'g_pause'))}</button>`,
+    compare: () => `<h1>${he(tr('nav_compare'))}</h1>${demo}<span class="grow"></span><div class="seg fit" role="radiogroup" aria-label="${he(tr('columns'))}">${[['', 'all_cols'], ['1', 'only_diff']].map(([x, w]) => `<button role="radio" aria-checked="${!!x === onlyDiff}" tabindex="${!!x === onlyDiff ? 0 : -1}" data-diff="${x}">${he(tr(w))}</button>`).join('')}</div><button class="b" data-cols>${he(tr('columns'))}…</button>`,
+    agent: () => (a ? `${sq(a.color)}<h1><bdi>${he(a.label)}</bdi></h1><span class="stw st">${dot(a)}${he(status(a)[1])}</span>${demo}<span class="grow"></span><button class="b" data-compare="${he(P.who)}">${he(tr('a_compare'))}</button>${D.holds[P.who] ? `<button class="b prim" data-resume="${he(P.who)}">${he(tr('hold_resume'))}</button>` : ''}${a.up ? btn(tr('a_show'), 'front', P.who) : btn(tr('a_open'), 'open', P.who, a.managedBy ? 'disabled' : '')}${btn(tr('a_close'), 'close', P.who, a.managedBy || !(a.up || a.status === 'hung') ? 'disabled' : '')}` : `<h1>${he(P.who || '')}</h1>`),
+    global: () => `<h1>${he(tr('nav_global'))}</h1>${demo}`,
+    doctor: () => `<h1>${he(tr('nav_doctor'))}</h1>${demo}<span class="grow"></span><button class="b" data-recheck ${D.doctor ? '' : 'disabled'}>${he(tr('check_again'))}</button>`,
+  }[P.page]()}</span>`, fresh);
+  put($('body'), { overview, compare, agent: agentPage, global: globalPage, doctor: doctorPage }[P.page](), fresh);
+  const n = s?.agents.length || 0, up = (s?.agents || []).filter(x => x.up).length, held = Object.keys(D.holds).length, bad = (D.doctor?.checks || []).filter(c => c.needed && !c.ok).length;
+  $('fl').textContent = D.err ? tr('read_failed', { why: D.err }) : { overview: () => [tr('n_open', { up, n }), held ? tr('n_waiting', { n: held }) : '', tr(sm.presence?.present ? 'you_here' : 'you_away')].filter(Boolean).join(' · '),
+    compare: () => (picked.size ? tr('n_picked', { n: picked.size }) : tr('compare_hint')), agent: () => tr('save_note'), global: () => tr('save_note'),
+    doctor: () => (!D.doctor ? '' : bad ? (bad === 1 ? tr('doctor_bad1') : tr('doctor_bad', { n: bad })) : tr('doctor_ok')) }[P.page]();
+  const un = undo ? `<button class="b" data-undo>${he(tr('undo'))}</button>` : '';
+  put($('fr'), `<span data-k="fr" style="display:contents">${{ compare: () => un + `<button class="b" data-copy ${picked.size ? '' : 'disabled'}>${he(tr('copy_b'))}</button><button class="b" data-bulk ${picked.size ? '' : 'disabled'}>${he(tr('bulk_b'))}</button>`,
+    agent: () => un + (a && !a.managedBy && D.settings ? `<button class="b" data-reset-all ${resets(P.who).length ? '' : 'disabled'}>${he(tr('reset_all'))}…</button>` : ''),
+    overview: () => ((s?.agents || []).some(x => x.updatePending) ? `<button class="b" data-update-all>${he(tr('upd_row'))}</button>` : '') }[P.page]?.() || ''}</span>`);
+  if (popped?.cell) put($('pop'), fieldHtml(fieldOf('agent', popped.cell), popped.who, he(label(popped.who))));
+}
+document.querySelector('main').addEventListener('click', async e => {
+  const t = e.target.closest('button'); if (!t || t.disabled) return; const d = t.dataset;
+  if (d.cell) return pop(t, fieldHtml(fieldOf('agent', d.cell), d.who, he(label(d.who))), { cell: d.cell, who: d.who, name: `${label(d.who)} ${fname(fieldOf('agent', d.cell))}` });
+  if (d.retry !== undefined) { D.err = null; draw(true); return refresh(); }
+  if (d.recheck !== undefined) return checkup();
+  if (d.cols !== undefined) return chooser(t);
+  if (d.diff !== undefined) { onlyDiff = !!d.diff; draw(true); return document.querySelector('[data-diff][aria-checked=true]')?.focus(); }
+  if (d.bulk !== undefined) return bulk(false);
+  if (d.copy !== undefined) return bulk(true);
+  if (d.compare) { go('compare', d.compare); return document.querySelector(`[data-k="${CSS.escape('cr ' + d.compare)}"]`)?.scrollIntoView({ block: 'center' }); }
+  if (d.undo !== undefined) { const u = undo; undo = null; t.disabled = true; const r = await many(u.changes, u.expect, ''); if (!r.ok) say(r.line, true); return draw(true); }
+  if (d.resetAll !== undefined) return resetAll(P.who);
+  if (d.resume || d.again) { t.disabled = true; await post('/api/resume', { who: d.resume || d.again, ...(d.again ? { again: true } : {}) }); return refresh(true); }
+  if (d.act) {
+    const a = agentOf(d.who);
+    if (d.act === 'close' && !(await ask(tr('a_close_q', { label: a?.label }), tr('a_close_m'), tr('a_close')))) return;
+    t.disabled = true; if (d.act !== 'front') t.textContent = tr(d.act === 'open' ? 'act_opening' : 'act_closing');
+    await post('/api/act', { action: d.act, who: d.who }); return refresh(true);
+  }
+  if (d.updateAll !== undefined) { if (await ask(tr('upd_q'), tr('update_confirm'), tr('upd_go'))) { say(tr('updating')); await post('/api/act', { action: 'update-all', who: 'all' }); refresh(true); } return; }
+  if (d.ctl) { t.disabled = true; await post('/api/control', { action: d.ctl }); return refresh(true); }
+  if (d.lang) { LANG = d.lang; T = ALL[LANG] || {}; store.set('rb.lang', LANG); language(); const y = $('body').scrollTop; $('side').innerHTML = ''; draw(true); $('body').scrollTop = y; return document.querySelector(`[data-lang="${LANG}"]`)?.focus(); }
+  if (d.look) { store.set('rb.theme', d.look); look(); draw(); }
+});
 function addAgent() {
-  const used = new Set((D.state?.agents || []).map(a => a.color.toUpperCase()));
-  const pick = SW.find(c => !used.has(c)) || SW[0];
-  sheet(`<h2 id="sheet-h">${he(tr('add_title'))}</h2><div class="form">
-      <label>${he(tr('add_name'))}<input class="tin" id="n-name" dir="ltr" placeholder="${he(tr('name_ph'))}" autocapitalize="off" autofocus></label>
-      <label>${he(tr('add_label'))}<input class="tin" id="n-label" placeholder="${he(tr('label_ph'))}"></label>
-      <label>${he(tr('add_color'))}<div class="colors" role="radiogroup">${SW.map(c => `<button role="radio" aria-checked="${c === pick}" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div></label>
-      <div class="gfoot" style="margin:0">${he(tr('add_hint'))}</div></div>
-    <div class="btns"><button class="btn big prim" data-y>${he(tr('add_go'))}</button><button class="btn big" data-n>${he(tr('cancel'))}</button></div>`, sh => {
-    sh.querySelectorAll('[data-c]').forEach(b => b.onclick = () => sh.querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-checked', x === b)));
-    sh.querySelector('[data-n]').onclick = closeSheet;
-    sh.querySelector('[data-y]').onclick = async () => {
-      const color = sh.querySelector('[data-c][aria-checked="true"]')?.dataset.c || pick;
-      const r = await post('/api/agent', { name: sh.querySelector('#n-name').value, label: sh.querySelector('#n-label').value, color });
-      if (r.ok) { closeSheet(); D.settings = null; refresh(); }
+  const used = new Set((D.state?.agents || []).map(a => a.color.toUpperCase())), first = SW.find(c => !used.has(c)) || SW[0];
+  dialog(`<h2 id="dlg-h">${he(tr('add_title'))}</h2><p>${he(tr('add_hint'))}</p><label class="row"><span>${he(tr('add_name'))}</span><input class="in ltr" id="n-name" placeholder="charlie" autocapitalize="off" autofocus></label>
+    <label class="row"><span>${he(tr('add_label'))}</span><input class="in" id="n-label" dir="auto"></label><div class="row"><span>${he(tr('add_color'))}</span><div class="cols" style="margin:3px 0 0" role="radiogroup" aria-label="${he(tr('add_color'))}">${SW.map(c => `<button role="radio" aria-checked="${c === first}" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div></div>
+    <div class="err" role="alert"></div><div class="btns"><button class="b" data-no>${he(tr('cancel'))}</button><button class="b prim" data-yes>${he(tr('add_go'))}</button></div>`, d => {
+    d.querySelectorAll('[data-c]').forEach(b => { b.onclick = () => d.querySelectorAll('[data-c]').forEach(x => x.setAttribute('aria-checked', x === b)); });
+    d.querySelector('[data-no]').onclick = closeDlg;
+    d.querySelector('[data-yes]').onclick = async () => {
+      const name = d.querySelector('#n-name').value.trim().toLowerCase();
+      const r = await post('/api/agent', { name, label: d.querySelector('#n-label').value, color: d.querySelector('[data-c][aria-checked=true]').dataset.c });
+      if (!r.ok) { const er = d.querySelector('.err'); if (er) er.textContent = r.line || tr('failed'); return; }
+      closeDlg(); await loadSettings(); await refresh(true); go('agent', name);
     };
   });
 }
 
-// ── data ──
-async function loadSettings() {
-  try { D.settings = await api('/api/settings'); D.err = null; }
-  catch (e) { D.err = e.message; }
-}
-async function refresh() {
+// ── data: the file and the browsers may change outside this window ──
+async function loadSettings() { try { D.settings = await api('/api/settings'); D.err = null; } catch (e) { D.err = e.message; } }
+async function refresh(force) {
+  const was = JSON.stringify([D.state, D.holds, D.pings, D.summary, D.settings, D.err]);
   try {
-    const [s, h, sm] = await Promise.all([api('/api/state'), api('/api/holds'), api('/api/summary')]);
-    const changed = !same(s, D.state) || !same(h.holds, D.holds) || !same(sm, D.summary);
-    D.state = s; D.holds = h.holds || {}; D.summary = sm; D.err = null;
-    if (!changed) return;
-  } catch (e) { if (D.err === e.message) return; D.err = e.message; }
-  const e = stack[stack.length - 1];
-  if (e.page === 'home') render();
-  else if (e.page === 'agent') { const h = document.getElementById('hero'), a = agentOf(e.who); if (h && a) h.innerHTML = heroInner(a); chrome(); }
-  else if (e.page === 'general' && !(edits.global && Object.keys(edits.global).length)) render();
+    const [s, h, sm] = await Promise.all([api('/api/state'), api('/api/holds'), api('/api/summary'), loadSettings()]);
+    D.state = s; D.holds = h.holds || {}; D.pings = h.pings || {}; D.summary = sm;
+  } catch (e) { D.err = e.message; }
+  if (force || was !== JSON.stringify([D.state, D.holds, D.pings, D.summary, D.settings, D.err])) draw();
 }
-function applyTheme() {
-  const x = store.get('rb.theme') || 'system';
-  if (x === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', x);
-}
-applyTheme();
-document.documentElement.lang = LANG; document.documentElement.dir = LANG === 'he' ? 'rtl' : 'ltr'; document.title = tr('title');
-mount(null);
-refresh().then(() => { if (D.state?.demo) chrome(); });
-setInterval(() => { if (document.getElementById('sheet').hidden && !document.hidden) refresh(); }, 3000);
+function look() { const x = store.get('rb.theme') || 'system'; if (x === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', x); }
+function language() { document.documentElement.lang = LANG; document.documentElement.dir = LANG === 'he' ? 'rtl' : 'ltr'; document.title = tr('title'); }
+look(); language(); draw(true); refresh(true);
+(function again() { setTimeout(async () => { if (!document.hidden) await refresh(); again(); }, 3000); })();
+setInterval(() => draw(), 60000);                                   // "3 minutes ago" moves on
 </script>
 </body>
 </html>

@@ -11,6 +11,9 @@ byte as it was. Fields this module doesn't know are kept as they are. One writer
     values(path=None)               → {"global": {...}, "agents": {name: {...}}} as written, with the effective defaults
     apply(who, changes, path=None)  → [keys saved]; raises ValueError (the file untouched). who: an agent or "global".
                                        A value of None removes the key: the default applies again.
+    apply_many(changes, expect, path=None) → {"before", "after"}; several agents at once, all or none. expect: what the person
+                                       was shown as the old values — if one changed since, nothing is written. Undo is
+                                       apply_many(before, after). Only BULK fields: never a name, a colour, a port, a path.
 """
 from __future__ import annotations
 
@@ -47,8 +50,11 @@ AGENT_FIELDS = [
     F(key="apps", kind="apps", default={}, section="protection", timing="op"),
     F(key="keepTabs", kind="rules", default=[], section="protection", timing="op", pipeRestart=True),
     *[F(key=k, kind="readonly", section="infrastructure")
-      for k in ("profile", "state", "log", "launcher", "launcherEnv", "managedBy", "hermesConfig")],
+      for k in ("profile", "state", "log", "launcher", "launcherEnv", "onResume", "managedBy", "hermesConfig")],
 ]
+# what may change for several agents at once. An agent's name, colour, ports and files are its own; cdp needs changes outside
+# this file too (the agent's own config), one agent at a time
+BULK = ("noTheme", "idleMinutes", "stayUp", "restoreTabs", "maxTabs", "tabSweep", "chrome", "apps", "keepTabs")
 GLOBAL_FIELDS = [
     F(key="bookmarks", kind="choice", choices=("none", "all"), default="none", section="general", timing="start"),
     F(key="presence.idleSeconds", kind="int", min=5, max=3600, default=60, section="presence", timing="op"),
@@ -81,6 +87,9 @@ def schema():
     for f in AGENT_FIELDS + GLOBAL_FIELDS:
         d = {k: (list(v) if isinstance(v, tuple) else v) for k, v in f.items()}
         d["editable"] = f["kind"] != "readonly"
+        if f["scope"] == "agent":
+            d["bulk"] = f["key"] in BULK
+            d["resets"] = f["section"] in ("behavior", "protection")       # "Reset to defaults" on an agent's page
         out.append(d)
     return out
 
@@ -250,6 +259,8 @@ def values(path=None, raw=None):
                 dflt = "auto"
             if f["key"] == "launcherEnv" and isinstance(got, dict):
                 got = sorted(got)                        # the names only: values can be secrets
+            if f["key"] == "onResume" and isinstance(got, list):
+                got = str(got[0]) if got else None       # the program only, not its words
             vals[f["key"]] = {"value": got if got is not None else dflt, "set": got is not None}
         out["agents"][name] = vals
     return out
@@ -315,3 +326,39 @@ def apply(who, changes, path=None, check=None):
                     raw.pop(top)
     write(mutate, path, check)
     return sorted(clean)
+
+
+def apply_many(changes, expect, path=None, check=None):
+    """{agent: {key: value or None}} saved together, or not at all → what the file said before and says now (None: not there)"""
+    if not isinstance(changes, dict) or not changes or len(changes) > 100 or not isinstance(expect, dict):
+        raise ValueError("nothing to save")
+    clean = {}
+    for who, ch in changes.items():
+        if not isinstance(ch, dict) or not ch or not isinstance(expect.get(who), dict) or set(expect[who]) != set(ch):
+            raise ValueError("nothing to save")
+        for key in ch:
+            if key not in BULK:
+                raise ValueError(f"{key}: not a setting to change for several agents")
+        clean[who] = {key: coerce(field("agent", key), v) for key, v in ch.items()}
+    before = {}
+
+    def mutate(raw):
+        agents = raw.get("agents") or {}
+        for who, ch in clean.items():
+            row = agents.get(who)
+            if not isinstance(row, dict):
+                raise ValueError(f"{who}: not registered")
+            if row.get("managedBy"):
+                raise ValueError(f"{who}: managed by another program")
+            before[who] = {key: row.get(key) for key in ch}
+            for key in ch:
+                if before[who][key] != expect[who][key]:
+                    raise Changed(f"{who}: {key}")
+            for key, v in ch.items():
+                _set(row, key, v)
+    write(mutate, path, check)
+    return {"before": before, "after": clean}
+
+
+class Changed(ValueError):
+    """the file no longer says what the person was shown"""
