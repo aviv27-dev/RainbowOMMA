@@ -376,7 +376,7 @@ def resumed_at(agent):
 # closing the tab or browser the person is fixing
 ALLOWED_WHILE_HELD = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|attachToTarget|detachFromTarget|setDiscoverTargets|"
                                 r"setAutoAttach|getBrowserContexts)|Browser\.(?:getVersion|getWindowForTarget)|SystemInfo\.getInfo|"
-                                r"[A-Za-z]+\.(?:enable|disable))$")
+                                r"Runtime\.runIfWaitingForDebugger|[A-Za-z]+\.(?:enable|disable))$")
 
 
 def allowed_while_held(method):

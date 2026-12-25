@@ -4289,6 +4289,103 @@ _r01 = [rdh.hermes_findings({"alpha": {"port": 9222, "cdp": "pipe", "hermesConfi
 rdh.TOKEN = _tok0
 check("R01 doctor: a pipe broker's token is never printed — not for a right address, not for a wrong one",
       _r01[0] and _r01[0][0]["ok"] and _r01[1] and not _r01[1][0]["ok"] and _SECRET not in json.dumps(_r01, ensure_ascii=False), _r01)
+# two clients at once: discovery and auto-attach belong to a browser session, as in Chrome — each client has its own
+class SessionChrome:
+    """what Chrome does with Target.* over one pipe: each handler (the pipe itself, or a browser session) keeps its own state"""
+    def __init__(self, broker):
+        self.b, self.n, self.targets, self.log = broker, 0, ["T1"], []
+        self.h = {None: {"auto": False, "att": {}}}           # handler → does it auto-attach; session → target or "browser"
+    def attach(self, h, target):
+        self.n += 1; sid = f"S{self.n}"; self.h[h]["att"][sid] = target
+        self.say({"method": "Target.attachedToTarget", "params": {"sessionId": sid, "targetInfo": {"targetId": target}}}, h)
+        return sid
+    def say(self, m, h):
+        self.b.from_browser({**m, **({"sessionId": h} if h else {})})
+    def drop(self, sid):
+        for child in list(self.h.pop(sid, {"att": {}})["att"]):
+            self.drop(child)
+    def sessions(self):
+        return sorted(t for h in self.h.values() for t in h["att"].values())
+    def take(self, m):
+        meth, h, p, res = m["method"], m.get("sessionId"), m["params"], {}
+        self.log.append(m)
+        if h is not None and h not in self.h:                 # a page's session
+            return self.say({"id": m["id"], "result": {"on": h}}, h)
+        if meth == "Target.attachToBrowserTarget":
+            res = {"sessionId": self.attach(h, "browser")}; self.h[res["sessionId"]] = {"auto": False, "att": {}}
+        elif meth == "Target.setAutoAttach":
+            self.h[h]["auto"] = True
+            [self.attach(h, t) for t in self.targets if t not in self.h[h]["att"].values()]
+        elif meth == "Target.createTarget":
+            t = f"T{len(self.targets) + 1}"; self.targets.append(t); res = {"targetId": t}
+            [self.attach(x, t) for x in list(self.h) if self.h[x]["auto"]]
+        elif meth == "Target.detachFromTarget":
+            if self.h[h]["att"].pop(p["sessionId"], None):
+                self.drop(p["sessionId"])
+        self.say({"id": m["id"], "result": res}, h)
+def ws_client(broker):
+    near, far = _sk.socketpair()
+    _th.Thread(target=broker.handle, args=(far, True), daemon=True).start()
+    near.sendall(b"GET /devtools/browser/rainbowomma HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: fake\r\n\r\n")
+    near.settimeout(3); buf = b""
+    while b"\r\n\r\n" not in buf:
+        buf += near.recv(1)
+    return near
+def ws_say(s, i, meth, sid=None, **params):
+    d = json.dumps({"id": i, "method": meth, "params": params, **({"sessionId": sid} if sid else {})}).encode()
+    s.sendall(bytes([0x81, 0x80 | 126]) + struct_.pack(">H", len(d)) + b"\0\0\0\0" + d)
+def ws_until(s, i):
+    """everything up to the answer to request i (never waits longer than the socket's timeout)"""
+    def need(n):
+        b_ = b""
+        while len(b_) < n:
+            x_ = s.recv(n - len(b_))
+            if not x_:
+                raise OSError("closed")
+            b_ += x_
+        return b_
+    out = []
+    try:
+        while not out or out[-1].get("id") != i:
+            n = need(2)[1]; n = struct_.unpack(">H", need(2))[0] if n == 126 else n
+            out.append(json.loads(need(n)))
+    except OSError:
+        out.append({"timeout": True})
+    return out
+import struct as struct_
+def attached(ms):
+    return [m["params"]["targetInfo"]["targetId"] for m in ms if m.get("method") == "Target.attachedToTarget"]
+tb = cbm.Broker(brow, tmp / "two-home"); tb.held = lambda m: None; tb._here = (time.time() + 999, False)
+tch = SessionChrome(tb); tb.to_browser = tch.take
+wa = ws_client(tb); ws_say(wa, 1, "Target.setAutoAttach", autoAttach=True, flatten=True); a1 = ws_until(wa, 1)
+wb = ws_client(tb); ws_say(wb, 1, "Target.setAutoAttach", autoAttach=True, flatten=True); b1 = ws_until(wb, 1)
+check("broker: a second client that auto-attaches gets the pages the first one already has, each its own session",
+      attached(a1) == attached(b1) == ["T1"] and a1[0]["params"]["sessionId"] != b1[0]["params"]["sessionId"], (a1, b1))
+check("broker: a client's own browser session stays inside the broker — its answers and events look like a plain connection's",
+      not any("sessionId" in m for m in a1 + b1) and "browser" not in attached(a1 + b1), (a1, b1))
+ws_say(wb, 2, "Target.createTarget", url="about:blank"); b2 = ws_until(wb, 2); ws_say(wa, 2, "Browser.getVersion"); a2 = ws_until(wa, 2)
+check("broker: a page one client opens reaches both, once each", attached(a2) == attached(b2) == ["T2"] and b2[-1]["result"] == {"targetId": "T2"}, (a2, b2))
+pa_s = a1[0]["params"]["sessionId"]; ws_say(wa, 3, "Page.enable", pa_s); a3 = ws_until(wa, 3)
+check("broker: a page's own session keeps its id", a3[-1] == {"id": 3, "result": {"on": pa_s}, "sessionId": pa_s}, a3)
+wa.close()
+for _ in range(100):
+    if len(tch.sessions()) == 3: break
+    _th.Event().wait(0.02)
+ws_say(wb, 4, "Target.createTarget", url="about:blank"); b4 = ws_until(wb, 4)
+check("broker: when a client leaves, its sessions end in Chrome and the other's go on", tch.sessions() == ["T1", "T2", "T3", "browser"] and attached(b4) == ["T3"], (tch.sessions(), b4))
+wb.close()
+late = cbm.Broker(brow, tmp / "late-home"); late_sent = []; late.to_browser = late_sent.append
+lc = FakeClient(); late.own_session(lc); lc.ready = _th.Event(); lc.open = False
+late.from_browser({"id": late_sent[0]["id"], "result": {"sessionId": "SX"}})
+for _ in range(100):
+    if len(late_sent) == 2: break
+    _th.Event().wait(0.02)
+check("broker: a client gone before Chrome answered leaves no session behind", late_sent[-1]["method"] == "Target.detachFromTarget"
+      and late_sent[-1]["params"] == {"sessionId": "SX"} and not late.owner, late_sent)
+import rainbow_hold as rh_, rainbow_presence as rp_
+check("hold: a new page is let run while the agent waits (its tool attaches paused) — that isn't the agent working; running code still waits",
+      rh_.allowed_while_held("Runtime.runIfWaitingForDebugger") and not rp_.counts_as_activity("Runtime.runIfWaitingForDebugger")
+      and not rh_.allowed_while_held("Runtime.evaluate") and rp_.counts_as_activity("Runtime.evaluate"))
 # R03: a WebSocket client that goes away takes its writer thread with it
 _wexit = _th.Event()
 class _WClient(cbm.Client):
