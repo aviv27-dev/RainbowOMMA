@@ -28,6 +28,11 @@ upgrade prints those in full.
   refused when it kills, and what it starts is judged like a command of its own; those names are refused only in
   RainbowOMMA's folder. An agent can no longer `cd` into that folder (its files are read by full path).
 
+- Pipe mode with two clients at once (two puppeteer or Playwright connections to one agent's browser): the second saw no
+  pages, and opening one hung, for the first client too. Each client now has a browser session of its own, as on a port.
+- While an agent waited for you, a new tab or sign-in window in its browser could stay frozen: its tool attaches to every
+  new page paused, and the command that lets the page run was refused.
+
 ### Changed
 - The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.
 - Every change the panel makes to `browsers.json` is written under a file lock, checked by browser-owner first, and

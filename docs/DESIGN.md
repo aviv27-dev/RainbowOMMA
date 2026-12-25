@@ -346,7 +346,10 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   (`token`, 0600, made once and kept so an MCP config stays valid); anything else is 403. `mcp-config` emits that
   endpoint (`--wsEndpoint` / `--cdp-endpoint`). The guard refuses another agent's `cdp/` folder.
 - **Many clients, one pipe.** Request ids are remapped per client; a reply goes back to its sender with its own id; an
-  event with a `sessionId` goes to the client that attached that session (and its child sessions), others to everyone.
+  event with a `sessionId` goes to the client that attached that session (and its child sessions). To Chrome the pipe is
+  one connection, and it keeps discovery and auto-attach per connection: shared, a second puppeteer saw no pages. So each
+  client gets a browser session (`Target.attachToBrowserTarget`): what it sends without a `sessionId` goes through it,
+  what comes back loses that id, and detaching it when the client leaves ends everything the client attached.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.

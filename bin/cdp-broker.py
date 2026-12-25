@@ -9,8 +9,9 @@ In pipe mode the agent's Chrome is started with --remote-debugging-pipe, and the
     127.0.0.1:PORT                      the agent's CDP port, for its MCP server — a WebSocket only at
                                         /devtools/browser/<token>; /json/* and any other path are refused
     $RAINBOW_HOME/cdp/AGENT/token       that token (0600, kept across restarts); `browser-owner mcp-config AGENT` hands it out
-Several clients share the one pipe: their request ids are mapped, and events go to the client whose session they belong
-to (others are broadcast). When Chrome exits the broker exits; when the broker is stopped, Chrome's pipe closes.
+Several clients share the one pipe: their request ids are mapped, and each gets a browser session of its own
+(Target.attachToBrowserTarget), so what it discovers and auto-attaches to is its own, as with a connection to a port, and
+ends when it leaves. Events go to the client whose session they belong to. When Chrome exits the broker exits; when the broker is stopped, Chrome's pipe closes.
 """
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise
 MAX_MSG = 32 * 1024 * 1024
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LOCAL_PATH = "/devtools/browser/rainbowomma"
+OWN_SESSION = object()            # in `pending`: the broker's own request for a client's browser session
 CHROME_CMD = None                 # tests replace it: (agent row) -> argv of a fake Chrome that speaks CDP on fds 3/4
 
 
@@ -115,6 +117,7 @@ class Client:
 
     def __init__(self, sock):
         self.sock, self.lock, self.open = sock, threading.Lock(), True
+        self.root, self.ready = None, threading.Event()            # its browser session (None: Chrome gave none, shared)
         self.q, self.queued, self.cv = collections.deque(), 0, threading.Condition()
         threading.Thread(target=self._writer, daemon=True).start()
 
@@ -226,12 +229,20 @@ class Broker:
         if "id" in msg:
             with self.mu:
                 c, orig = self.pending.pop(msg["id"], (None, None))
-            if c is None:
-                return
             sid = (msg.get("result") or {}).get("sessionId")
+            if c is None:
+                if sid:                                   # attached for a client that left meanwhile
+                    self.detach_later(sid, msg.get("sessionId"))
+                return
             if sid:
                 self.owner[sid] = c                       # Target.attachToTarget: that session is this client's
-            c.send({**msg, "id": orig})
+            if orig is OWN_SESSION:
+                c.root = sid
+                c.ready.set()
+                if sid and not c.open:
+                    self.detach_later(sid)
+                return
+            c.send(self.as_seen(c, {**msg, "id": orig}))
             return
         sid = msg.get("sessionId")
         if msg.get("method") == "Target.attachedToTarget":
@@ -242,9 +253,41 @@ class Broker:
         target = self.owner.get(sid) if sid else None
         if sid and target is None:
             return                                        # a session nobody here owns (its client is gone): dropped
-        for c in ([target] if target else list(self.clients)):
+        for c in ([target] if target else [x for x in list(self.clients) if self.on_the_pipe(x)]):
             if c.open:
-                c.send(msg)
+                c.send(self.as_seen(c, msg))
+        if msg.get("method") == "Target.detachedFromTarget":
+            self.owner.pop((msg.get("params") or {}).get("sessionId"), None)
+
+    @staticmethod
+    def on_the_pipe(c):
+        """a client Chrome gave no browser session: the pipe's own events are its events"""
+        return getattr(c, "root", None) is None and (not hasattr(c, "ready") or c.ready.is_set())
+
+    @staticmethod
+    def as_seen(c, msg):
+        """the client's own browser session is its connection: it never sees that session's id"""
+        if msg.get("sessionId") and msg["sessionId"] == getattr(c, "root", None):
+            return {k: v for k, v in msg.items() if k != "sessionId"}
+        return msg
+
+    def own_session(self, c):
+        gid = next(self.ids)
+        with self.mu:
+            self.pending[gid] = (c, OWN_SESSION)
+        self.to_browser({"id": gid, "method": "Target.attachToBrowserTarget", "params": {}})
+
+    def detach(self, sid, parent=None):
+        try:
+            self.to_browser({"id": next(self.ids), "method": "Target.detachFromTarget", "params": {"sessionId": sid},
+                             **({"sessionId": parent} if parent else {})})
+        except OSError:
+            pass
+
+    def detach_later(self, sid, parent=None):
+        """from the thread that reads Chrome's pipe: it never waits on a write"""
+        self.owner.pop(sid, None)
+        threading.Thread(target=self.detach, args=(sid, parent), daemon=True).start()
 
     def person_here(self):
         """is a person at the Mac (rainbow_presence) — asked at most every 5 s"""
@@ -319,8 +362,8 @@ class Broker:
             if rainbow_hold:
                 rainbow_hold.went_on(self.a["name"])
         out = {"id": gid, "method": msg["method"], "params": msg.get("params") or {}}
-        if msg.get("sessionId"):
-            out["sessionId"] = msg["sessionId"]
+        if msg.get("sessionId") or getattr(c, "root", None):
+            out["sessionId"] = msg.get("sessionId") or c.root
         self.to_browser(out)
 
     # ── clients ──
@@ -364,6 +407,7 @@ class Broker:
             c = Client(conn)
             self.clients.add(c)
             try:
+                self.own_session(c)
                 self.ws_loop(c, req.split(b"\r\n\r\n", 1)[1])
             finally:
                 with c.cv:
@@ -371,10 +415,8 @@ class Broker:
                 self.clients.discard(c)
                 for sid in [s for s, o in list(self.owner.items()) if o is c]:
                     self.owner.pop(sid, None)                 # its sessions end with it: no one else gets their events
-                    try:
-                        self.to_browser({"id": next(self.ids), "method": "Target.detachFromTarget", "params": {"sessionId": sid}})
-                    except OSError:
-                        pass
+                    if not c.root or sid == c.root:           # its browser session takes the ones under it along
+                        self.detach(sid)
                 with self.mu:
                     for gid in [g for g, (o, _) in self.pending.items() if o is c]:
                         self.pending.pop(gid, None)
@@ -419,6 +461,9 @@ class Broker:
                     raise OSError("too large")
                 frag += data
                 if b1 & 0x80:
+                    while not c.ready.wait(0.5):              # its browser session first; Chrome may still be starting
+                        if self.done.is_set():
+                            return
                     try:
                         self.from_client(c, json.loads(bytes(frag).decode("utf-8")))
                     except ValueError:
