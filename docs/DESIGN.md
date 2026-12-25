@@ -350,6 +350,10 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   one connection, and it keeps discovery and auto-attach per connection: shared, a second puppeteer saw no pages. So each
   client gets a browser session (`Target.attachToBrowserTarget`): what it sends without a `sessionId` goes through it,
   what comes back loses that id, and detaching it when the client leaves ends everything the client attached.
+- **The broker's own answers** carry the request's `sessionId`, as Chrome's do (Playwright stops its process otherwise).
+  Code refused during a hold comes back as an exception in the page, the one failure Playwright and puppeteer show as it
+  is. Both load a helper script into a page's context once and remember a failure, so when the hold ends the broker tells
+  them the contexts of those pages anew. RainbowOMMA's own tools, on the unix socket, get a plain error.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.

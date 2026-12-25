@@ -2479,7 +2479,7 @@ fb.from_client(fcl, {"id": 4, "method": "Target.activateTarget", "params": {"tar
 fb.from_client(fcl, {"id": 5, "method": "Target.createTarget", "params": {"url": "https://x.example/"}})
 away_sent = list(sent_b); sent_b.clear()
 check("broker, a person at the Mac: an agent's activateTarget / bringToFront is answered without reaching Chrome (they raise the window), and a new tab is made in the background",
-      fcl.got[:2] == [{"id": 1, "result": {}}, {"id": 2, "result": {}}]
+      fcl.got[:2] == [{"id": 1, "result": {}}, {"id": 2, "sessionId": "S1", "result": {}}]
       and [m["method"] for m in here_sent] == ["Target.createTarget"] and here_sent[0]["params"] == {"url": "https://x.example/", "background": True}, (fcl.got, here_sent))
 check("broker, nobody at the Mac: both go to Chrome as sent",
       [m["method"] for m in away_sent] == ["Target.activateTarget", "Target.createTarget"] and "background" not in away_sent[1]["params"], away_sent)
@@ -4382,6 +4382,32 @@ for _ in range(100):
     _th.Event().wait(0.02)
 check("broker: a client gone before Chrome answered leaves no session behind", late_sent[-1]["method"] == "Target.detachFromTarget"
       and late_sent[-1]["params"] == {"sessionId": "SX"} and not late.owner, late_sent)
+# what the broker answers by itself, to a client on the port (Playwright, puppeteer) and to RainbowOMMA's own tools
+ob = cbm.Broker(brow, tmp / "own-home"); ob_sent = []; ob.to_browser = ob_sent.append; ob._here = (time.time() + 999, True)
+oc, ol = FakeClient(), FakeClient(); oc.local, ol.local = False, True; ob.owner.update(P1=oc, P2=oc, L1=ol)
+ob.from_client(oc, {"id": 1, "method": "Page.bringToFront", "sessionId": "P1"}); ob.from_client(oc, {"id": 2, "method": "Target.activateTarget"})
+check("broker: its own answers carry the request's sessionId, as Chrome's do, and none when there was none",
+      oc.got == [{"id": 1, "sessionId": "P1", "result": {}}, {"id": 2, "result": {}}] and not ob_sent, oc.got)
+def ctx_ev(sid, i, what="Created"):
+    return {"method": f"Runtime.executionContext{what}", "sessionId": sid, "params": {"context": {"id": i}} if what == "Created" else {"executionContextId": i}}
+for ev_ in (ctx_ev("P1", 1), ctx_ev("P1", 2), ctx_ev("P1", 1, "Destroyed"), ctx_ev("P2", 7)):
+    ob.from_browser(ev_)
+oc.got.clear(); hold_now = [{"state": "stuck"}]; _hget = cbm.rainbow_hold.get
+cbm.rainbow_hold.get = lambda name: hold_now[0]
+for c__, i_, me_, si_ in ((oc, 3, "Page.navigate", "P1"), (oc, 4, "Runtime.callFunctionOn", "P2"), (oc, 5, "Runtime.evaluate", "P1"), (ol, 6, "Runtime.evaluate", "L1")):
+    ob.from_client(c__, {"id": i_, "method": me_, "sessionId": si_, "params": {}})
+g3, g4, g5 = oc.got; ex_ = g5["result"]["exceptionDetails"]["exception"]
+check("broker: a held command is refused in its own session; refused code reads as an exception in the page (a tool of ours gets an error)",
+      (g3["id"], g3["sessionId"]) == (3, "P1") and "browser-owner resume alpha" in g3["error"]["message"] and g4["sessionId"] == "P2" and "exceptionDetails" in g4["result"]
+      and "browser-owner resume alpha" in ex_["description"] and "error" not in g5 and ol.got[0]["sessionId"] == "L1" and "error" in ol.got[0] and not ob_sent, (oc.got, ol.got))
+oc.got.clear(); _th.Event().wait(0.6); still = list(oc.got); hold_now[0] = None
+for _ in range(100):
+    if len(oc.got) >= 2: break
+    _th.Event().wait(0.02)
+_th.Event().wait(0.4)
+check("broker: when the hold ends, a page whose helper script was refused is told its live contexts anew — once, and no other page",
+      not still and oc.got == [{"method": "Runtime.executionContextsCleared", "params": {}, "sessionId": "P1"}, ctx_ev("P1", 2)], (still, oc.got))
+cbm.rainbow_hold.get = _hget
 import rainbow_hold as rh_, rainbow_presence as rp_
 check("hold: a new page is let run while the agent waits (its tool attaches paused) — that isn't the agent working; running code still waits",
       rh_.allowed_while_held("Runtime.runIfWaitingForDebugger") and not rp_.counts_as_activity("Runtime.runIfWaitingForDebugger")
