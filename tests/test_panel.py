@@ -150,6 +150,14 @@ for key, v in [("label", "X"), ("color", "#000000"), ("port", 9300), ("ports", "
     check(f"many refused: {key} is never changed for several agents", not r["ok"] and REG.read_bytes() == start, r)
 check("many: the page is told which fields may be changed together",
       {f["key"] for f in rs.schema() if f.get("bulk")} == set(rs.BULK) and not {"label", "color", "port", "ports", "profile", "launcher", "cdp"} & set(rs.BULK))
+raw_f = json.loads(REG.read_text()); raw_f["agents"]["alpha"]["stayUp"] = False
+REG.write_text(json.dumps(raw_f, indent="\t")); was_l = REG.read_text().splitlines()
+off = req("GET", "/api/settings")[1]["values"]["agents"]["alpha"]["stayUp"]
+r = many({"alpha": {"stayUp": "https://portal.example/"}}, {"alpha": {"stayUp": None}}); now_l = REG.read_text().splitlines()
+check("settings: stayUp false reads as not set, and can be changed like it", off == {"value": "", "set": False} and r["ok"] and r["before"] == {"alpha": {"stayUp": None}}, (off, r))
+check("settings: a save keeps the file's own indentation — one value, one changed line",
+      len(was_l) == len(now_l) and sum(a != b for a, b in zip(was_l, now_l)) == 1, REG.read_text()[:200])
+REG.write_bytes(start)
 put("bravo", managedBy="another"); managed = REG.read_bytes()
 r = many({"bravo": {"idleMinutes": 20}}, {"bravo": {"idleMinutes": 45}})
 check("many refused: an agent another program manages", not r["ok"] and REG.read_bytes() == managed, r)
