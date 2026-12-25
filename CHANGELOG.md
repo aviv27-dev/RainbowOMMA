@@ -32,6 +32,9 @@ upgrade prints those in full.
   pages, and opening one hung, for the first client too. Each client now has a browser session of its own, as on a port.
 - While an agent waited for you, a new tab or sign-in window in its browser could stay frozen: its tool attaches to every
   new page paused, and the command that lets the page run was refused.
+- Pipe mode with Playwright: a refusal while the agent waited for you, or `bringToFront` while you were at the Mac, ended
+  its process. The agent now reads why it must wait instead of "Execution context was destroyed", and the same page works
+  again once you continue.
 
 ### Changed
 - The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.

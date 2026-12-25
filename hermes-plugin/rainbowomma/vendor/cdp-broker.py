@@ -50,6 +50,9 @@ except Exception:
     rainbow_hold = None
 CLICK_CHECK_EVERY_S = 2.0
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
+RUNS_CODE = ("Runtime.evaluate", "Runtime.callFunctionOn")
+CONTEXTS = ("Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared")
+HOLD_END_CHECK_S = 0.25
 MAX_MSG = 32 * 1024 * 1024
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LOCAL_PATH = "/devtools/browser/rainbowomma"
@@ -117,6 +120,7 @@ class Client:
 
     def __init__(self, sock):
         self.sock, self.lock, self.open = sock, threading.Lock(), True
+        self.local = False                                         # one of RainbowOMMA's own tools, on the unix socket
         self.root, self.ready = None, threading.Event()            # its browser session (None: Chrome gave none, shared)
         self.q, self.queued, self.cv = collections.deque(), 0, threading.Condition()
         threading.Thread(target=self._writer, daemon=True).start()
@@ -179,6 +183,7 @@ class Broker:
         self.done = threading.Event()
         self._here = (0.0, True)
         self.hold_lock = threading.Lock()
+        self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
     # ── Chrome ──
@@ -253,11 +258,65 @@ class Broker:
         target = self.owner.get(sid) if sid else None
         if sid and target is None:
             return                                        # a session nobody here owns (its client is gone): dropped
+        if target and msg.get("method") in CONTEXTS:
+            with self.ctx_lock:                           # kept and sent in one step: renew_contexts never sends a stale one
+                self.keep_context(sid, msg)
+                if target.open:
+                    target.send(msg)
+            return
         for c in ([target] if target else [x for x in list(self.clients) if self.on_the_pipe(x)]):
             if c.open:
                 c.send(self.as_seen(c, msg))
         if msg.get("method") == "Target.detachedFromTarget":
-            self.owner.pop((msg.get("params") or {}).get("sessionId"), None)
+            self.forget((msg.get("params") or {}).get("sessionId"))
+
+    def forget(self, sid):
+        self.owner.pop(sid, None)
+        with self.ctx_lock:
+            self.contexts.pop(sid, None)
+            self.refused.discard(sid)
+
+    def keep_context(self, sid, msg):
+        p = msg.get("params") or {}
+        if msg["method"] == "Runtime.executionContextCreated":
+            self.contexts.setdefault(sid, {})[(p.get("context") or {}).get("id")] = msg
+        elif msg["method"] == "Runtime.executionContextDestroyed":
+            self.contexts.get(sid, {}).pop(p.get("executionContextId"), None)
+        else:
+            self.contexts.pop(sid, None)
+
+    def renew_contexts(self):
+        """after a hold: a page where code was refused is told its contexts anew. Playwright and puppeteer load their helper
+        script into a context once and remember a failure for as long as it lives, so the page would stay unusable."""
+        with self.ctx_lock:
+            for sid in self.refused:
+                c = self.owner.get(sid)
+                if c and c.open:
+                    c.send({"method": "Runtime.executionContextsCleared", "params": {}, "sessionId": sid})
+                    for m in self.contexts.get(sid, {}).values():
+                        c.send(m)
+            self.refused.clear()
+
+    def refuse(self, c, msg, own, why):
+        if msg["method"] not in RUNS_CODE or getattr(c, "local", True):
+            c.send({**own, "error": {"code": -32000, "message": why}})
+            return
+        # an exception in the page is the one failure every client shows as it is (Playwright calls any other a navigation)
+        err = {"type": "object", "subtype": "error", "className": "Error", "description": f"Error: {why}"}
+        c.send({**own, "result": {"result": err, "exceptionDetails": {"exceptionId": 1, "text": "Uncaught", "lineNumber": 0,
+                                                                      "columnNumber": 0, "exception": err}}})
+        if msg["method"] == "Runtime.evaluate" and msg.get("sessionId"):       # how both load that helper script
+            with self.ctx_lock:
+                first = not self.refused
+                self.refused.add(msg["sessionId"])
+            if first:
+                threading.Thread(target=self.after_hold, daemon=True).start()
+
+    def after_hold(self):
+        while not self.done.wait(HOLD_END_CHECK_S):
+            if not rainbow_hold.get(self.a["name"]):
+                self.renew_contexts()
+                return
 
     @staticmethod
     def on_the_pipe(c):
@@ -343,12 +402,13 @@ class Broker:
     def from_client(self, c, msg):
         if not isinstance(msg, dict) or "id" not in msg or not isinstance(msg.get("method"), str):
             return
-        held = self.held(msg["method"])
+        own = {"id": msg["id"], **({"sessionId": msg["sessionId"]} if msg.get("sessionId") else {})}   # as Chrome answers:
+        held = self.held(msg["method"])                       # Playwright stops its process on an answer without the session
         if held:
-            c.send({"id": msg["id"], "error": {"code": -32000, "message": held}})
+            self.refuse(c, msg, own, held)
             return
         if msg["method"] in RAISES and self.person_here():   # a person at the Mac: never raise this window over theirs —
-            c.send({"id": msg["id"], "result": {}})           # the tab-focus extension shows the tab without that
+            c.send({**own, "result": {}})           # the tab-focus extension shows the tab without that
             return
         if msg["method"] == "Target.createTarget" and self.person_here():
             msg = {**msg, "params": {**(msg.get("params") or {}), "background": True}}
@@ -405,6 +465,7 @@ class Broker:
             conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + b"\r\n\r\n")
             conn.settimeout(None)
             c = Client(conn)
+            c.local = local
             self.clients.add(c)
             try:
                 self.own_session(c)
@@ -414,7 +475,7 @@ class Broker:
                     c._drop()                                 # wakes its writer thread, which then ends
                 self.clients.discard(c)
                 for sid in [s for s, o in list(self.owner.items()) if o is c]:
-                    self.owner.pop(sid, None)                 # its sessions end with it: no one else gets their events
+                    self.forget(sid)                          # its sessions end with it: no one else gets their events
                     if not c.root or sid == c.root:           # its browser session takes the ones under it along
                         self.detach(sid)
                 with self.mu:
