@@ -80,6 +80,10 @@ const until = async (f, ms = 6000) => { for (const t = Date.now(); Date.now() - 
 
     await pg.click('#nav-global'); await pg.click('[data-lang=he]');
     check('Hebrew turns the window right to left', await pg.evaluate(() => document.documentElement.dir) === 'rtl' && await pg.$eval('#side', e => e.getBoundingClientRect().left) > 900);
+    const said = await pg.evaluate(() => [mixed('\u05dc\u05d4\u05e8\u05d9\u05e5 install.sh --adapter hermes (\u05d0\u05d5 brew upgrade)'), ago(Date.now() / 1000 - 3600),
+      reason({ agent: 'x', lastStop: { by: 'auto-idle', at: '2026-01-01T10:15:00' } }), reason({ agent: 'x', lastStop: { by: 'human', at: '2026-01-01T10:15:00' } })]);
+    check('Hebrew: a command inside a sentence keeps its own order', said[0].includes('<bdi dir="ltr">install.sh --adapter hermes</bdi> (') && said[0].includes('<bdi dir="ltr">brew upgrade</bdi>)'), said);
+    check('Hebrew: an hour ago has no (1); who closed a browser is said in words', !said[1].includes('(') && !/[a-z]/.test(said[2] + said[3]), said);
     check('no script error', !errs.length, errs);
     console.log('done');
   } finally { await b.close(); }

@@ -212,8 +212,10 @@ function status(a) {
 const dot = (a, named) => { const [c, w] = status(a); return `<span class="dot ${c}" ${named ? `role="img" aria-label="${he(w)}" title="${he(w)}"` : 'aria-hidden="true"'}></span>`; };
 function ago(at) {
   const m = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
-  return new Intl.RelativeTimeFormat(LANG, { numeric: 'auto' }).format(...(m < 60 ? [-m, 'minute'] : m < 2880 ? [-Math.round(m / 60), 'hour'] : [-Math.round(m / 1440), 'day']));
+  return new Intl.RelativeTimeFormat(LANG, { numeric: 'auto' }).format(...(m < 60 ? [-m, 'minute'] : m < 2880 ? [-Math.round(m / 60), 'hour'] : [-Math.round(m / 1440), 'day'])).replace(/ \(\d\)$/, '');                         // Hebrew's "an hour ago (1)"
 }
+// the commands and paths inside a Hebrew sentence, each kept in its own order
+const mixed = s => (/[\u0590-\u05ff]/.test(s) ? String(s).split(/((?:--|[\w~/."$<])[\x20-\x7e]*[\w/>"])/).map((x, i) => (i % 2 ? `<bdi dir="ltr">${he(x)}</bdi>` : he(x))).join('') : `<bdi>${he(s)}</bdi>`);
 function reason(a) {
   const h = D.holds[a.agent], p = D.pings[a.agent];
   if (h) return tr('hold_' + h.state) + (h.why && h.state !== 'intervened' ? ` \u2068${h.why}\u2069` : '');
@@ -221,7 +223,8 @@ function reason(a) {
   if (a.managedBy) return tr('a_managed');
   if (a.up) return a.lastActivity ? ago(a.lastActivity) : '';
   if (a.offByHuman) return tr('off_by_human', { at: String(a.offAt || '').slice(11, 16) });
-  return a.lastStop?.by ? tr('stopped_by', { by: a.lastStop.by, at: String(a.lastStop.at || '').slice(11, 16) }) : '';
+  const by = a.lastStop?.by, at = String(a.lastStop?.at || '').slice(11, 16);
+  return !by ? '' : by === 'human' ? tr('stopped_you', { at }) : by === 'auto-idle' ? tr('stopped_idle', { at }) : tr('stopped_by', { by: label(by), at });
 }
 
 // ── sidebar ──
@@ -503,7 +506,7 @@ function bulk(copy) {
   const fs = columns().filter(f => f.bulk), whos = names().filter(w => picked.has(w));
   let f = fs[0], from = names().find(w => !picked.has(w)) || names()[0], rows = [], v = null;
   const opts = (l, cur) => l.map(([x, w]) => `<option value="${he(x)}" ${x === cur ? 'selected' : ''}>${he(w)}</option>`).join('');
-  dialog(`<h2 id="dlg-h">${he(tr(copy ? 'copy_t' : 'bulk_t', { n: whos.length }))}</h2>
+  dialog(`<h2 id="dlg-h">${he(tr((copy ? 'copy_t' : 'bulk_t') + (whos.length === 1 ? '1' : ''), { n: whos.length }))}</h2>
     ${copy ? `<label class="row"><span>${he(tr('copy_from'))}</span><select class="in" id="b-from">${opts(names().map(w => [w, label(w)]), from)}</select></label>` : ''}
     <label class="row"><span>${he(tr('setting'))}</span><select class="in" id="b-key">${opts(fs.map(x => [x.key, fname(x)]), f.key)}</select></label>
     ${copy ? '' : `<div class="row"><span>${he(tr('new_value'))}</span><div id="b-ctl"></div></div>`}<div id="b-prev"></div><div class="err" role="alert"></div>${btns(tr('apply'), true)}`, d => {
@@ -521,7 +524,7 @@ function bulk(copy) {
     q('[data-no]').onclick = closeDlg;
     q('[data-yes]').onclick = async e => {
       const go = rows.filter(x => !x.same), send = JSON.parse(JSON.stringify(v)); e.target.disabled = true;
-      const r = await many(Object.fromEntries(go.map(x => [x.w, { [f.key]: send }])), Object.fromEntries(go.map(x => [x.w, { [f.key]: x.raw }])), tr('bulk_done', { what: fname(f), n: go.length }));
+      const r = await many(Object.fromEntries(go.map(x => [x.w, { [f.key]: send }])), Object.fromEntries(go.map(x => [x.w, { [f.key]: x.raw }])), tr(go.length === 1 ? 'bulk_done1' : 'bulk_done', { what: fname(f), n: go.length }));
       if (r.ok) { if (dlg) closeDlg(); draw(true); } else if (dlg) { show(); q('.err').textContent = r.line; }
     };
     draft();
@@ -557,8 +560,8 @@ function globalPage() {
 }
 function doctorPage() {
   if (!D.doctor) return `<div class="empty">${he(tr('doctor_running'))}</div>`;
-  return `<div class="pg">${(D.doctor.checks || []).map(c => `<div class="chk"><span class="m ${c.ok ? 'ok' : c.needed ? 'no' : ''}" role="img" aria-label="${he(tr(c.ok ? 'chk_ok' : c.needed ? 'chk_bad' : 'doctor_optional'))}">${c.ok ? '✓' : c.needed ? '✗' : '–'}</span><div>${he(c.check)}${!c.ok && !c.needed ? ` (${he(tr('doctor_optional'))})` : ''}</div>
-    ${c.detail ? `<div class="d"><bdi>${he(c.detail)}</bdi></div>` : ''}${!c.ok && c.fix ? `<div class="d">${he(tr('doctor_fix'))}: <code>${he(c.fix)}</code></div>` : ''}</div>`).join('') || `<div class="empty">${he(tr('failed'))}</div>`}</div>`;
+  return `<div class="pg">${(D.doctor.checks || []).map(c => `<div class="chk"><span class="m ${c.ok ? 'ok' : c.needed ? 'no' : ''}" role="img" aria-label="${he(tr(c.ok ? 'chk_ok' : c.needed ? 'chk_bad' : 'doctor_optional'))}">${c.ok ? '✓' : c.needed ? '✗' : '–'}</span><div>${mixed(c.check)}${!c.ok && !c.needed ? ` (${he(tr('doctor_optional'))})` : ''}</div>
+    ${c.detail ? `<div class="d">${mixed(c.detail)}</div>` : ''}${!c.ok && c.fix ? `<div class="d">${he(tr('doctor_fix'))}: ${mixed(c.fix)}</div>` : ''}</div>`).join('') || `<div class="empty">${he(tr('failed'))}</div>`}</div>`;
 }
 async function checkup() { D.doctor = null; draw(); D.doctor = await api('/api/doctor').catch(() => ({ checks: [] })); draw(true); }
 const resets = who => schema('agent').filter(f => f.resets && f.bulk && cell(who, f.key).set);
@@ -586,7 +589,7 @@ function draw(fresh) {
   put($('body'), { overview, compare, agent: agentPage, global: globalPage, doctor: doctorPage }[P.page](), fresh);
   const n = s?.agents.length || 0, up = (s?.agents || []).filter(x => x.up).length, held = Object.keys(D.holds).length, bad = (D.doctor?.checks || []).filter(c => c.needed && !c.ok).length;
   $('fl').textContent = D.err ? tr('read_failed', { why: D.err }) : { overview: () => [tr('n_open', { up, n }), held ? tr('n_waiting', { n: held }) : '', tr(sm.presence?.present ? 'you_here' : 'you_away')].filter(Boolean).join(' · '),
-    compare: () => (picked.size ? tr('n_picked', { n: picked.size }) : tr('compare_hint')), agent: () => tr('save_note'), global: () => tr('save_note'),
+    compare: () => (picked.size ? tr(picked.size === 1 ? 'n_picked1' : 'n_picked', { n: picked.size }) : tr('compare_hint')), agent: () => tr('save_note'), global: () => tr('save_note'),
     doctor: () => (!D.doctor ? '' : bad ? (bad === 1 ? tr('doctor_bad1') : tr('doctor_bad', { n: bad })) : tr('doctor_ok')) }[P.page]();
   const un = undo ? `<button class="b" data-undo>${he(tr('undo'))}</button>` : '';
   put($('fr'), `<span data-k="fr" style="display:contents">${{ compare: () => un + `<button class="b" data-copy ${picked.size ? '' : 'disabled'}>${he(tr('copy_b'))}</button><button class="b" data-bulk ${picked.size ? '' : 'disabled'}>${he(tr('bulk_b'))}</button>`,

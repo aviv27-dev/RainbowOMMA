@@ -251,7 +251,7 @@ def values(path=None, raw=None):
     for name, row in (raw.get("agents") or {}).items():
         vals = {}
         for f in AGENT_FIELDS:
-            got = row.get(f["key"]) if isinstance(row, dict) else None
+            got = _said(row, f["key"]) if isinstance(row, dict) else None
             dflt = f.get("default")
             if f["key"] == "restoreTabs" and got is None and row.get("stayUp"):
                 dflt = "lastJob"                         # a browser that stays up brings its tab back
@@ -266,6 +266,18 @@ def values(path=None, raw=None):
     return out
 
 
+def _indent(text):
+    """the file's own indentation, so that one changed value is one changed line"""
+    m = re.match(r"\s*\{[ \t]*\r?\n([ \t]+)\S", text)
+    return m.group(1) if m else 1
+
+
+def _said(row, key):
+    """what the row says; stayUp: false is another way to say nothing"""
+    got = row.get(key)
+    return None if key == "stayUp" and not got else got
+
+
 def write(mutate, path=None, check=None):
     """browsers.json changed by mutate(raw) under the cross-process lock; check(path) (browser-owner's registry()) runs on a
     private copy first. Anything raised leaves the file as it was."""
@@ -274,9 +286,10 @@ def write(mutate, path=None, check=None):
     fd = os.open(str(lockp), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        old = path.read_text(encoding="utf-8")
+        raw = json.loads(old)
         mutate(raw)
-        text = json.dumps(raw, ensure_ascii=False, indent=1) + "\n"
+        text = json.dumps(raw, ensure_ascii=False, indent=_indent(old)) + "\n"
         cfd, cpath = tempfile.mkstemp(prefix=f".{path.stem}.panel-check.", suffix=".json", dir=str(path.parent))
         try:
             with os.fdopen(cfd, "w", encoding="utf-8") as f:
@@ -350,7 +363,7 @@ def apply_many(changes, expect, path=None, check=None):
                 raise ValueError(f"{who}: not registered")
             if row.get("managedBy"):
                 raise ValueError(f"{who}: managed by another program")
-            before[who] = {key: row.get(key) for key in ch}
+            before[who] = {key: _said(row, key) for key in ch}
             for key in ch:
                 if before[who][key] != expect[who][key]:
                     raise Changed(f"{who}: {key}")
