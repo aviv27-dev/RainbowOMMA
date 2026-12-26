@@ -2,6 +2,7 @@
 """Install a reviewed copy alongside the report scanner in Git's hooks directory.
 Checks every outgoing commit, including intermediate commits later reverted.
 """
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -11,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+    return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, env=dict(os.environ, LC_ALL="C"))
 
 
 def check_updates(lines, scan):

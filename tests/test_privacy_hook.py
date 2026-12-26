@@ -15,8 +15,8 @@ class PrivacyHook(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.path = Path(home.name)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "RAINBOW_"))}
-        self.env.update(HOME=home.name, GIT_CONFIG_NOSYSTEM="1", USER="user", LOGNAME="user",
-                        BROWSER_OWNER_REGISTRY=str(self.path / "absent"))
+        self.env.update(HOME=home.name, GIT_CONFIG_NOSYSTEM="1", USER="user", LOGNAME="user")
+        self.env.pop("BROWSER_OWNER_REGISTRY", None)
         self.git("init", "-q")
         self.git("config", "user.name", "test")
         self.git("config", "user.email", "test@users.noreply.github.com")
@@ -57,6 +57,33 @@ class PrivacyHook(unittest.TestCase):
     def test_identity(self):
         self.git("config", "user.email", "synthetic-secret" + "@example.org")
         self.git("commit", "--allow-empty", "-qm", "change")
+        self.check_push(False)
+
+    def test_default_installed_registry(self):
+        (self.path / "bin").mkdir()
+        (self.path / "bin/browsers.json").write_text('{"agents":{"synthetic-secret":{}}}')
+        self.git("commit", "--allow-empty", "-qm", "synthetic-secret")
+        self.check_push(False)
+
+    def test_bad_registry(self):
+        self.git("commit", "--allow-empty", "-qm", "public")
+        source = self.path / "synthetic-secret"
+        self.env["BROWSER_OWNER_REGISTRY"] = str(source)
+        self.check_push(False)
+        for data in ("{", "{}", '{"agents":[]}'):
+            source.write_text(data)
+            self.check_push(False)
+
+    def test_bad_deny_list(self):
+        self.git("commit", "--allow-empty", "-qm", "public")
+        (self.path / ".rainbowomma").mkdir()
+        (self.path / ".rainbowomma/report-deny.txt").write_bytes(bytes([255]))
+        self.check_push(False)
+
+    def test_binary(self):
+        (self.path / "asset").write_bytes(bytes([0, 1, 2]))
+        self.git("add", "asset")
+        self.git("commit", "-qm", "asset")
         self.check_push(False)
 
     def test_local_file(self):
