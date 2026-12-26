@@ -4220,6 +4220,25 @@ check("broker: a client that stops reading (a 2 MiB result unread) holds up nobo
       b'"ok": true' in got_fast and time.time() - t_send < 2, (time.time() - t_send, got_fast[:60]))
 for x_ in (slow_a, slow_b, fast_a, fast_b):
     x_.close()
+class QuickClient(cbm.Client):
+    WRITE_TIMEOUT_S = 0.3
+idle_a, idle_b = _sk.socketpair(); full_a, full_b = _sk.socketpair(); full_a.setsockopt(_sk.SOL_SOCKET, _sk.SO_SNDBUF, 4096)
+idle_c, full_c, idle_got = QuickClient(idle_a), QuickClient(full_a), []
+idle_c.send({"id": 1}); idle_b.settimeout(5); idle_b.recv(4096)           # answered once: the write deadline is in force
+def idle_read():
+    try:
+        idle_got.append(idle_a.recv(4096))
+    except OSError as exc:
+        idle_got.append(exc)
+idle_t = threading.Thread(target=idle_read, daemon=True); idle_t.start()
+full_c.send({"data": "x" * (2 * 1024 * 1024)})
+idle_t.join(1.2); idle_quiet = list(idle_got)
+idle_b.sendall(b"still here"); idle_t.join(5)
+check("broker: a client that sends nothing for longer than the write deadline stays connected, and is heard when it speaks",
+      idle_quiet == [] and idle_got == [b"still here"] and idle_c.open, (idle_quiet, idle_got))
+check("broker: a client that reads nothing until the write deadline is dropped", not full_c.open)
+for x_ in (idle_a, idle_b, full_a, full_b):
+    x_.close()
 tk_home = tmp / "token-home"
 cbm.folder(tk_home, "alpha").mkdir(parents=True); cbm.token_path(tk_home, "alpha").write_text("")
 tk1 = cbm.ensure_token(tk_home, "alpha"); tk2 = cbm.ensure_token(tk_home, "alpha")

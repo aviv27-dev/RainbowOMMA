@@ -120,6 +120,8 @@ class Client:
 
     def __init__(self, sock):
         self.sock, self.lock, self.open = sock, threading.Lock(), True
+        # the kernel's own deadline, for writes only: settimeout() is the whole socket's, so it also dropped a client that sent nothing
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", int(self.WRITE_TIMEOUT_S), int(self.WRITE_TIMEOUT_S % 1 * 1e6)))
         self.local = False                                         # one of RainbowOMMA's own tools, on the unix socket
         self.root, self.ready = None, threading.Event()            # its browser session (None: Chrome gave none, shared)
         self.q, self.queued, self.cv = collections.deque(), 0, threading.Condition()
@@ -165,7 +167,6 @@ class Client:
                 self.queued -= len(frame)
             try:
                 with self.lock:
-                    self.sock.settimeout(self.WRITE_TIMEOUT_S)
                     self.sock.sendall(frame)
             except OSError:
                 with self.cv:
