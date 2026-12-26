@@ -466,9 +466,7 @@ focus, and how a theme is installed through the DevTools pipe on Chrome 137+.
 
 ## Roadmap
 
-- Verify the draft adapters (Windsurf, Amp, OpenClaw) and add Kiro and Augment
-- A human-activity gate that waits while you're typing
-- Per-agent tab claims, an auth/login lease, and a separate Chrome channel per agent
+[Development priorities, issue owners and release checks](ROADMAP.md) · [עברית](docs/ROADMAP.he.md)
 
 ## Contributing and security
 
