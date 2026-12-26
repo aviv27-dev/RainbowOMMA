@@ -35,6 +35,7 @@ upgrade prints those in full.
 - Pipe mode with Playwright: a refusal while the agent waited for you, or `bringToFront` while you were at the Mac, ended
   its process. The agent now reads why it must wait instead of "Execution context was destroyed", and the same page works
   again once you continue.
+- Pipe mode: a client that sent nothing for 30 seconds lost its connection. Only a client that stops reading is dropped now.
 
 ### Changed
 - The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.
