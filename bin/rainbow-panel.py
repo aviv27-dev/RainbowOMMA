@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import signal
+import socketserver
 import subprocess
 import sys
 import threading
@@ -363,6 +364,12 @@ class H(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):                        # http.server also asks DNS for this Mac's name, which can take half a minute
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def old_windows(rows):
     """the pids of panel windows left from before (their server is gone, or is being replaced): rows of `ps -axo pid=,command=`"""
     mark = f"osascript -l JavaScript {HERE / 'rainbow-panel.js'} "
@@ -391,7 +398,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     global DEMO
     DEMO = a.demo
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
+    srv = Server(("127.0.0.1", a.port), H)
     url = f"http://127.0.0.1:{a.port}/#{KEY}"
     win = open_window(url) if a.window else None
     print(json.dumps({"url": url, "title": t("panel.title")}, ensure_ascii=False), flush=True)
