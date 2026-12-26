@@ -4429,6 +4429,19 @@ check("keepWarm: only an open page on that very origin, and not one on a path to
       kwm.tab_for(kw_skip, kw_t) == "ok" and kwm.tab_for(kw1, kw_t) == "f" and kwm.tab_for(kw_skip, kw_t[:4]) is None and kwm.tab_for(kw1, kw_t[-1:]) is None)
 check("keepWarm: the page's code is fixed; a row's texts enter it as data only",
       kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}).startswith(kwm.CODE + "({") and '\\"});alert(1)//\\u2028"' in kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}))
+kw_node = shutil.which("node")
+if kw_node:                                   # the code itself, with a made-up page and answer
+    def kw_js(url, status=200, text="home", **rule):
+        page_ = {"origin": kw1["origin"], "pathname": "/home"}
+        js = (f"globalThis.location={json.dumps(page_)};globalThis.fetch=async()=>({{url:{json.dumps(url)},status:{status},ok:{json.dumps(status < 400)},headers:new Headers(),"
+              f"arrayBuffer:async()=>new TextEncoder().encode({json.dumps(text)}).buffer}});"
+              + kwm.expression({**kw1, "signedOut": [], "signedIn": None, "skipWhenPath": [], "idleEvents": False, **rule}) + ".then(x=>console.log(x.result))")
+        return _real_run([kw_node, "-e", js], capture_output=True, text=True, timeout=30).stdout.strip()
+    kw_at = kw1["origin"] + "/home"
+    kw_said = [kw_js(kw_at, signedOut=["/login"]), kw_js("", signedOut=["/login"]), kw_js("", signedOut=["/login"], signedIn="home"), kw_js("", signedIn="Sign out"),
+               kw_js(kw1["origin"] + "/login", signedOut=["/login"]), kw_js(kw_at), kw_js("", status=500, signedOut=["/login"])]
+    check("keep-warm: an answer without its address is no proof of being signed in, unless signedIn's text is in it",
+          kw_said == ["ok", "unknown", "ok", "signed-out", "signed-out", "unknown", "error"], kw_said)
 check("keep-warm: the browser itself stops a redirect to another origin (same-origin fetch: that site gets no request)",
       kwm.CODE.count("fetch(") == 1 and 'fetch(r.url, {method: "GET", mode: "same-origin", credentials: "same-origin"' in kwm.CODE)
 

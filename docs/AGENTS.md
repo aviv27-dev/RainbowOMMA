@@ -117,7 +117,8 @@ because the agent's own script is refused too. List such sites in the agent's ro
 While the agent waits, the broker itself asks for `url` (a GET, with the tab's cookies) from a tab already open on that
 exact host; choose a page that a GET changes nothing on. The first time is one interval after the wait began. All but
 `match` and `url` can be left out. `signedOut` (part of the final address) and `signedIn` (part of the page) tell whether
-it is still signed in; without them the answer is `unknown`. After `signed-out` it stops until the next wait. A tab on a
+it is still signed in; without them the answer is `unknown`. `signedIn` is the stronger proof: some sites' answers come
+without an address. After `signed-out` it stops until the next wait. A tab on a
 `skipWhenPath` is left alone. `idleEvents` also sends the page a mouse move and a scroll; a page can tell they aren't real.
 `browser-owner holds` shows the last result for each site.
 
