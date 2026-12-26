@@ -11,20 +11,32 @@ and one paused in a debugger all answer; a miss while the tab is on its way to a
 """
 from __future__ import annotations
 
+import re
 import socket
 import time
+from urllib.parse import urlsplit
 
-from rainbow_tabs import host, load_state, save_state
+from rainbow_tabs import load_state, save_state
 
 ANSWER_S = 3.0
 EVERY_S = 300.0          # cdp-broker's rounds (pipe mode); in port mode the scheduled jobs make them, less often
-GAP_S = 60.0             # two looks closer than this are one round
+GAP_S = 60.0             # two misses of one tab closer than this are one
 STALE_S = 45 * 60.0      # a round this old says nothing about now
 SKIP = ("devtools://", "chrome-extension://")
 
 
 def path(shared, agent):
     return shared / "state" / f"tab-health-{agent}.json"
+
+
+def site(url):
+    """the host of a web page's address, or "" — never another part of the address: this is kept in a file and shown"""
+    try:
+        u = urlsplit(url)
+        name = (u.hostname or "") if u.scheme in ("http", "https") else ""
+    except ValueError:
+        return ""
+    return name if re.fullmatch(r"[a-z0-9._:-]{1,253}", name) else ""
 
 
 def ask(cdp, seconds=ANSWER_S):
@@ -59,25 +71,24 @@ def ask(cdp, seconds=ANSWER_S):
         elif m.get("id") in waiting:
             state[waiting.pop(m["id"])] = "ok"              # an error is an answer too
     url = {x["targetId"]: str(x.get("url", "")) for x in pages}
-    return [{"id": tid, "site": host(url[tid]), "state": state.get(sid, "silent")} for sid, tid in by_session.items()]
+    return [{"id": tid, "site": site(url[tid]), "state": state.get(sid, "silent")} for sid, tid in by_session.items()]
 
 
 def note(prev, seen, roots, now):
     """the record after this round: prev (the last record) + what this round saw"""
     age = now - float(prev.get("at") or 0)
     old = {x["id"]: x for x in prev.get("tabs", [])} if prev.get("roots") == roots and 0 <= age < STALE_S else {}
-    if old and age < GAP_S:                                 # the same round again: its misses don't add up
-        at, add = prev["at"], 0
-    else:
-        at, add = now, 1
     tabs = []
     for x in seen:
         if x["state"] not in ("crashed", "silent"):
             continue
         was = old.get(x["id"], {})
-        same = was.get("state") == x["state"]
-        tabs.append({**x, "since": was["since"] if same else now, "misses": was["misses"] + add if same else 1})
-    return {"at": at, "roots": roots, "pages": len(seen), "tabs": tabs}
+        if was.get("state") != x["state"]:
+            tabs.append({**x, "since": now, "misses": 1, "missAt": now})
+        else:                                               # each tab has its own clock: misses closer than GAP_S are one
+            more = now - was["missAt"] >= GAP_S
+            tabs.append({**x, "since": was["since"], "misses": was["misses"] + more, "missAt": now if more else was["missAt"]})
+    return {"at": now, "roots": roots, "pages": len(seen), "tabs": tabs}
 
 
 def check(cdp, shared, agent, roots, now=None):

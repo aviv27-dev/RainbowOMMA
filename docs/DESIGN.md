@@ -371,7 +371,8 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   for its first byte and one paused in a debugger answer, and a discarded one isn't reloaded. Silent counts after two
   rounds in a row, at least a minute and at most 45 minutes apart, for the same tab of the same browser process. The
   broker makes the rounds in pipe mode (as a local client of its own); `heal` and `tabs --scheduled` where nobody did in
-  the last 10 minutes. `list` gives counts only, `status AGENT` the sites too.
+  the last 10 minutes. `list` gives counts only; `status AGENT` adds the sites
+  for the human and the agent itself. Only the host of an http(s) address is ever stored.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.
 
