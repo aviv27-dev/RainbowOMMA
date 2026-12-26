@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Run the test suite (fakes only — no real browser or app)
         run: python3 tests/test_rainbowomma.py
+      - name: Privacy checks in disposable Git repositories
+        run: python3 tests/test_privacy_hook.py
       - name: Panel and menu bar (a temporary home and registry)
         run: python3 tests/test_panel.py
       - name: Shell syntax
@@ -31,6 +33,8 @@ jobs:
           persist-credentials: false
       - name: Run the test suite on Linux (fakes only)
         run: python3 tests/test_rainbowomma.py
+      - name: Privacy checks in disposable Git repositories
+        run: python3 tests/test_privacy_hook.py
       - name: Panel and menu bar on Linux
         run: python3 tests/test_panel.py
       - name: Hermes plugin — vendored copies match bin/, and its own tests
