@@ -1,0 +1,70 @@
+"""Exercise the pre-push hook against a disposable local repository without a remote."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PrivacyHook(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.path = Path(home.name)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "RAINBOW_"))}
+        self.env.update(HOME=home.name, GIT_CONFIG_NOSYSTEM="1", USER="user", LOGNAME="user",
+                        BROWSER_OWNER_REGISTRY=str(self.path / "absent"))
+        self.git("init", "-q")
+        self.git("config", "user.name", "test")
+        self.git("config", "user.email", "test@users.noreply.github.com")
+        self.git("commit", "--allow-empty", "-qm", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        hooks = self.path / ".git/hooks"
+        hooks.mkdir(exist_ok=True)
+        self.hook = hooks / "pre-push"
+        shutil.copy(ROOT / "tools/privacy-pre-push.py", self.hook)
+        shutil.copy(ROOT / "bin/rainbowomma-report.py", hooks)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.path, env=self.env).decode().strip()
+
+    def check_push(self, allowed):
+        tip = self.git("rev-parse", "HEAD")
+        line = f"refs/heads/test {tip} refs/heads/test {'0' * len(tip)}\n"
+        result = subprocess.run([self.hook], input=line, capture_output=True, text=True, cwd=self.path, env=self.env)
+        self.assertEqual(result.returncode, 0 if allowed else 1, result.stderr)
+        self.assertNotIn("synthetic-secret", result.stderr)
+
+    def test_history(self):
+        note = self.path / "note"
+        note.write_text("alpha")
+        self.git("add", "note")
+        self.git("commit", "-qm", "public")
+        self.check_push(True)
+        note.write_text("/Users/" + "synthetic-secret/data")
+        self.git("commit", "-qam", "first")
+        note.write_text("alpha")
+        self.git("commit", "-qam", "second")
+        self.check_push(False)
+
+    def test_message(self):
+        self.git("commit", "--allow-empty", "-qm", "Claude-" + "Session: synthetic-secret")
+        self.check_push(False)
+
+    def test_identity(self):
+        self.git("config", "user.email", "synthetic-secret" + "@example.org")
+        self.git("commit", "--allow-empty", "-qm", "change")
+        self.check_push(False)
+
+    def test_local_file(self):
+        (self.path / "browsers.json").write_text("{}")
+        self.git("add", "browsers.json")
+        self.git("commit", "-qm", "settings")
+        self.check_push(False)
+
+
+if __name__ == "__main__":
+    unittest.main()

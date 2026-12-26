@@ -3052,6 +3052,11 @@ check("panel: every word the window shows is in the catalog, in both languages; 
       sorted(_whole - set(_tx.get("en", {}))))
 # ── rainbowomma-report: nothing leaves the Mac before the privacy scan and the template check ──
 rp = load("rainbowomma-report.py")
+privacy_samples = ["https://claude.ai/" + "code/session_example", "Claude-" + "Session: reference",
+                   "https://chatgpt.com/" + "c/synthetic", "/devtools/browser/" + "x" * 24,
+                   "Bearer " + "x" * 20, "https://test-box." + "local/", "person" + "@anthropic.com"]
+check("report: refuse session references, browser tokens, auth headers, hosts and non-bot mail",
+      all(rp.scan(sample, terms=[], deny=[]) for sample in privacy_samples))
 NOREG = tmp / "no-such-registry.json"
 rp.REGISTRY = NOREG
 leaky = "\n".join(["mail me: someone@example.org", "see /Users/someone/bin/browsers.json", "ssh 192.168.1.20", "tailnet " + ".".join(("100", "101", "2", "3")),
@@ -3086,7 +3091,7 @@ check("report: a body without the template's headings (or out of order) is refus
       and rp.template_gaps("feature", good_body.replace("**The problem on a shared Mac**\nx\n\n", "") + "**The problem on a shared Mac**\n")
       == ["What you'd like RainbowOMMA to do", "Agent framework, if it's about one"])
 gb = tmp / "good-body.md"; gb.write_text(good_body); bb = tmp / "bad-body.md"; bb.write_text(good_body + "\nfrom /Users/someone\n")
-fake_gh_dir = tmp / "fake-gh"; fake_gh_dir.mkdir(); (fake_gh_dir / "gh").write_text(f"#!/bin/sh\necho \"$@\" >> {tmp / 'gh-calls.txt'}\necho https://github.com/x/y/issues/1\n")
+fake_gh_dir = tmp / "fake-gh"; fake_gh_dir.mkdir(); (fake_gh_dir / "gh").write_text(f"#!/bin/sh\necho \"$@\" >> {tmp / 'gh-calls.txt'}\ncat > {tmp / 'gh-body.txt'}\necho https://github.com/x/y/issues/1\n")
 (fake_gh_dir / "gh").chmod(0o755)
 renv = dict(os.environ, PATH=f"{fake_gh_dir}:{os.environ['PATH']}", RAINBOW_HOME=str(tmp / "report-home"), BROWSER_OWNER_REGISTRY=str(NOREG),
             USER="nobodyhere", LOGNAME="nobodyhere")
@@ -3102,7 +3107,8 @@ check("report: a finding in the body or the title → refused (exit 2) and gh is
       and r_dry.returncode == 0 and json.loads(r_dry.stdout)["status"] == "would-send" and not calls_before, (r_bad.stdout, r_tl.stdout, r_dry.stdout))
 check("report: a clean report goes to gh issue create on the repository, with the template's label",
       r_send.returncode == 0 and json.loads(r_send.stdout)["status"] == "sent"
-      and gh_calls.strip() == f"issue create -R aviv27-dev/RainbowOMMA --title Colors for agents --body-file {gb} --label enhancement", (r_send.stdout, gh_calls))
+      and gh_calls.strip() == "issue create -R aviv27-dev/RainbowOMMA --title Colors for agents --body-file - --label enhancement"
+      and (tmp / "gh-body.txt").read_text() == good_body, (r_send.stdout, gh_calls))
 
 # ── --help: one shape for every tool, and it never acts (#58) ──
 rh = load("rainbow_help.py")

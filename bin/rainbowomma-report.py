@@ -45,12 +45,17 @@ TEMPLATES = {
 }
 
 BUILTIN = [
-    ("e-mail address", r"[A-Za-z0-9._%+-]+@(?!(?:users\.noreply\.github\.com|noreply\.github\.com|anthropic\.com)\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
-    ("home path", r"/(?:Users|home)/(?!you\b|x\b|user\b|me\b|Shared\b)[A-Za-z0-9._-]+"),
+    ("e-mail address", r"(?<![\w.%+-])(?!(?:noreply@anthropic\.com|noreply@github\.com)(?![.\w-]))[A-Za-z0-9._%+-]+@(?!(?:users\.noreply\.github\.com|noreply\.github\.com)(?![.\w-]))[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    ("home path", r"/(?:Users|home)/(?!you\b|x\b|user\b|me\b|Shared\b)[\w.-]+"),
     ("private IP address", r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b"),
     ("Tailscale address", r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
     ("Tailscale name", r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net\b"),
     ("API key or token", r"\b(?:sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b"),
+    ("session link", r"(?i)\b(?:claude\.ai/(?:code|chat)/|chatgpt\.com/(?:c|codex/tasks)/)[\w-]+"),
+    ("session trailer", r"(?i)^\s*(?:Claude|Codex)-Session\s*:"),
+    ("browser endpoint", r"(?i)/devtools/browser/[\w-]{20,}"),
+    ("authorization header", r"(?i)\b(?:Bearer|Basic)\s+[a-zA-Z0-9._~+/=-]{16,}"),
+    ("local hostname", r"(?i)(?:^|[\s/@])(?:[\w-]+\.)+local(?=[:/\s]|$)"),
     ("phone number", r"(?<![\w.])\+?\d{1,3}[ -]?\(?\d{2,3}\)?[ -]?\d{3}[ -]?\d{4}(?![\w.])"),
 ]
 
@@ -126,9 +131,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.kind == "scan":
+        if not a.files:
+            print(json.dumps({"status": "failed", "why": "supply a draft file"}))
+            return 1
         hits = []
-        for f in a.files:
-            hits += scan(Path(f).read_text(encoding="utf-8"), where=f)
+        for index, f in enumerate(a.files, 1):
+            try:
+                hits += scan(Path(f).read_text(encoding="utf-8"), where=f"draft {index}")
+            except (OSError, UnicodeError):
+                print(json.dumps({"status": "failed", "why": "cannot read draft as UTF-8"}))
+                return 1
         print(json.dumps({"status": "clean" if not hits else "findings", "findings": [f"{w}:{n}: {k}" for w, n, k in hits]}, ensure_ascii=False))
         return 0 if not hits else 2
 
@@ -137,8 +149,8 @@ def main(argv=None):
         return 1
     try:
         body = Path(a.body_file).read_text(encoding="utf-8")
-    except OSError as exc:
-        print(json.dumps({"status": "failed", "why": f"body: {exc}"[:200]}))
+    except (OSError, UnicodeError):
+        print(json.dumps({"status": "failed", "why": "cannot read body as UTF-8"}))
         return 1
     hits = scan(a.title, where="title") + scan(body)
     gaps = template_gaps(a.kind, body)
@@ -153,7 +165,9 @@ def main(argv=None):
     if not shutil.which("gh"):
         print(json.dumps({"status": "failed", "why": "gh is not installed (brew install gh, then gh auth login)"}))
         return 1
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    # Send exactly what was checked even if a draft editor saves the file again.
+    cmd[cmd.index("--body-file") + 1] = "-"
+    r = subprocess.run(cmd, input=body, capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         print(json.dumps({"status": "failed", "why": (r.stderr or r.stdout).strip()[-300:]}, ensure_ascii=False))
         return 1
