@@ -412,14 +412,27 @@ def profile_users(a, rows):
     return [pid for pid, _, cmd in rows if CHROME_ANY.search(cmd) and " --type=" not in cmd and a["dir_re"].search(cmd) and not a["port_re"].search(cmd)]
 
 
-CDP_FLAG = re.compile(r"(?:^|\s)--remote-debugging-(?:port=\d+|pipe)(?:\s|$)")
+CDP_PORT = re.compile(r"(?:^|\s)--remote-debugging-port=(\d+)(?:\s|$)")
+CDP_PIPE = re.compile(r"(?:^|\s)--remote-debugging-pipe(?:\s|$)")
 
 
-def old_mode(a, rows):
+def old_mode(a, rows, st=None):
     """this agent's own browser, still open the way its row said before: on a port after a move to pipe (or back), or on
-    another port. Its profile and a control flag are both on it; a Chrome without the flag was opened by a person"""
-    users = set(profile_users(a, rows))
-    return [pid for pid, _, cmd in rows if pid in users and CDP_FLAG.search(cmd)]
+    another port. The agent's profile alone doesn't make it ours — something of ours must be on it too: the row's own port,
+    this agent's broker above it, or the port or window name browser-owner gave it. Anything else on the profile was
+    opened by someone else and is never closed"""
+    cmds = {pid: cmd for pid, _, cmd in rows}
+    parent = {pid: ppid for pid, ppid, _ in rows}
+    was = (load(a) if st is None else st).get("lastStart") or {}
+    broker = re.compile(r"/cdp-broker\.py\s+" + re.escape(a["name"]) + r"(?:\s|$)")
+    out = []
+    for pid in profile_users(a, rows):
+        port = CDP_PORT.search(cmds[pid])
+        if port and (int(port[1]) in (a["port"], was.get("port")) or f" --window-name={a['label']}-CDP" in cmds[pid]):
+            out.append(pid)
+        elif CDP_PIPE.search(cmds[pid]) and broker.search(cmds.get(parent[pid], "")):
+            out.append(pid)
+    return out
 
 
 def listener(a):
@@ -464,16 +477,29 @@ def alive(pid):
         return False
 
 
-def terminate_tree(tree, grace=8.0):
+KILL_GRACE = 8.0
+
+
+def same_now(tree, rows):
+    """the processes of the tree that are still what they were in rows: a number whose command line changed, or that is
+    gone, is not one of them any more (macOS gives numbers out again)"""
+    was = {pid: cmd for pid, _, cmd in rows}
+    return [pid for pid, _, cmd in processes() if pid in tree and was.get(pid) == cmd]
+
+
+def terminate_tree(tree, rows, grace=None):
+    """TERM, and KILL for what is left → the ones that needed KILL. rows: the process table the tree was read from; who
+    each one is gets asked again right before either signal"""
+    tree = same_now(tree, rows)
     for pid in sorted(tree, reverse=True):
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
-    deadline = time.time() + grace
+    deadline = time.time() + (KILL_GRACE if grace is None else grace)
     while time.time() < deadline and any(alive(p) for p in tree):
         time.sleep(0.25)
-    left = [p for p in tree if alive(p)]
+    left = same_now(tree, rows) if any(alive(p) for p in tree) else []
     for pid in left:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -1391,7 +1417,7 @@ def view(a, st=None, rows=None):
     running = running_version(a) if status == "up" else None
     installed = installed_version(a) if status == "up" else None
     return {"agent": a["name"], "label": a["label"], "color": a["color"], "port": a["port"], "status": status, "up": status == "up",
-            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "oldMode": old_mode(a, rows), "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
+            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "oldMode": old_mode(a, rows, st), "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
             "idleMinutes": a.get("idleMinutes"), "idleSince": st.get("idleSince"),
             "offAt": st.get("offAt"), "lastExitType": last_exit_type(a), "lastStart": st.get("lastStart"),
             "lastStop": st.get("lastStop"), "managedBy": a.get("managedBy"),
@@ -1457,11 +1483,14 @@ def do_start(a, by):
     ok = rc == 0 and healthy(a, timeout=5)
     focus = ("front" if do_front(a)[0] == 0 else "unknown") if ok and away else give_focus_back(a, before) if ok and by != "human" else "human"
     tidied = tidy_tabs(a, "start") if ok and by != "human" else None    # the human opened it to look: nothing closes under them
-    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
+    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "port": a.get("port"), "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
                        **({"bookmarks": marks.get("status")} if marks else {})}
     save(a, st)
     log(a, f"start by {by}: {'ok' if ok else 'FAILED'} {text[:200]}")
     return (0 if ok else 1), {"status": "started" if ok else "failed", "detail": text[:200], **({"tidy": tidied} if tidied else {})}
+
+
+STOP_CHECK_S = 3.0
 
 
 def do_stop(a, by, allow_reopen=False):
@@ -1471,17 +1500,30 @@ def do_stop(a, by, allow_reopen=False):
         rainbow_hold.resume(a["name"])
     rows = processes()
     roots, tree = tree_of(a, rows)
-    old = old_mode(a, rows)                   # opened before its row changed (port to pipe, another port): still its browser
-    tree = set(tree) | descendants(old, rows)
     st = load(a)
+    old = old_mode(a, rows, st)               # opened before its row changed (port to pipe, another port): still its browser
+    tree = set(tree) | descendants(old, rows)
     st.update({"offByHuman": not allow_reopen, "offAt": None if allow_reopen else now_iso(),
                "lastStop": {"at": now_iso(), "by": by, "pids": len(tree), **({"allowReopen": True} if allow_reopen else {})}})
     save(a, st)
-    left = terminate_tree(tree) if tree else []
+    left = terminate_tree(tree, rows) if tree else []
     log(a, f"stop by {by}: {len(tree)} processes, {len(left)} needed KILL" + (f", {len(old)} opened in its previous mode" if old else ""))
-    person = [p for p in profile_users(a, rows) if p not in tree]        # not ours to close, and not "stopped" either
-    if person:
-        return 1, {"status": "profile-busy", "why": t("bo.stop_busy", label=a["label"], pids=person), "processes": len(tree), "killed": len(left)}
+    res = {"processes": len(tree), "killed": len(left)}
+    deadline = time.time() + STOP_CHECK_S
+    while True:                               # "stopped" only when a new look says so; a killed process takes a moment to go
+        try:
+            now = processes()
+            running = sorted(set(same_now(tree, rows)) | set(tree_of(a, now)[0]) | set(old_mode(a, now, st)))
+        except (OSError, subprocess.SubprocessError) as exc:
+            return 1, {"status": "failed", "why": t("bo.stop_unknown", label=a["label"], err=type(exc).__name__), **res}
+        if not running or time.time() >= deadline:
+            break
+        time.sleep(0.25)
+    if running:
+        return 1, {"status": "failed", "why": t("bo.stop_running", label=a["label"], pids=running), **res}
+    other = profile_users(a, now)             # not ours to close, and not "stopped" either
+    if other:
+        return 1, {"status": "profile-busy", "why": t("bo.stop_busy", label=a["label"], pids=other), **res}
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left)}
 
 
@@ -1518,7 +1560,7 @@ def do_idle_stop(a, by):
     tidied = tidy_tabs(a, "idle-stop") if jobs is not None else None    # its CDP answered: tidy too
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "idle": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"idle-stop by {by}: {len(tree)} processes, {len(left)} needed KILL")
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left), "idle": True,
                **({"jobTabs": jobs} if jobs and jobs.get("closed") else {}), **({"tidy": tidied} if tidied else {})}
@@ -1550,7 +1592,7 @@ def do_finish(a, by):
     st = load(a)
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "finish": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"finish by {by}: the session is over — browser closed ({len(tree)} processes, {len(left)} needed KILL)")
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left)}
 
@@ -1608,7 +1650,7 @@ def do_update(a, by):
     _, tree = tree_of(a, rows)
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "update": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"update by {by}: {v['version']} → {v['installedVersion']} ({len(tree)} processes, {len(left)} needed KILL)")
     code, res = do_start(a, a["name"])          # back as the agent itself: in the background, focus given back, nothing of the human's changed
     after = running_version(a, timeout=5) if code == 0 else None
@@ -1763,11 +1805,12 @@ def do_recover(a, by):
         if healthy(a, timeout=5):
             return 0, {"status": "healthy", "why": t("bo.healthy_last")}
     if tree:
-        roots2, tree2 = tree_of(a, processes())
+        rows = processes()
+        roots2, tree2 = tree_of(a, rows)
         if roots2 != roots:
             return 1, {"status": "failed", "why": t("bo.tree_changed", before=roots, after=roots2)}
         tree = tree2
-    left = terminate_tree(tree) if tree else []
+    left = terminate_tree(tree, rows) if tree else []
     if tree:
         log(a, f"recover by {by}: closed a hung browser ({len(tree)} processes, {len(left)} KILL)")
         time.sleep(1)

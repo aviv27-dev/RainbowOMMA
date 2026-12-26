@@ -47,7 +47,9 @@ upgrade prints those in full.
   its process. The agent now reads why it must wait instead of "Execution context was destroyed", and the same page works
   again once you continue.
 - `browser-owner stop` answered "stopped" and left the browser open when its row had changed since it opened (port to pipe,
-  back, or another port). It closes that browser now. While a Chrome opened by hand has the profile, it answers `profile-busy`.
+  back, or another port). It closes that browser now. It says `stopped` only after a new look at the running processes:
+  `failed` when the browser is still there, `profile-busy` while a Chrome that isn't browser-owner's has the profile.
+- Closing an agent's browser asks who each process is again right before every signal, also before a forced one.
 - Pipe mode: a client that sent nothing for 30 seconds lost its connection. Only a client that stops reading is dropped now.
 
 ### Changed

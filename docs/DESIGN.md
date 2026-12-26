@@ -48,7 +48,8 @@
 - **Identity.** An agent's browser = a root Chrome process with BOTH `--remote-debugging-port=<its port>` and
   `--user-data-dir=<its profile>` as whole argument values (`=92220` or `…-personal` are not it). Kills reach only that
   root and its descendants, re-validated right before the signal. One exception: the human's `stop` also closes a Chrome
-  on this profile with a control flag from before its row changed (a port instead of the pipe, the reverse, another port).
+  on this profile from before its row changed, when something of ours is on it too: the row's own port, this agent's broker
+  as its parent, or the port or window name browser-owner gave it. `stopped` means a new process table no longer has it.
 - **Status words.** `up` (its own root answers) · `blocked` (the port answers, not from its root — the listener is named
   via lsof) · `profile-busy` (its profile is open in a Chrome without its port) · `hung` · `down`.
 - **"The human closed it."** `stop --by human` remembers `offByHuman`; agent/keepalive starts are `refused` until the
