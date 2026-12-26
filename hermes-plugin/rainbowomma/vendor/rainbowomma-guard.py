@@ -78,7 +78,7 @@ WRAPPERS = {"sudo": {"-u", "-g", "-h", "-p", "-c", "-r", "-t", "-d"}, "env": {"-
             "caffeinate": {"-w", "-t"}, "arch": set(), "builtin": set(), "doas": {"-u"}, "setsid": set(), "stdbuf": set(),
             "ionice": {"-c", "-n"}, "taskpolicy": {"-c", "-d", "-g", "-t", "-l"}, "chronic": set(), "unbuffer": set(),
             "timeout": {"-s", "-k", "--signal", "--kill-after"}, "gtimeout": {"-s", "-k"}, "flock": {"-w", "-e", "-s", "-x", "-n", "-o"},
-            "watch": {"-n", "-d"}, "script": {"-t", "-T"}, "busybox": set()}
+            "watch": {"-n", "-d"}, "script": {"-t", "-T"}, "busybox": set(), "spawn": set(), "system": set()}
 TAKES_FIRST = {"timeout": 1, "gtimeout": 1, "flock": 1, "script": 1}       # wrapper WORD command …: the word isn't the command
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 OWNER_TOOLS = {"browser-owner", "browser-owner.py", "office-owner", "agent-office", "agent-office.py", "proc-owner", "proc-owner.py",
@@ -94,7 +94,11 @@ HUMAN_ONLY = {("screen-owner", "takeover"), ("screen-owner", "handback"), ("rain
 INLINE = {"python": "-c", "perl": "-e", "ruby": "-e", "node": "-e", "osascript": None, "php": "-r", "bun": "-e", "deno": "eval"}
 INLINE_KILL = re.compile(r"\b(os\.kill|killpg|pkill|killall|process\.kill|\bkill\s*\(|signal\.sig(kill|term))")
 # inline code that starts programs: not a kill by itself — refused with a kill in it; what it starts is judged as a command
-INLINE_SPAWN = re.compile(r"\b(os\.system|subprocess)\b")
+INLINE_SPAWN = re.compile(r"\b(os\.(system|popen|exec\w+|spawn\w+|posix_spawn\w*)|subprocess|pty|from\s+os\s+import)\b")
+# a call that starts a program
+SPAWN_CALL = re.compile(r"\b(?:subprocess\.\w+|popen|(?:posix_)?spawn\w*|system|exec\w*|check_output|check_call|passthru|shell_exec|proc_open|fork)\b\s*")
+BACKTICKS = re.compile(r"`([^`]+)`")
+MULTIPLEXERS = {"tmux", "screen", "zellij"}
 INLINE_SPAWN_KILL = re.compile(r"\bkill\b|\.terminate\s*\(|\.send_signal\s*\(")
 INLINE_HIDDEN = re.compile(r"b64decode|b32decode|b16decode|fromhex|unhexlify|rot.?13|\bchr\s*\(|\[::-1\]|\b(?:exec|eval)\s*\(")
 CODE_TOKEN = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"|([\[(])|([\])])", re.S)
@@ -129,15 +133,19 @@ def _unquoted(line, pos):
     return q is None
 
 
-def _drop_heredocs(text):
-    """a heredoc's body is data written to a file or a pipe — unless a shell or an interpreter reads it: then it runs"""
-    out, end, keep = [], None, False
+def _drop_heredocs(text, code=None):
+    """a heredoc's body is data written to a file or a pipe — unless a shell or an interpreter reads it: then it runs.
+    code: gets [interpreter, body] for each that an interpreter reads"""
+    out, end, keep, body = [], None, False, None
     for line in text.split("\n"):
         if end is not None:
             if line.strip() == end:
                 end = None
-            elif keep:
-                out.append(line)
+            else:
+                if keep:
+                    out.append(line)
+                if body is not None:
+                    body[1] += line + "\n"
             continue
         out.append(line)
         m = next((m for m in HEREDOC.finditer(line) if _unquoted(line, m.start())), None)
@@ -146,6 +154,10 @@ def _drop_heredocs(text):
             words = re.split(r"[;&|(]", line[:m.start()])[-1].split()
             first = next((os.path.basename(w) for w in words if not ASSIGN.match(w) and os.path.basename(w) not in WRAPPERS), "")
             keep = first in SHELLS or first.startswith(("python", "perl", "ruby", "node", "osascript", "php"))
+            lang, body = re.sub(r"[\d.]+$", "", first), None
+            if code is not None and (lang in INLINE and lang != "osascript" or lang == "expect"):
+                body = [lang, ""]
+                code.append(body)
     return "\n".join(out)
 
 
@@ -160,8 +172,9 @@ def _tokens(text):
 
 def _simple_commands(text, depth=0):
     """every simple command in a shell line → [(name, args)], looking inside $( ), backticks, sh -c and eval"""
-    text = _drop_heredocs(text).replace("\\\n", " ").replace("\n", " ; ")
-    out, cur = [], []
+    read = []
+    text = _drop_heredocs(text, read).replace("\\\n", " ").replace("\n", " ; ")
+    out, cur = [c for lang, code in read for c in (_expect(code, depth) if lang == "expect" else _calls(lang, code, depth))], []
     for tok in _tokens(text) + [";"]:
         if tok and all(c in SEP for c in tok):
             if cur:
@@ -198,6 +211,28 @@ def _spawned(code, depth):
     return [c for x in texts for c in _simple_commands(x, depth + 1)]
 
 
+def _calls(lang, code, depth):
+    """the commands that calls in code start, from each call's arguments"""
+    if depth >= 4:
+        return []
+    got = [c for m in BACKTICKS.finditer(code) for c in _simple_commands(m.group(1), depth + 1)] if lang in ("perl", "ruby", "php") else []
+    for m in SPAWN_CALL.finditer(code):
+        rest = code[m.end():m.end() + 4000]
+        if rest.startswith("("):
+            level = 0
+            end = next((i for i, c in enumerate(rest) if (level := level + (c in "([") - (c in ")]")) == 0), len(rest))
+            rest = rest[:end + 1]
+        else:
+            rest = re.split(r"[;\n]", rest, maxsplit=1)[0]
+        got += _spawned(rest, depth) or []
+    return got
+
+
+def _expect(code, depth):
+    """the commands in such a script"""
+    return _simple_commands(re.sub(r"[{}\[\]]", " ; ", code), depth + 1) if depth < 4 else [("inline-hidden", [code])]
+
+
 def _one(words, depth):
     words = [w for w in words if w != "$"]
     assigns = []
@@ -224,7 +259,19 @@ def _one(words, depth):
             if words and words[0] == "--":
                 words = words[1:]
             words = words[TAKES_FIRST.get(name, 0):]
+            if name in ("spawn", "system") and words and "$" in words[0]:
+                found.append(("inline-hidden", words))
             continue
+        if name == "expect" and depth < 4:
+            for i, w in enumerate(words[1:], 1):
+                if re.match(r"-[a-z]*c", w):
+                    found += _expect(w.split("c", 1)[1] or " ".join(words[i + 1:i + 2]), depth)
+        if name == "send" and depth < 4:
+            found += [c for w in words[1:] for c in _simple_commands(re.sub(r"\\[rn]", "\n", w), depth + 1)]
+        if name in MULTIPLEXERS and depth < 4:
+            for i, w in enumerate(words[1:], 1):
+                if not w.startswith("-"):
+                    found += _simple_commands(w, depth + 1) if re.search(r"\s", w) else _one(words[i:], depth + 1)
         if name == "as-agent":
             found.append(("as-agent", words[1:2]))                         # as-agent NAME cmd …: judged as NAME, then cmd
             words = words[2:]
@@ -250,6 +297,8 @@ def _one(words, depth):
                 else:
                     at = next(i for i, w in enumerate(words[:-1]) if w.startswith("-") and not w.startswith("--") and flag[1] in w[1:])
                     found += started + (_one(words[at + 2:], depth + 1) if len(words) > at + 2 else [])   # … its sys.argv
+            elif code and base != "python":
+                found += _calls(base, code, depth)
         if (name in SHELLS or name.startswith("python")) and len(words) > 1:
             rest = words[1:]
             for i, w in enumerate(rest):

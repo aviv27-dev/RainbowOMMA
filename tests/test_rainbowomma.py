@@ -1986,6 +1986,11 @@ in_no = [py(RUN_ + "(['kill','123'])"), py(RUN_ + "(['pkill','chrome'])"), py(RU
          py("import subprocess,os; subprocess.run(['rm','-rf',os.path.expanduser('~')])")]
 bad_in = [c for c in in_ok if judged(c)] + [c for c in in_no if not judged(c)]
 check("guard: inline code that only starts a program is let through; with a kill, or starting something refused by itself, it isn't", not bad_in, bad_in)
+# ordinary terminal work stays allowed
+plain = ["tmux ls", "tmux kill-session -t chrome", "tmux new-session -d -s work 'npm run dev'", "screen -ls", "perl -pe 's/a/b/' file",
+         "node -e 'console.log(/a/.exec(\"cat\"))'", "ruby -e 'puts 1'"]
+bad_plain = [c for c in plain if judged(c)]
+check("guard: ordinary terminal work is let through", not bad_plain, bad_plain)
 OT, RB = ngh / "other", ngh / "rb"
 st_ok = [(f"rm {OT}/approvals.json", {}), (f"python3 x.py {OT}/auth.json", {}), ("sed -i s/a/b/ approvals.json", {"cwd": str(OT)}), ("python3 fix.py approvals.json", {}),
          (f"echo 1 > {OT}/ports.json", {}), (f"cd {OT} && rm screen.json", {}), (f"cat {RB}/state/approvals.json", {}), (f"cd {RB}/logs && tail receipts.jsonl", {})]
