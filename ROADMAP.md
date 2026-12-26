@@ -29,7 +29,8 @@ This is a proposed six-week cycle starting from aa62be7. Dates and versions depe
 ## Sequence and release decisions
 
 - Start Guard verification and the real Mac checklist in parallel. Review [PR 133](https://github.com/aviv27-dev/RainbowOMMA/pull/133) against the proposed release scope. Include the profile and wait checks if it ships. Continue delivery and rollback checks precede the release decision.
-- Proposed 0.7 gate: green CI, three clean real Mac runs, no duplicate resumes or interference with another session, a tested rollback and documented remaining risks. The control bar probe is independent.
-- Build guided setup after hook verification. Build the intervention queue after resume semantics are tested. Ship a control bar only if the probe demonstrates reliable window identity.
-- Extract modules incrementally with compatibility tests. Collect a week of local measurements before deciding if contention warrants queues.
+- Include the panel lifetime fix [#152](https://github.com/aviv27-dev/RainbowOMMA/pull/152) and idle pipe fix [#157](https://github.com/aviv27-dev/RainbowOMMA/pull/157) in candidate checks. PR 133 is optional pending Mac results.
+- Proposed 0.7 gate: green CI, three consecutive clean runs of the same candidate SHA and checklist on a real Mac (restart after runtime changes, retain results across documentation-only edits), no duplicate resumes or interference with another session, a tested rollback and documented remaining risks. The control bar probe is independent.
+- Build guided setup after hook verification. Build the intervention queue after resume semantics are tested. Ship a control bar only if the probe demonstrates reliable window identity. Show name, status and Continue. Pause currently affects everyone.
+- After PR 133 settles, test path-based imports in the broker, panel, doctor and port-owner, installer coverage and Hermes packaging before extracting modules. Collect a week of local measurements before deciding if contention warrants queues.
 - Reassess P2 and P3 after usage evidence. Keep remote access, new infrastructure and broad orchestration out of the initial cycle.
