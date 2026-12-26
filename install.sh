@@ -3,6 +3,7 @@
 # creates the state folders, and optionally loads the launchd sweep for office-owner with absolute paths.
 #
 #   ./install.sh [--bin DIR] [--agent-chrome CHANNEL] [--with-sweep] [--with-heal] [--with-tab-sweep] [--with-menubar] [--adapter AGENT …] [--migrate-from DIR] [--dry-run]
+#   ./install.sh --rollback [BACKUP] [--bin DIR] [--dry-run]
 #
 #   --bin DIR      where the tools go (default: ~/bin). They look for each other in the same folder.
 #   --agent-chrome C  the agents' browsers run as a Chrome of their own: beta, dev, canary or cft (Chrome for Testing) —
@@ -16,6 +17,9 @@
 #   --migrate-from DIR  carry a pre-release install's state (DIR, e.g. its old state folder) into $RAINBOW_HOME:
 #                  copied, never moved or overwritten; a legacy stop flag becomes offByHuman (stopped stays stopped).
 #                  With --dry-run it only reports — run that first
+#   --rollback [BACKUP]  go back to the version the last upgrade replaced, or to BACKUP (a folder in $RAINBOW_HOME/versions;
+#                  the last five are kept). Your edits to the tools come back too; browsers.json, the Chrome profiles,
+#                  keys, state and jobs stay as they are, and the version it replaces is saved, so it can be undone
 #   --dry-run      print what would happen, change nothing
 #
 # RAINBOW_HOME (default ~/.rainbowomma) is where logs, state and themes live; the jobs are given the same value.
@@ -31,6 +35,8 @@ TABS=0
 MENUBAR=0
 ADAPTERS=""
 DRY=0
+ROLLBACK=0
+BACKUP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin) BIN="${2:?--bin needs a folder}"; shift 2 ;;
@@ -41,8 +47,9 @@ while [ $# -gt 0 ]; do
     --with-tab-sweep) TABS=1; shift ;;
     --with-menubar) MENUBAR=1; shift ;;
     --adapter) ADAPTERS="$ADAPTERS ${2:?--adapter needs an agent framework, e.g. claude-code}"; shift 2 ;;
+    --rollback) ROLLBACK=1; shift; case "${1:-}" in ""|-*) ;; *) BACKUP="$1"; shift ;; esac ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -63,6 +70,13 @@ if [ "$(uname -s)" != "Darwin" ] && [ "${RAINBOW_INSTALL_ANY_OS:-0}" != "1" ]; t
   exit 1
 fi
 command -v python3 >/dev/null 2>&1 || { echo "python3 is needed (macOS: xcode-select --install)" >&2; exit 1; }
+
+if [ "$ROLLBACK" = 1 ]; then
+  set -- back "$ROOT" "$BIN"
+  [ -z "$BACKUP" ] || set -- "$@" "$(basename "$BACKUP")"
+  [ "$DRY" != 1 ] || set -- "$@" --dry-run
+  exec python3 -I "$HERE/install/rollback.py" "$@"
+fi
 
 # numbered steps, each with one result word: [3/7] state in ~/.rainbowomma — done
 TOTAL=4                                             # tools, the registry, the state folder, the version
@@ -97,6 +111,8 @@ ours() {   # a file this installer wrote before AND left as it was (its recorded
   want="$(awk -v p="$1" '{ if (substr($0, index($0, "  ") + 2) == p) h = $1 } END { print h }' "$MANIFEST")"
   [ -n "$want" ] && [ "$want" = "$(sum "$1")" ]
 }
+was_ours() { [ -f "$MANIFEST" ] && awk -v p="$1" 'substr($0, index($0, "  ") + 2) == p { f = 1 } END { exit !f }' "$MANIFEST"; }
+EDITS=""                            # tools you had edited: the new version is in their place
 F_NEW=0; F_UPD=0; F_MINE=0; F_SAME=0
 place() {   # place SRC DEST — a file of yours already at DEST (not one this installer put there) is saved first
   local src="$1" dest="$2"
@@ -105,6 +121,7 @@ place() {   # place SRC DEST — a file of yours already at DEST (not one this i
   elif ours "$dest"; then F_UPD=$((F_UPD + 1))
   else
     F_MINE=$((F_MINE + 1))
+    if was_ours "$dest"; then EDITS="${EDITS}  $dest${DRY_NOT:+ — yours: $BACKUP_DIR/$(basename "$dest")}"$'\n'; fi
     if [ "$DRY" = 1 ]; then note "your own $(basename "$dest") is there — it would be saved first"; else
       mkdir -p "$BACKUP_DIR" && cp -p "$dest" "$BACKUP_DIR/$(basename "$dest")"
       printf '%s\t%s\n' "$dest" "$BACKUP_DIR/$(basename "$dest")" >> "$BACKUPS"
@@ -116,7 +133,20 @@ place() {   # place SRC DEST — a file of yours already at DEST (not one this i
   printf '%s  %s\n' "$(sum "$dest")" "$dest" >> "$NEW_ENTRIES"
 }
 
+DRY_NOT=1; [ "$DRY" != 1 ] || DRY_NOT=""
 begin "tools into $BIN"
+set -- save "$ROOT" "$BIN" "$HERE/bin"; [ "$DRY" != 1 ] || set -- "$@" --dry-run
+SAVED="$(python3 -I "$HERE/install/rollback.py" "$@")"        # the version an upgrade replaces, whole, before anything changes
+GONE="$(printf '%s\n' "$SAVED" | sed 1d | tr '\n' ' ')"; SAVED="$(printf '%s\n' "$SAVED" | sed -n 1p)"
+BACK=""
+if [ "$SAVED" = would ]; then note "the version in place would be saved first, in $ROOT/versions"
+elif [ -n "$SAVED" ]; then
+  BACK="$(printf '%q --rollback %s' "$HERE/install.sh" "$SAVED")"
+  [ "$BIN" = "$HOME/bin" ] || BACK="$BACK --bin $(printf '%q' "$BIN")"
+  [ "$ROOT" = "$HOME/.rainbowomma" ] || BACK="RAINBOW_HOME=$(printf '%q' "$ROOT") $BACK"
+  note "the version in place was saved in $ROOT/versions/$SAVED"
+  [ -z "$GONE" ] || note "older backups removed (the last five are kept): $GONE"
+fi
 run mkdir -p "$BIN"
 [ "$DRY" = 1 ] || mkdir -p "$ROOT"
 for f in "$HERE"/bin/*; do
@@ -333,5 +363,10 @@ Language: English or Hebrew from your Mac's settings; force one with RAINBOW_LAN
 The first Word → PDF conversion (office-owner pdf) shows a Word permission prompt once — allow it.
 EOF
 fi
+if [ -n "$EDITS" ]; then
+  if [ "$DRY" = 1 ]; then printf '\nYour edits to these tools would no longer be active:\n%s' "$EDITS"
+  else printf '\nYour edits to these tools are no longer active. Compare and merge them again if you still need them:\n%s' "$EDITS"; fi
+fi
+[ -z "$BACK" ] || printf '\nTo go back to the version this replaced:\n  %s\n' "$BACK"
 # an upgrade: what changed since the release that was in place, and anything it needs from you
 python3 -I "$HERE/install/changes.py" "$PREV" "${VERSION:-}" "$HERE/CHANGELOG.md" 2>/dev/null || true
