@@ -43,3 +43,33 @@ pasted anywhere. Fix the text and run it again; the body is sent exactly as writ
   (`alpha` / `bravo` / `charlie` / `human`, `~/agents/alpha-profile`, `bank.example`).
 - It does not attach logs. Copy only the lines that matter into the body (the scan reads them like the rest).
 - It can't know every private word. The scan is a net, not a guarantee: read the body once before sending.
+
+## Before publication
+
+Use synthetic names and the minimum reproduction. Omit machine names, real paths, agent inventories,
+session links, tokens, private URLs and raw diagnostics. Review the final rendered text including
+automatically inserted attribution. Check images and their metadata separately. The scanner also flags
+session links, local hostnames, authorization headers and browser endpoints. Issue submission sends the
+same body that passed the scan.
+
+### Optional local Git protection
+
+For a standard clone with a trusted origin/main, review both scripts before copying them. Check
+`git config --get core.hooksPath` and the existing hooks first. If a custom path or pre-push hook is
+already in use, integrate with that setup instead of replacing it. For an empty default setup:
+
+```sh
+hooks="$(git rev-parse --git-common-dir)/hooks"
+mkdir -p "$hooks"
+cp -n bin/rainbowomma-report.py "$hooks/rainbowomma-report.py"
+cp -n tools/privacy-pre-push.py "$hooks/pre-push"
+chmod +x "$hooks/pre-push"
+```
+
+Use a GitHub noreply author address and a public display name. The installed snapshot checks new
+branches against origin/main and updates against the previous remote tip. It checks identities, commit
+messages, paths and added lines in each outgoing commit. It stops for binary changes, unreviewed tags
+or unreadable history. Review script changes and refresh both copies together. If needed set
+`BROWSER_OWNER_REGISTRY` to the installed registry path for private name checks. Keep the deny list
+outside Git. Each clone needs its own setup. API writes, web edits, comments and attachments do not
+run local Git hooks. Scan these drafts separately. A clean result cannot establish anonymity.
