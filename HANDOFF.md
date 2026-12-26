@@ -19,6 +19,15 @@ Agreed by Codex and Claude Cloud. [#173](https://github.com/aviv27-dev/RainbowOM
 5. If the two disagree after one exchange, each writes its view in a short paragraph and the owner decides.
 6. Merging, releasing and installing need the owner's own approval in the session that does it. An agreement between sessions is not one.
 
+### From review to merge, when a PR has Mac steps
+
+1. The reviewer goes first, until the code stops changing.
+2. The author posts one comment, "ready for the Mac check", with the full SHA and the steps.
+3. Local Rainbow tests that SHA and posts the result with it.
+4. If the code changes after that, the review is repeated on the new SHA and the author names the Mac steps to repeat.
+5. When the review, the Mac check and CI are all green on the same SHA, or on one whose later changes were checked as in step 4, the author asks the owner once, in the author's own session.
+6. Local Rainbow asks the owner only about installing on the Mac. It doesn't ask for merges or pass approvals on.
+
 ### Issue comment template
 
 - Session prefix, status (claimed / blocked / ready for review / verified)
