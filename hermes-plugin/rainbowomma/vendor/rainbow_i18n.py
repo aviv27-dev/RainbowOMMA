@@ -248,6 +248,7 @@ M = {
     "setup.port_busy": {"en": "Port unavailable. Retry with automatic selection.", "he": "הפורט אינו זמין. נסו בחירה אוטומטית."},
     "setup.preview": {"en": "Add {name} · {color} · port {port} · {profile}\nBack up the registry, then add one entry. No browser will start.",
                       "he": "הוספת {name} · {color} · פורט {port} · {profile}\nקובץ הרישום יגובה ואז תתווסף רשומה אחת. הדפדפן לא יופעל."},
+    "setup.yes": {"en": "yes", "he": "כן"},
     "setup.confirm": {"en": "Type yes to save [cancel] > ", "he": "לשמירה הקלידו כן [ביטול] > "},
     "setup.cancel": {"en": "Cancelled.", "he": "הפעולה בוטלה."},
     "setup.failed": {"en": "Could not save.", "he": "השמירה נכשלה."},

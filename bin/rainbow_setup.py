@@ -111,7 +111,7 @@ def main():
         port = input(t("setup.port")).strip()
         plan = preview(bo.REGISTRY, name, color, int(port) if port else None)
         print(t("setup.preview", **plan._asdict()))
-        if input(t("setup.confirm")).strip().lower() not in ("yes", "כן"):
+        if input(t("setup.confirm")).strip().lower() not in ("yes", t("setup.yes")):
             print(t("setup.cancel"))
             return 0
         backup = save(bo.REGISTRY, plan)
