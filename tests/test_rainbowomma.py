@@ -1457,6 +1457,56 @@ check("chrome: the agent's own Chrome app is the one opened; a channel that isn'
       rc == 0 and opened and opened[0][4] == ZED_LOCAL["chrome_app"] and missing[0] == 1 and "nowhere" in missing[1], (opened, missing))
 
 # ── doctor, --adapter, uninstall ──
+probe_dr = load("rainbowomma-doctor.py")
+probe_cmd = "~/bin/rainbowomma-doctor guard-probe"
+for client, adapter in (("Claude Code", "claude-code/settings.json"), ("Codex CLI", "codex/hooks.json")):
+    path = HERE.parent / "adapters" / adapter
+    check(client + " guard: template is configured", probe_dr.guard_config(path, "PreToolUse") == "configured")
+    ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": probe_cmd}, "session_id": "private-test"}
+    replies = [run_guard(ev) for _ in range(2)]
+    check(client + " guard: deliberate denial, fresh evidence, no session ID",
+          all(rc == 2 and not out and "private-test" not in err and json.loads(err)["status"] == "verified"
+              for rc, out, err in replies) and len({json.loads(r[2])["probe"] for r in replies}) == 2)
+    fallback = subprocess.run([str(HERE / "rainbowomma-doctor"), "guard-probe"], text=True, capture_output=True)
+    check(client + " guard: no hook never verifies", fallback.returncode == 1 and json.loads(fallback.stdout)["status"] == "unverified")
+    for change in ({"session_id": ""}, {"tool_name": "Read"}, {"hook_event_name": "PostToolUse"},
+                   {"tool_input": {"command": probe_cmd + " && echo extra"}}):
+        check(client + " guard: other calls cannot verify", '"verified"' not in run_guard(dict(ev, **change))[2])
+probe_dr.GUARD_CLIENTS = {
+    "Claude Code": (str(HERE.parent / "adapters/claude-code/settings.json"), "PreToolUse"),
+    "Codex CLI": (str(tmp / "no-codex-config.json"), "PreToolUse"),
+}
+inventory = list(probe_dr.guard_checks())
+check("doctor: one client configured cannot verify either client or configure its neighbor",
+      [row["configuration"] for row in inventory] == ["configured", "missing"]
+      and all(row["verification"] == "unverified" and not row["needed"] for row in inventory)
+      and "/hooks" in inventory[1]["fix"], inventory)
+probe_path = tmp / "probe.json"
+probe_path.write_text('{"notes":"rainbowomma-guard"}')
+check("doctor: unrelated mention is not a hook", probe_dr.guard_config(probe_path, "PreToolUse") == "missing")
+probe_dr.GUARD_CLIENTS = {"Codex CLI": (str(probe_path), "PreToolUse")}
+def probe_inventory(*pairs):
+    groups = [{"matcher": m, "hooks": [{"type": "command", "command": c}]} for m, c in pairs]
+    probe_path.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
+    return next(probe_dr.guard_checks())
+
+plain_guard = "/Users/you/bin/rainbowomma-guard"
+for suffix in (" || true", "; true", "||true", " && echo done", " > /dev/null"):
+    chained = probe_inventory(("Bash", plain_guard + suffix))
+    check("doctor: extra shell commands require a live probe",
+          chained["configuration"] == "unknown" and "guard-probe" in chained["fix"])
+for prefix in ("RAINBOW_AGENT=alpha ", "env RAINBOW_AGENT=alpha ", "bash ", "my-hook && "):
+    wrapped = probe_inventory(("Bash", prefix + plain_guard))
+    check("doctor: a wrapped guard needs a probe, never a second install",
+          wrapped["configuration"] == "unknown" and "guard-probe" in wrapped["fix"] and "install.sh" not in wrapped["fix"])
+check("doctor: guard for a different tool is not Bash evidence",
+      probe_inventory(("Read|Write", plain_guard))["configuration"] == "other_tool")
+check("doctor: an ambiguous matcher does not hide a later Bash entry",
+      probe_inventory(("B.*", plain_guard))["configuration"] == "unknown"
+      and probe_inventory(("B.*", plain_guard), ("Bash|Read", plain_guard))["configuration"] == "configured")
+probe_path.write_text("{")
+check("doctor: malformed settings are unknown", probe_dr.guard_config(probe_path, "PreToolUse") == "unknown")
+
 denv = dict(genv, BROWSER_OWNER_REGISTRY=str(REG), RAINBOW_LANG="en")
 r = subprocess.run(["bash", str(HERE / "rainbowomma-doctor"), "--json"], capture_output=True, text=True, env=denv)
 dj = json.loads(r.stdout)

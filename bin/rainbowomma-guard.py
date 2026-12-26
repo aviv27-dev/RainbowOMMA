@@ -1089,6 +1089,17 @@ def main(argv=None):
         return 0
     if not isinstance(event, dict):
         return 0
+    # Diagnostic denial only. Never grant a command or cache session identifiers.
+    payload = event.get("tool_input")
+    session = event.get("session_id")
+    if (event.get("hook_event_name") == "PreToolUse" and event.get("tool_name") == "Bash"
+            and isinstance(session, str) and session.strip() and isinstance(payload, dict)
+            and payload.get("command") in ("rainbowomma-doctor guard-probe", "~/bin/rainbowomma-doctor guard-probe")):
+        import secrets
+        from rainbow_i18n import t
+        print(json.dumps({"status": "verified", "tool": "Bash", "scope": "current-call",
+                          "probe": secrets.token_hex(12), "message": t("dr.probed")}, ensure_ascii=False), file=sys.stderr)
+        return 2
     why, _cmd = judge(event)
     if why:
         msg = f"Blocked by RainbowOMMA: {why}. {HELP}"
