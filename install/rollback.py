@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -166,6 +167,14 @@ def swap(root, bin_dir, info, box, put, drop):
         (root / "installed-version").unlink()
 
 
+def command(root, bin_dir, name):
+    """the whole command that goes back to NAME, for a terminal"""
+    home = os.path.expanduser("~")
+    env = "" if str(root) == f"{home}/.rainbowomma" else f"RAINBOW_HOME={shlex.quote(str(root))} "
+    where = "" if str(bin_dir) == f"{home}/bin" else f" --bin {shlex.quote(str(bin_dir))}"
+    return f"{env}{shlex.quote(str(Path(__file__).resolve().parent.parent / 'install.sh'))} --rollback {name}{where}"
+
+
 def back(root, bin_dir, name=None, dry=False):
     have = dict(backups(root, bin_dir))
     if name is None:
@@ -198,8 +207,9 @@ def back(root, bin_dir, name=None, dry=False):
         try:
             swap(root, bin_dir, info, box, put, drop)
         except OSError as exc:
-            return 1, [f"stopped partway: {exc}", f"  the version that was in place is saved whole as {undo}: --rollback {undo} puts it back"]
-        out.append(f"  undo      the version this replaced is saved as {undo}")
+            return 1, [f"stopped partway: {exc}", f"  the version that was in place is saved whole as {undo}. To put it back:", "  " + command(root, bin_dir, undo)]
+        out.append(f"  undo      the version this replaced is saved as {undo}. To go forward to it again:")
+        out.append(f"            {command(root, bin_dir, undo)}")
         out += [f"  removed   the old backup {x} (the last {KEEP} are kept)" for x in gone]
     out += [f"  kept      {p} — only the newer version had it, and it was edited since" for p in kept]
     out += [f"  edited    {p} — its edits since the upgrade are {'saved in that backup' if not dry else 'saved first'}" for p in edited]

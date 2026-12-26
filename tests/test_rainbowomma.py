@@ -2344,7 +2344,11 @@ check("rollback (#165): the tools folder is exactly as before the upgrade — ed
       and sorted(rb_man.read_text().splitlines()) == sorted(rb_lists["installed.txt"][0].decode().splitlines())
       and (rbr / "installed-version").read_bytes() == rb_lists["installed-version"][0] and (rbr / "state" / "a-key").read_text() == "secret\n",
       (rb_go.stdout, rb_go.stderr, sorted(set(rb_look(rbb)) ^ set(rb_before))))
-rb_undo = re.search(r"saved as (\S+)", rb_go.stdout).group(1); rb_again = rb_inst("--rollback", rb_undo)
+rb_undo = re.search(r"saved as ([\d-]+)", rb_go.stdout).group(1); rb_again = rb_inst("--rollback", rb_undo)
+from shlex import quote as rbm_q
+rb_cmd = rb_go.stdout.split("go forward to it again:\n")[1].splitlines()[0].strip()
+check("rollback (#165): it prints the whole command that undoes it, and with other folders the command names them", rb_cmd == f"{rbm_q(str(Path(installer).resolve()))} --rollback {rb_undo}"
+      and load("../install/rollback.py").command(Path("/r x"), Path("/b"), "N").startswith("RAINBOW_HOME='/r x' ") and load("../install/rollback.py").command(Path("/r x"), Path("/b"), "N").endswith(" --rollback N --bin /b"), rb_cmd)
 check("rollback (#165): it can be undone, by the name it printed", rb_again.returncode == 0 and rb_look(rbb) == rb_after, (rb_again.stdout, rb_again.stderr, sorted(set(rb_look(rbb)) ^ set(rb_after))))
 (rbb / "sim-owner").write_text("edited after the upgrade\n"); (rbb / "browsers.json").write_text('{"agents": {"new": 1}}\n')
 rb_ed = rb_inst("--rollback", rb_names[0])
@@ -2388,7 +2392,7 @@ check("rollback (#165): a link that appears meanwhile isn't followed either: it 
       rb_cut[0] == 1 and "stopped partway" in rb_cut[1][0] and (b_ / "browsers.json").read_text() == '{"agents": {}}\n' and rb_undone[0] == 0 and rb_all(b_) == was_, (rb_cut, rb_undone))
 d, r_, b_, name_ = rb_box(); (b_ / "one").unlink(); was_ = rb_all(b_)            # cut off: the lists are still the old version's
 rb_1 = rbm.back(r_, b_, name_); rb_mid = sorted(x.name for x in b_.iterdir())
-rb_2 = rbm.back(r_, b_, re.search(r"saved as (\S+)", " ".join(rb_1[1])).group(1)); rb_back = rb_all(b_) == was_
+rb_2 = rbm.back(r_, b_, re.search(r"saved as ([\d-]+)", " ".join(rb_1[1])).group(1)); rb_back = rb_all(b_) == was_
 rb_3 = rbm.back(r_, b_, name_)
 check("rollback (#165): after an upgrade that was cut off, going back, undoing it and going back again are all exact",
       (rb_1[0], rb_2[0], rb_3[0]) == (0, 0, 0) and rb_mid == ["browsers.json", "one", "two"] and rb_back and sorted(x.name for x in b_.iterdir()) == rb_mid
