@@ -8,6 +8,7 @@ upgrade prints those in full.
 ## [Unreleased]
 
 ### Added
+- Guided terminal setup for one agent with a registry preview, port checks and a private backup (#141).
 - The panel, rebuilt as a Mac window with a sidebar. **Overview:** every browser, those waiting for you first, with the
   last activity or the reason, and what became of the last Continue. **Compare settings:** agents by settings in one
   table, edited in place; only the differences; one change for several agents, or a setting copied from one to others,

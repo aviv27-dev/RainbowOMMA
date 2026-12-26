@@ -4667,6 +4667,49 @@ _s2_ = bo.load(_rb)
 check("R02 heal: a person's stop made while heal checks the theme is kept (its write is under the lock, on a fresh read)",
       _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
 
+# Guided setup uses a fake home and port probe. No host registry, adapter or Chrome.
+from unittest.mock import patch
+setup = load("rainbow_setup.py")
+with tempfile.TemporaryDirectory() as sandbox, patch.dict(os.environ, {"HOME": sandbox}):
+    setup_path = Path(sandbox) / "browsers.json"
+    original = json.dumps({"agents": {"alpha": {"label": "Alpha", "port": 9222, "color": "#123456",
+                           "profile": "~/agents/alpha-profile"}}, "humanPorts": [9223], "future": True}).encode()
+    setup_path.write_bytes(original)
+    setup.bo.REGISTRY = setup_path
+    setup.available = lambda p: p != 9224
+    plan = setup.preview(setup_path, "Bravo", "#abcdef")
+    check("setup: skips assigned, human and busy ports", plan.port == 9225 and plan.name == "bravo")
+    with patch("builtins.input", side_effect=["bravo", "", "", ""]), patch("builtins.print"):
+        cancelled = setup.main()
+    check("setup: declining writes nothing", cancelled == 0 and list(Path(sandbox).iterdir()) == [setup_path]
+          and setup_path.read_bytes() == original)
+
+    def setup_refused(action):
+        try:
+            action()
+        except (ValueError, OSError):
+            return setup_path.read_bytes() == original
+        return False
+
+    for bad_name, bad_color, bad_port in [("human", "#abcdef", None), ("alpha", "#abcdef", None),
+                                          ("bravo", "blue", None), ("bravo", "#abcdef", 9224)]:
+        check("setup: invalid or conflicting selection", setup_refused(
+            lambda: setup.preview(setup_path, bad_name, bad_color, bad_port)))
+    with patch.object(setup, "available", return_value=False):
+        check("setup: port taken after preview aborts the write", setup_refused(lambda: setup.save(setup_path, plan)))
+    target = Path(plan.profile).expanduser()
+    target.parent.mkdir()
+    target.symlink_to(target.parent / "absent")
+    check("setup: refuses dangling profile symlink", setup_refused(lambda: setup.save(setup_path, plan)))
+    target.unlink()
+    with patch.object(setup.os, "fsync", side_effect=OSError):
+        check("setup: failed backup leaves original intact", setup_refused(lambda: setup.save(setup_path, plan)))
+    check("setup: no partial backup after failure", not list(Path(sandbox).glob(".rainbow-setup-*.bak")))
+    saved_copy = setup.save(setup_path, plan)
+    check("setup: private byte-exact backup", saved_copy.read_bytes() == original and saved_copy.stat().st_mode & 0o777 == 0o600)
+    check("setup: preserves other fields and defers profile creation", json.loads(setup_path.read_text())["future"]
+          and setup.bo.registry(setup_path)["bravo"]["port"] == 9225 and not target.exists())
+
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":
     sys.exit(0 if all(results) else 1)
