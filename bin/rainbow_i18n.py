@@ -250,6 +250,8 @@ M = {
     "panel.added": {"en": "✓ Added — port {port}; its browser opens when you press Open, or when the agent asks",
                     "he": "✓ נוסף — פורט {port}; הדפדפן שלו ייפתח כשלוחצים פתח, או כשהסוכן מבקש"},
     "panel.opened": {"en": "✓ The panel is open", "he": "✓ הלוח נפתח"},
+    "panel.old": {"en": "✗ An older panel is running on port {port} (pid {pid}), and nothing shows that it belongs to this RAINBOW_HOME, so it was left alone. If it is yours, close its window, run: kill {pid}, and open the panel again",
+                  "he": "✗ פאנל מגרסה ישנה רץ בפורט {port} (pid {pid}), ואין סימן שהוא שייך ל-RAINBOW_HOME הזה, ולכן לא נגענו בו. אם הוא שלך: לסגור את החלון שלו, להריץ kill {pid} ולפתוח שוב את הפאנל"},
     "panel.not_up": {"en": "✗ The panel did not start: {why}", "he": "✗ הלוח לא עלה: {why}"},
     "desk.name.human": {"en": "Human", "he": "האדם"},
     "desk.name.all": {"en": "All", "he": "הכל"},

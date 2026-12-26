@@ -304,6 +304,24 @@ check("window: another home's panel is left alone when this one is replaced", b2
 h_file(B_).write_text(f"{a_srv}\n"); os.kill(b2_srv, _sg.SIGTERM); w_until(lambda: not w_alive(b2_srv))
 h_open(B_); b3_srv = int(h_file(B_).read_text())
 check("window: a stale pid file that names another home's server closes nothing of it", b3_srv not in (a_srv, b2_srv) and w_alive(a_srv) and w_alive(a_win), (a_srv, b3_srv))
+# a server from 0.6.1 doesn't name its home: only what it writes to does. Another home's, or one that can't be told, is left alone
+def h_old(env, out):
+    """0.6.1's launcher: the server without --window, its number in this home's pid file"""
+    Path(env["RAINBOW_HOME"], "panel").mkdir(parents=True, exist_ok=True)
+    p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "rainbow-panel.py"), "--port", env["RAINBOW_PANEL_PORT"]], env=env, stdout=open(out, "w"), stderr=subprocess.DEVNULL)
+    w_until(lambda: "url" in Path(out).read_text()); h_file(env).write_text(f"{p.pid}\n"); return p
+_s = _so.socket(); _s.bind(("127.0.0.1", 0)); C_ = {**W_ENV, "RAINBOW_HOME": str(W / "home c"), "RAINBOW_PANEL_PORT": str(_s.getsockname()[1])}; _s.close(); D_ = {**C_, "RAINBOW_HOME": str(W / "home d")}
+c_old = h_old(C_, W / "c-out"); r_c = h_open(C_)                                    # writes elsewhere: can't be told
+check("window: an older version's server that nothing ties to this home is left running, and the person is told what to do",
+      r_c.returncode == 1 and w_alive(c_old.pid) and str(c_old.pid) in r_c.stderr and "kill" in r_c.stderr, r_c)
+c_old.terminate(); c_old.wait(10); c_old = h_old(C_, W / "home c" / "panel" / "out")
+Path(D_["RAINBOW_HOME"], "panel").mkdir(parents=True); h_file(D_).write_text(f"{c_old.pid}\n"); r_d = h_open(D_)
+check("window: …also when it is another home's, on the same port, and this home's pid file names it", r_d.returncode == 1 and w_alive(c_old.pid) and str(c_old.pid) in r_d.stderr, r_d)
+r_c2 = h_open(C_); c_new = int(h_file(C_).read_text())
+if shutil.which("lsof") or Path("/usr/sbin/lsof").exists():
+    check("window: …and this home's own is replaced", r_c2.returncode == 0 and c_new != c_old.pid and c_old.wait(10) is not None and w_alive(c_new), r_c2)
+if c_old.poll() is None: c_old.terminate(); c_old.wait(10)
+if c_new != c_old.pid: os.kill(c_new, _sg.SIGTERM)
 _cmds, _kill, killed = panel.commands, panel.os.kill, []
 own_ = f"osascript -l JavaScript {ROOT / 'bin' / 'rainbow-panel.js'} http://127.0.0.1:1/#k RainbowOMMA {W / 'x' / 'raise'} s"
 panel.commands = lambda *w: {21: own_, 22: own_, 23: own_.replace("/x/", "/y/"), 24: "vim " + own_} if w[0] == "-ax" else {int(w[1]): own_ if w[1] == "21" else "Mail"}
