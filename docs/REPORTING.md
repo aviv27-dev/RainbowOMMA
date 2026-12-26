@@ -69,7 +69,9 @@ chmod +x "$hooks/pre-push"
 Use a GitHub noreply author address and a public display name. The installed snapshot checks new
 branches against origin/main and updates against the previous remote tip. It checks identities, commit
 messages, paths and added lines in each outgoing commit. It stops for binary changes, unreviewed tags
-or unreadable history. Review script changes and refresh both copies together. If needed set
-`BROWSER_OWNER_REGISTRY` to the installed registry path for private name checks. Keep the deny list
+or unreadable history. Review script changes and refresh both copies together. The scanner checks for a registry beside the script first, then at
+`~/bin/browsers.json` when present. For a custom install, export `BROWSER_OWNER_REGISTRY` in the
+environment that runs Git. A missing explicitly selected registry, malformed registry or unreadable
+deny list stops publication. A clone with neither file still uses the built-in checks. Keep the deny list
 outside Git. Each clone needs its own setup. API writes, web edits, comments and attachments do not
 run local Git hooks. Scan these drafts separately. A clean result cannot establish anonymity.

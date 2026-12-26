@@ -34,7 +34,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = "aviv27-dev/RainbowOMMA"
 ROOT = Path(os.path.expanduser(os.environ.get("RAINBOW_HOME") or "~/.rainbowomma"))
-REGISTRY = Path(os.environ.get("BROWSER_OWNER_REGISTRY") or HERE / "browsers.json")
+DEFAULT_REGISTRY = HERE / "browsers.json"
+if not DEFAULT_REGISTRY.exists() and not DEFAULT_REGISTRY.is_symlink():
+    DEFAULT_REGISTRY = Path.home() / "bin" / "browsers.json"
+REGISTRY = Path(os.environ.get("BROWSER_OWNER_REGISTRY") or DEFAULT_REGISTRY).expanduser()
 PLACEHOLDERS = {"alpha", "bravo", "charlie", "human", "you", "user", "agent"}
 
 # the issue templates' headings (.github/ISSUE_TEMPLATE/*.md — a test keeps these equal) and labels
@@ -60,6 +63,10 @@ BUILTIN = [
 ]
 
 
+class PrivacyConfigError(Exception):
+    """A configured or present privacy input could not be used."""
+
+
 def local_terms():
     """this Mac's own identifying words: the user, the computer, the agents' names and labels (not the placeholders)"""
     words = set()
@@ -67,23 +74,31 @@ def local_terms():
         if w and len(w) >= 3:
             words.add(w)
     try:
-        agents = json.loads(REGISTRY.read_text(encoding="utf-8")).get("agents", {})
+        agents = json.loads(REGISTRY.read_text(encoding="utf-8"))["agents"]
         for name, row in agents.items():
-            for w in (name, (row or {}).get("label")):
+            for w in (name, row.get("label")):
                 if isinstance(w, str) and len(w.strip()) >= 3:
                     words.add(w.strip())
-    except (OSError, ValueError, AttributeError):
-        pass
+    except FileNotFoundError:
+        if os.environ.get("BROWSER_OWNER_REGISTRY") or REGISTRY.is_symlink():
+            raise PrivacyConfigError from None
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        raise PrivacyConfigError from None
     return sorted(w for w in words if w.lower() not in PLACEHOLDERS)
 
 
 def deny_patterns(path=None):
     """$RAINBOW_HOME/report-deny.txt — the person's own list; a line that isn't a valid expression is matched literally"""
     out = []
+    source = Path(path or ROOT / "report-deny.txt")
     try:
-        lines = Path(path or ROOT / "report-deny.txt").read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = source.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        if source.is_symlink():
+            raise PrivacyConfigError from None
         return out
+    except (OSError, UnicodeError):
+        raise PrivacyConfigError from None
     for ln in lines:
         ln = ln.strip()
         if not ln or ln.startswith("#"):
@@ -121,6 +136,14 @@ def template_gaps(kind, body):
 
 
 def main(argv=None):
+    try:
+        return report(argv)
+    except PrivacyConfigError:
+        print(json.dumps({"status": "failed", "why": "Check the registry and report-deny.txt. Nothing sent."}))
+        return 1
+
+
+def report(argv=None):
     ap = argparse.ArgumentParser(prog="rainbowomma-report")
     ap.add_argument("kind", choices=["bug", "feature", "scan"])
     ap.add_argument("files", nargs="*", help="scan: the files to scan")
@@ -158,7 +181,7 @@ def main(argv=None):
         print(json.dumps({"status": "refused", "findings": [f"{w}:{n}: {k}" for w, n, k in hits],
                           "missingHeadings": gaps, "why": "fix the text and run it again — nothing was sent"}, ensure_ascii=False))
         return 2
-    cmd = ["gh", "issue", "create", "-R", a.repo, "--title", a.title, "--body-file", a.body_file, "--label", TEMPLATES[a.kind]["label"]]
+    cmd = ["gh", "issue", "create", "-R", a.repo, "--title", a.title, "--body-file", "-", "--label", TEMPLATES[a.kind]["label"]]
     if a.dry_run:
         print(json.dumps({"status": "would-send", "command": cmd}, ensure_ascii=False))
         return 0
@@ -166,10 +189,13 @@ def main(argv=None):
         print(json.dumps({"status": "failed", "why": "gh is not installed (brew install gh, then gh auth login)"}))
         return 1
     # Send exactly what was checked even if a draft editor saves the file again.
-    cmd[cmd.index("--body-file") + 1] = "-"
-    r = subprocess.run(cmd, input=body, capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(cmd, input=body, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        print(json.dumps({"status": "failed", "why": "Cannot confirm submission. Check GitHub before retrying."}))
+        return 1
     if r.returncode != 0:
-        print(json.dumps({"status": "failed", "why": (r.stderr or r.stdout).strip()[-300:]}, ensure_ascii=False))
+        print(json.dumps({"status": "failed", "why": "GitHub CLI failed. Check GitHub before retrying."}))
         return 1
     print(json.dumps({"status": "sent", "url": r.stdout.strip().splitlines()[-1:][0] if r.stdout.strip() else ""}, ensure_ascii=False))
     return 0

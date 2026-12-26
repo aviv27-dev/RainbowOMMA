@@ -3057,7 +3057,8 @@ privacy_samples = ["https://claude.ai/" + "code/session_example", "Claude-" + "S
                    "Bearer " + "x" * 20, "https://test-box." + "local/", "person" + "@anthropic.com"]
 check("report: refuse session references, browser tokens, auth headers, hosts and non-bot mail",
       all(rp.scan(sample, terms=[], deny=[]) for sample in privacy_samples))
-NOREG = tmp / "no-such-registry.json"
+NOREG = tmp / "empty-test-registry.json"
+NOREG.write_text('{"agents": {}}')
 rp.REGISTRY = NOREG
 leaky = "\n".join(["mail me: someone@example.org", "see /Users/someone/bin/browsers.json", "ssh 192.168.1.20", "tailnet " + ".".join(("100", "101", "2", "3")),
                    "host box." + "tail" + "1234.ts.net", "key s" + "k-abcdefghijklmnop", "call +1 555 010 1234"])
@@ -3096,6 +3097,12 @@ fake_gh_dir = tmp / "fake-gh"; fake_gh_dir.mkdir(); (fake_gh_dir / "gh").write_t
 renv = dict(os.environ, PATH=f"{fake_gh_dir}:{os.environ['PATH']}", RAINBOW_HOME=str(tmp / "report-home"), BROWSER_OWNER_REGISTRY=str(NOREG),
             USER="nobodyhere", LOGNAME="nobodyhere")
 rr_ = lambda *a: subprocess.run(["bash", str(HERE / "rainbowomma-report"), *a], capture_output=True, text=True, env=renv)
+missing_env = dict(renv, BROWSER_OWNER_REGISTRY=str(tmp / "synthetic-private-file"))
+bad_registry = subprocess.run(["bash", str(HERE / "rainbowomma-report"), "feature", "--title", "Colors",
+                               "--body-file", str(gb)], capture_output=True, text=True, env=missing_env)
+check("report: missing explicit registry fails before publication without exposing the file path",
+      bad_registry.returncode == 1 and json.loads(bad_registry.stdout)["status"] == "failed"
+      and "synthetic-private-file" not in bad_registry.stdout + bad_registry.stderr and not (tmp / "gh-calls.txt").exists())
 r_bad = rr_("feature", "--title", "Colors for agents", "--body-file", str(bb))
 r_tl = rr_("feature", "--title", "mail someone@example.org", "--body-file", str(gb))
 r_dry = rr_("feature", "--title", "Colors for agents", "--body-file", str(gb), "--dry-run")
@@ -3104,7 +3111,7 @@ r_send = rr_("feature", "--title", "Colors for agents", "--body-file", str(gb))
 gh_calls = (tmp / "gh-calls.txt").read_text() if (tmp / "gh-calls.txt").exists() else ""
 check("report: a finding in the body or the title → refused (exit 2) and gh is never run; a dry run shows the command only",
       r_bad.returncode == 2 and json.loads(r_bad.stdout)["findings"] == ["body:10: home path"] and r_tl.returncode == 2
-      and r_dry.returncode == 0 and json.loads(r_dry.stdout)["status"] == "would-send" and not calls_before, (r_bad.stdout, r_tl.stdout, r_dry.stdout))
+      and r_dry.returncode == 0 and json.loads(r_dry.stdout)["status"] == "would-send" and str(gb) not in r_dry.stdout and not calls_before, (r_bad.stdout, r_tl.stdout, r_dry.stdout))
 check("report: a clean report goes to gh issue create on the repository, with the template's label",
       r_send.returncode == 0 and json.loads(r_send.stdout)["status"] == "sent"
       and gh_calls.strip() == "issue create -R aviv27-dev/RainbowOMMA --title Colors for agents --body-file - --label enhancement"
