@@ -67,7 +67,7 @@ fi
 [ -d "$BIN/__pycache__" ] && run rm -rf "$BIN/__pycache__"
 if [ -f "$ROOT/backups.txt" ]; then
   while IFS="$(printf '\t')" read -r path saved; do
-    if [ -e "$saved" ] && [ ! -e "$path" ]; then echo "→ your own $path put back"; run mv "$saved" "$path"; fi
+    if { [ -e "$saved" ] || [ -L "$saved" ]; } && [ ! -e "$path" ] && [ ! -L "$path" ]; then echo "→ your own $path put back"; run mv "$saved" "$path"; fi
   done < "$ROOT/backups.txt"
 fi
 [ "$DRY" = 1 ] || rm -f "$MANIFEST" "$ROOT/backups.txt" "$ROOT/installed-version"

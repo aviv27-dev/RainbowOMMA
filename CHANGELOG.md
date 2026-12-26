@@ -36,6 +36,8 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- `install.sh` never writes through a link in the tools folder: the link is saved and replaced, and the file it leads to
+  stays as it is. `uninstall.sh` puts the link back.
 - The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
