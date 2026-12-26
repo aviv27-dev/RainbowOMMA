@@ -12,6 +12,21 @@ RainbowOMMA itself works with any agent that can run a shell command: the agent 
 
 Pattern rules only see the command text an agent runs; `browser-owner`'s own checks stay the real protection.
 
+## Verify the Bash hook
+
+Doctor checks four user settings files separately. A configured entry may be disabled or match a different tool.
+Project settings, plugins and other adapters are outside this inventory. A missing entry only describes the file shown.
+
+In each Claude Code or Codex CLI session, ask the agent to issue exactly `~/bin/rainbowomma-doctor guard-probe`
+as one Bash call (or omit `~/bin/` if installed on PATH). A deliberate hook denial with a fresh probe ID,
+`verified` and `current-call` confirms the guard received that call. The ID is for that single observation.
+The two clients share the hook format. The result applies only to the client and conversation you ran it in.
+Repeat after any change. Doctor never carries a success over to another call, tool or client.
+
+If the command reaches the shell it prints `unverified` and exits 1. A generic denial, missing session ID,
+wrapped command or hidden hook output also leaves the check unverified. Check adapter installation and
+trust in Codex `/hooks`, then retry. Running the command from a terminal cannot verify the agent.
+
 ## At a glance
 
 | Agent | Guardrail plug-in | Blocks by content? | Colored cursor (MCP) | Adapter status |

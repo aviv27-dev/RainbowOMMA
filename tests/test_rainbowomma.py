@@ -1457,6 +1457,36 @@ check("chrome: the agent's own Chrome app is the one opened; a channel that isn'
       rc == 0 and opened and opened[0][4] == ZED_LOCAL["chrome_app"] and missing[0] == 1 and "nowhere" in missing[1], (opened, missing))
 
 # ── doctor, --adapter, uninstall ──
+probe_dr = load("rainbowomma-doctor.py")
+probe_cmd = "~/bin/rainbowomma-doctor guard-probe"
+for client, adapter in (("Claude Code", "claude-code/settings.json"), ("Codex CLI", "codex/hooks.json")):
+    path = HERE.parent / "adapters" / adapter
+    check(client + " guard: template is configured", probe_dr.guard_config(path, "PreToolUse") == "configured")
+    ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": probe_cmd}, "session_id": "private-test"}
+    replies = [run_guard(ev) for _ in range(2)]
+    check(client + " guard: deliberate denial, fresh evidence, no session ID",
+          all(rc == 2 and not out and "private-test" not in err and json.loads(err)["status"] == "verified"
+              for rc, out, err in replies) and len({json.loads(r[2])["probe"] for r in replies}) == 2)
+    fallback = subprocess.run([str(HERE / "rainbowomma-doctor"), "guard-probe"], text=True, capture_output=True)
+    check(client + " guard: no hook never verifies", fallback.returncode == 1 and json.loads(fallback.stdout)["status"] == "unverified")
+    for change in ({"session_id": ""}, {"tool_name": "Read"}, {"hook_event_name": "PostToolUse"},
+                   {"tool_input": {"command": probe_cmd + " && echo extra"}}):
+        check(client + " guard: other calls cannot verify", '"verified"' not in run_guard(dict(ev, **change))[2])
+probe_dr.GUARD_CLIENTS = {
+    "Claude Code": (str(HERE.parent / "adapters/claude-code/settings.json"), "PreToolUse"),
+    "Codex CLI": (str(tmp / "no-codex-config.json"), "PreToolUse"),
+}
+inventory = list(probe_dr.guard_checks())
+check("doctor: one client configured cannot verify either client or configure its neighbor",
+      [row["configuration"] for row in inventory] == ["configured", "missing"]
+      and all(row["verification"] == "unverified" and not row["needed"] for row in inventory)
+      and "/hooks" in inventory[1]["fix"], inventory)
+probe_path = tmp / "probe.json"
+probe_path.write_text('{"notes":"rainbowomma-guard"}')
+check("doctor: unrelated mention is not a hook", probe_dr.guard_config(probe_path, "PreToolUse") == "missing")
+probe_path.write_text("{")
+check("doctor: malformed settings are unknown", probe_dr.guard_config(probe_path, "PreToolUse") == "unknown")
+
 denv = dict(genv, BROWSER_OWNER_REGISTRY=str(REG), RAINBOW_LANG="en")
 r = subprocess.run(["bash", str(HERE / "rainbowomma-doctor"), "--json"], capture_output=True, text=True, env=denv)
 dj = json.loads(r.stdout)

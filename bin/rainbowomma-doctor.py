@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,49 @@ def osa_ok(script):
     if r.returncode == 0:
         return True
     return False if "-1743" in (r.stderr or "") or "not allowed" in (r.stderr or "").lower() else None
+
+
+# Inventory of user-level settings only. A hook can be present but disabled.
+GUARD_CLIENTS = {
+    "Claude Code": ("~/.claude/settings.json", "PreToolUse"),
+    "Codex CLI": ("~/.codex/hooks.json", "PreToolUse"),
+    "Gemini CLI": ("~/.gemini/settings.json", "BeforeTool"),
+    "Cursor": ("~/.cursor/hooks.json", "beforeShellExecution"),
+}
+
+
+def guard_config(path, event):
+    try:
+        config = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+        groups = config.get("hooks", {}).get(event, [])
+        if not isinstance(groups, list):
+            return "unknown"
+        for group in groups:
+            for entry in group.get("hooks", [group]):
+                command = entry.get("command")
+                if isinstance(command, str):
+                    words = shlex.split(command)
+                    if words and Path(words[0]).name == "rainbowomma-guard":
+                        return "configured"
+        return "missing"
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError, AttributeError, TypeError):
+        return "unknown"
+
+
+def guard_checks():
+    for client, (path, event) in GUARD_CLIENTS.items():
+        state = guard_config(path, event)
+        advice = t("dr.probe_hint") if client in ("Claude Code", "Codex CLI") else t("dr.guard_manual")
+        if client == "Codex CLI":
+            advice += " " + t("dr.trust")
+        detail = t("dr.config_" + state) + " · " + path
+        if state == "configured":
+            detail += " · " + advice
+        yield dict(check(t("dr.guard_client", client=client), state == "configured", detail,
+                         t("dr.guard_fix") + " " + advice, needed=False),
+                   client=client, configuration=state, verification="unverified")
 
 
 def run_checks(launch_agents=None):
@@ -98,9 +142,7 @@ def run_checks(launch_agents=None):
     for label, flag in (("com.rainbowomma.agent-office-sweep", "--with-sweep"), ("com.rainbowomma.heal", "--with-heal")):
         other = job_scheduled(la, label)
         out.append(check(t("dr.job", label=label), bool(other), "" if other in (True, None) else str(other), t("dr.job_fix", flag=flag), needed=False))
-    guard_users = [f for f in ("~/.claude/settings.json", "~/.codex/hooks.json", "~/.gemini/settings.json", "~/.cursor/hooks.json")
-                   if "rainbowomma-guard" in _read(f)]
-    out.append(check(t("dr.guard"), bool(guard_users), ", ".join(guard_users), t("dr.guard_fix"), needed=False))
+    out.extend(guard_checks())
     tray = Path(os.path.expanduser(os.environ.get("RAINBOW_DOCK_APPS") or "~/Applications/RainbowOMMA"))   # the agents' group in the Dock (#77)
     apps = sorted(tray.glob("*.app")) if tray.is_dir() else []
     docked = None
@@ -515,6 +557,10 @@ def merged_logs(since="", n=200):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv == ["guard-probe"]:
+        # An active PreToolUse hook stops this exact call before the shell runs.
+        print(json.dumps({"status": "unverified", "tool": "Bash", "fix": t("dr.probe_failed")}, ensure_ascii=False))
+        return 1
     if argv[:1] == ["status"]:                   # rainbowomma-doctor status [--json]: the running system on one screen
         sys.path.insert(0, str(HERE))
         st = status()

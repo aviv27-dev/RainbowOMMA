@@ -122,6 +122,7 @@ H = {
     "rainbowomma-doctor": {
         "commands": [
             ("[--json]", "help.rainbowomma-doctor.1", "rainbowomma-doctor"),
+            ("guard-probe", "help.rainbowomma-doctor.probe", "rainbowomma-doctor guard-probe"),
             ("status [--json]", "help.rainbowomma-doctor.2", "rainbowomma-doctor status"),
             ("logs [--since DATE] [-n N]", "help.rainbowomma-doctor.3", "rainbowomma-doctor logs --since 2026-11-01"),
         ],
