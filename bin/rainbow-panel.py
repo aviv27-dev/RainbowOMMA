@@ -5,11 +5,13 @@ A sidebar (overview, compare settings, each agent, the settings for all, the hea
 browsers.json — changed only through browser-owner's own validation, so a bad row is refused and the file stays as it was.
 
 A standard-library HTTP server on 127.0.0.1 only, with a random key per launch: every /api call must carry it (X-Panel-Key) and
-come with the panel's own Host, so no web page in any browser on this Mac can drive it. It exits by itself a minute after the
-window stops asking. The window is rainbow-panel.js (a native AppKit window with a web view — no browser profile is opened).
+come with the panel's own Host, so no web page in any browser on this Mac can drive it.
+The window is rainbow-panel.js (a native AppKit window with a web view — no browser profile is opened), a process this one
+starts: the server lives as long as its window, however long that is covered, on another Space or asleep with the Mac.
 
-    rainbow-panel.py [--port 8790]        prints {"url": ...} once listening
-    rainbow-panel.sh                      what an icon runs: starts this, then opens the window
+    rainbow-panel.py [--port 8790]        prints {"url": ...} once listening; ends a minute after the last request
+    rainbow-panel.py --window             with its window: ends when the window does, and closes it when it is stopped
+    rainbow-panel.sh                      what an icon runs: brings the window forward, or starts this with --window
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -35,7 +38,7 @@ DESK = Path(os.environ.get("RAINBOW_DESK") or HERE / "desk-browser.sh")
 HUMAN_CHROME = HERE / "human-chrome.sh"
 CHROME_EXE = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 HUMAN_COLOR = "#B0BEC5"                     # the human's default color (browser-owner human-theme, the Dock group)
-IDLE_EXIT = 60
+IDLE_EXIT, IDLE_LOOK_S = 60, 5
 _spec = importlib.util.spec_from_file_location("browser_owner", HERE / "browser-owner.py")
 bo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bo)
@@ -360,19 +363,49 @@ class H(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
+def old_windows(rows):
+    """the pids of panel windows left from before (their server is gone, or is being replaced): rows of `ps -axo pid=,command=`"""
+    mark = f"osascript -l JavaScript {HERE / 'rainbow-panel.js'} "
+    return [int(r.split(None, 1)[0]) for r in rows if mark in r and r.split(None, 2)[1].rsplit("/", 1)[-1] == "osascript"]
+
+
+def open_window(url):
+    """close any window left from before, then open this server's own → its process"""
+    run = Path(bo.SHARED) / "panel"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "pid").write_text(f"{os.getpid()}\n")
+    for pid in old_windows(subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout.splitlines()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    return subprocess.Popen(["osascript", "-l", "JavaScript", str(HERE / "rainbow-panel.js"), url, t("panel.title"), str(run / "raise"),
+                             str(HERE / "rainbow-panel.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument("--window", action="store_true", help="open the panel's window, and live as long as it does")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--demo", action="store_true", help="fixed generic agents; reads nothing on this Mac and changes nothing")
     a = ap.parse_args(argv)
     global DEMO
     DEMO = a.demo
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
-    print(json.dumps({"url": f"http://127.0.0.1:{a.port}/#{KEY}", "title": t("panel.title")}, ensure_ascii=False), flush=True)
+    url = f"http://127.0.0.1:{a.port}/#{KEY}"
+    win = open_window(url) if a.window else None
+    print(json.dumps({"url": url, "title": t("panel.title")}, ensure_ascii=False), flush=True)
+    if win:
+        def stop(*_):
+            win.terminate()
+            os._exit(0)
+        signal.signal(signal.SIGTERM, stop)
+        threading.Thread(target=lambda: (win.wait(), os._exit(0)), daemon=True).start()
+        srv.serve_forever()
 
     def reaper():
         while True:
-            time.sleep(5)
+            time.sleep(IDLE_LOOK_S)
             if time.time() - LAST[0] > IDLE_EXIT:
                 os._exit(0)
     threading.Thread(target=reaper, daemon=True).start()

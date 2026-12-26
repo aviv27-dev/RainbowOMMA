@@ -17,9 +17,10 @@ const SIZES = { default: [1220, 740], small: [900, 560] };
   const port = await freePort();
   const srv = spawn('python3', ['-I', path.join(ROOT, 'bin', 'rainbow-panel.py'), '--demo', '--port', String(port)],
                     { env: { ...process.env, RAINBOW_HOME: home, BROWSER_OWNER_REGISTRY: path.join(home, 'absent.json'), RAINBOW_LANG: 'en' } });
-  const url = await new Promise((res, rej) => { srv.stdout.once('data', d => res(JSON.parse(String(d).split('\n')[0]).url)); srv.once('exit', c => rej(new Error('panel exited ' + c))); });
-  const b = await chromium.launch();
+  let b;                                     // whatever fails from here on, the demo server ends with this script
   try {
+  const url = await new Promise((res, rej) => { srv.stdout.once('data', d => res(JSON.parse(String(d).split('\n')[0]).url)); srv.once('exit', c => rej(new Error('panel exited ' + c))); });
+  b = await chromium.launch();
     for (const [size, [width, height]] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) for (const lang of ['en', 'he']) {
       const pg = await b.newPage({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme });
       pg.on('pageerror', e => { throw e; });
@@ -33,6 +34,6 @@ const SIZES = { default: [1220, 740], small: [900, 560] };
       }
       await pg.close();
     }
-  } finally { await b.close(); srv.kill(); }
+  } finally { srv.kill(); await b?.close(); }
   console.log(JSON.stringify({ status: 'ok', out }));
 })().catch(e => { console.error(e); process.exit(1); });
