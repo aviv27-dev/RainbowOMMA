@@ -67,14 +67,29 @@ def guard_config(path, event):
         groups = config.get("hooks", {}).get(event, [])
         if not isinstance(groups, list):
             return "unknown"
+        result = "missing"
         for group in groups:
             for entry in group.get("hooks", [group]):
                 command = entry.get("command")
-                if isinstance(command, str):
-                    words = shlex.split(command)
-                    if words and Path(words[0]).name == "rainbowomma-guard":
-                        return "configured"
-        return "missing"
+                if not isinstance(command, str) or "rainbowomma-guard" not in command:
+                    continue
+                # This is an inventory. Never execute shell fragments or evaluate user regexes.
+                words = shlex.split(command)
+                if not words or Path(words[0]).name != "rainbowomma-guard":
+                    result = "unknown"
+                    continue
+                if event == "PreToolUse":
+                    matcher = group.get("matcher", "")
+                    if matcher not in ("", "*", ".*"):
+                        if not isinstance(matcher, str) or not re.fullmatch(r"\^?\w+(?:\|\w+)*\$?", matcher):
+                            result = "unknown"
+                            continue
+                        if "Bash" not in matcher.strip("^$").split("|"):
+                            if result == "missing":
+                                result = "other_tool"
+                            continue
+                return "configured"
+        return result
     except FileNotFoundError:
         return "missing"
     except (OSError, ValueError, AttributeError, TypeError):
@@ -90,8 +105,10 @@ def guard_checks():
         detail = t("dr.config_" + state) + " · " + path
         if state == "configured":
             detail += " · " + advice
+        if state == "missing":
+            advice = t("dr.guard_fix") + " " + advice
         yield dict(check(t("dr.guard_client", client=client), state == "configured", detail,
-                         t("dr.guard_fix") + " " + advice, needed=False),
+                         advice, needed=False),
                    client=client, configuration=state, verification="unverified")
 
 

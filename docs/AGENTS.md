@@ -15,6 +15,8 @@ Pattern rules only see the command text an agent runs; `browser-owner`'s own che
 ## Verify the Bash hook
 
 Doctor checks four user settings files separately. A configured entry may be disabled or match a different tool.
+For Claude Code and Codex CLI, a simple matcher that excludes Bash reports `other_tool`.
+Wrapped guard commands and complex matchers report `unknown`. Try the live probe before changing settings.
 Project settings, plugins and other adapters are outside this inventory. A missing entry only describes the file shown.
 
 In each Claude Code or Codex CLI session, ask the agent to issue exactly `~/bin/rainbowomma-doctor guard-probe`

@@ -1484,6 +1484,22 @@ check("doctor: one client configured cannot verify either client or configure it
 probe_path = tmp / "probe.json"
 probe_path.write_text('{"notes":"rainbowomma-guard"}')
 check("doctor: unrelated mention is not a hook", probe_dr.guard_config(probe_path, "PreToolUse") == "missing")
+probe_dr.GUARD_CLIENTS = {"Codex CLI": (str(probe_path), "PreToolUse")}
+def probe_inventory(*pairs):
+    groups = [{"matcher": m, "hooks": [{"type": "command", "command": c}]} for m, c in pairs]
+    probe_path.write_text(json.dumps({"hooks": {"PreToolUse": groups}}))
+    return next(probe_dr.guard_checks())
+
+plain_guard = "/Users/you/bin/rainbowomma-guard"
+for prefix in ("RAINBOW_AGENT=alpha ", "env RAINBOW_AGENT=alpha ", "bash ", "my-hook && "):
+    wrapped = probe_inventory(("Bash", prefix + plain_guard))
+    check("doctor: a wrapped guard needs a probe, never a second install",
+          wrapped["configuration"] == "unknown" and "guard-probe" in wrapped["fix"] and "install.sh" not in wrapped["fix"])
+check("doctor: guard for a different tool is not Bash evidence",
+      probe_inventory(("Read|Write", plain_guard))["configuration"] == "other_tool")
+check("doctor: an ambiguous matcher does not hide a later Bash entry",
+      probe_inventory(("B.*", plain_guard))["configuration"] == "unknown"
+      and probe_inventory(("B.*", plain_guard), ("Bash|Read", plain_guard))["configuration"] == "configured")
 probe_path.write_text("{")
 check("doctor: malformed settings are unknown", probe_dr.guard_config(probe_path, "PreToolUse") == "unknown")
 
