@@ -45,13 +45,13 @@ shape; please report anything that doesn't work on your version.
 
 ## Add one agent
 
-After installation, run `python3 -I ~/bin/rainbow_setup.py` in a terminal. Choose a new agent name,
-a color and an optional port. Press Enter for automatic port selection. Review the proposed profile
+After installation, run `python3 -I ~/bin/rainbow_setup.py` in your own interactive terminal. Agent sessions and piped input are refused. Choose a new agent name,
+a color, an optional port and a connection mode. Prefer the default `pipe`. With `port`, other local programs can control the browser. Press Enter for automatic port selection. Review the proposed profile
 under `~/agents`. Press Enter to cancel or type `yes` to save. Port availability is checked again
 when saving. This does not reserve a socket until the browser starts.
 
 The command saves a private copy of the original registry beside it before adding one row.
-Keep the backup local. It contains all registry settings. The profile is created at first launch.
+The five most recent setup copies for this registry are retained. Keep them local. It contains all registry settings. The profile is created at first launch.
 The command leaves existing entries, browser processes and client settings alone.
 Follow the adapter instructions below. Where Doctor supports `guard-probe`, ask the agent to
 run `~/bin/rainbowomma-doctor guard-probe` as a single Bash call in the intended client.

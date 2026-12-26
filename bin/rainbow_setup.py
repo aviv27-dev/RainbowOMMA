@@ -1,6 +1,7 @@
 """Add one agent to an installed registry. Run with python3 -I ~/bin/rainbow_setup.py."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import socket
@@ -30,6 +31,7 @@ class Plan(NamedTuple):
     color: str
     port: int
     profile: str
+    cdp: str
 
 
 def available(port):
@@ -41,7 +43,14 @@ def available(port):
         return False
 
 
-def preview(path, name, color, port=None):
+def require_person():
+    if "RAINBOW_AGENT" in os.environ or not sys.stdin or not sys.stdin.isatty():
+        raise PermissionError(t("setup.person"))
+
+
+def preview(path, name, color, port=None, cdp="pipe"):
+    if cdp not in ("port", "pipe"):
+        raise ValueError(t("setup.mode_error"))
     if path.is_symlink():
         raise ValueError(t("setup.registry"))
     agents = bo.registry(path)
@@ -72,24 +81,27 @@ def preview(path, name, color, port=None):
                for a, b in (agent["ports"] for agent in agents.values())):
             continue
         if not any(lo <= p <= hi for p in reserved) and available(candidate):
-            return Plan(name, color, candidate, profile)
+            return Plan(name, color, candidate, profile, cdp)
     raise ValueError(t("panel.no_port") if port is None else t("setup.port_busy"))
 
 
 def save(path, plan):
     """Recheck the confirmed choices under the settings lock. Never substitute another port."""
+    require_person()
     backup = None
+    prefix = ".rainbow-setup-" + hashlib.sha256(os.fsencode(path.name)).hexdigest()[:16] + "-"
 
     def add(raw):
-        if preview(path, plan.name, plan.color, plan.port) != plan:
+        require_person()
+        if preview(path, plan.name, plan.color, plan.port, plan.cdp) != plan:
             raise ValueError(t("setup.changed"))
-        raw["agents"][plan.name] = dict(label=plan.name, color=plan.color, port=plan.port, profile=plan.profile)
+        raw["agents"][plan.name] = dict(label=plan.name, color=plan.color, port=plan.port, profile=plan.profile, cdp=plan.cdp)
 
     def validate(candidate):
         nonlocal backup
         bo.registry(candidate)
         old = path.read_bytes()
-        fd, name = tempfile.mkstemp(dir=path.parent, prefix=".rainbow-setup-", suffix=".bak")
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=prefix, suffix=".bak")
         backup = Path(name)
         try:
             with os.fdopen(fd, "wb") as f:
@@ -101,15 +113,29 @@ def save(path, plan):
             raise
 
     settings.write(add, path, check=validate)
+    # Prune only this registry's completed setup copies, after the write succeeded.
+    try:
+        older = [x for x in path.parent.glob(prefix + "????????.bak")
+                 if x != backup and not x.is_symlink() and x.is_file()]
+        for stale in sorted(older, key=lambda x: x.stat().st_mtime_ns, reverse=True)[4:]:
+            stale.unlink()
+    except OSError:
+        print(t("setup.prune"), file=sys.stderr)
     return backup
 
 
 def main():
     try:
+        require_person()
+        if not bo.REGISTRY.exists():
+            raise ValueError(t("setup.install"))
         name = input(t("setup.name"))
         color = input(t("setup.color")).strip() or "#7E57C2"
         port = input(t("setup.port")).strip()
-        plan = preview(bo.REGISTRY, name, color, int(port) if port else None)
+        if port and (not port.isascii() or not port.isdecimal() or len(port) != 4):
+            raise ValueError(t("setup.port_busy"))
+        mode = input(t("setup.mode")).strip().lower() or "pipe"
+        plan = preview(bo.REGISTRY, name, color, int(port) if port else None, mode)
         print(t("setup.preview", **plan._asdict()))
         if input(t("setup.confirm")).strip().lower() not in ("yes", t("setup.yes")):
             print(t("setup.cancel"))
