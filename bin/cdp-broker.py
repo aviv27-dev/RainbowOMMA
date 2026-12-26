@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import collections
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -48,6 +49,10 @@ try:
     import rainbow_hold  # noqa: E402
 except Exception:
     rainbow_hold = None
+try:
+    import rainbow_keepwarm  # noqa: E402
+except Exception:
+    rainbow_keepwarm = None
 CLICK_CHECK_EVERY_S = 2.0
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
 RUNS_CODE = ("Runtime.evaluate", "Runtime.callFunctionOn")
@@ -174,6 +179,20 @@ class Client:
                 return
 
 
+class Asker:
+    """the broker's own questions to Chrome, answered to it alone: in `pending` and `owner` it stands where a client does"""
+    open, root = True, None
+
+    def __init__(self):
+        self.cv, self.answers = threading.Condition(), {}
+
+    def send(self, msg):
+        if "id" in msg:                           # events of its sessions are nobody's
+            with self.cv:
+                self.answers[msg["id"]] = msg
+                self.cv.notify_all()
+
+
 class Broker:
     def __init__(self, a, shared):
         self.a, self.shared = a, Path(shared)
@@ -259,6 +278,9 @@ class Broker:
         target = self.owner.get(sid) if sid else None
         if sid and target is None:
             return                                        # a session nobody here owns (its client is gone): dropped
+        if msg.get("method") == "Runtime.executionContextCreated" and rainbow_keepwarm and \
+                ((msg.get("params") or {}).get("context") or {}).get("name") == rainbow_keepwarm.WORLD:
+            return                                        # where the broker's own code runs: no client works in it
         if target and msg.get("method") in CONTEXTS:
             with self.ctx_lock:                           # kept and sent in one step: renew_contexts never sends a stale one
                 self.keep_context(sid, msg)
@@ -348,6 +370,50 @@ class Broker:
         """from the thread that reads Chrome's pipe: it never waits on a write"""
         self.owner.pop(sid, None)
         threading.Thread(target=self.detach, args=(sid, parent), daemon=True).start()
+
+    @contextlib.contextmanager
+    def link(self):
+        """a browser session of the broker's own, for as long as the `with` lasts → ask(method, params, session, timeout, stop)
+        → Chrome's result, or None (an error, no answer in time, stop() came true). None instead of ask: no such session."""
+        me = Asker()
+
+        def ask(method, params, session=None, timeout=10.0, stop=None):
+            gid, until = next(self.ids), time.time() + timeout
+            with self.mu:
+                self.pending[gid] = (me, gid)
+            sid = session or me.root
+            self.to_browser({"id": gid, "method": method, "params": params, **({"sessionId": sid} if sid else {})})
+            with me.cv:
+                while gid not in me.answers and time.time() < until and not self.done.is_set() and not (stop and stop()):
+                    me.cv.wait(0.25)
+                got = me.answers.pop(gid, None)
+            if got is None:
+                with self.mu:
+                    self.pending.pop(gid, None)
+            return (got or {}).get("result")
+        try:
+            root = (ask("Target.attachToBrowserTarget", {}) or {}).get("sessionId")
+            me.root = root
+            yield ask if root else None
+        finally:
+            me.open = False
+            for sid in [s for s, o in list(self.owner.items()) if o is me]:
+                self.forget(sid)
+            if me.root:
+                self.detach(me.root)
+
+    def keep_warm(self):
+        rows = self.a.get("keepWarm")
+        if not rows or not rainbow_keepwarm:
+            return
+
+        def receipt(result, site, http):
+            try:
+                import rainbow_receipts
+                rainbow_receipts.write("cdp-broker", "keep-warm", self.a["name"], "hold", result, site=site, http=http)
+            except Exception:
+                pass
+        threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
     def person_here(self):
         """is a person at the Mac (rainbow_presence) — asked at most every 5 s"""
@@ -537,6 +603,7 @@ def chrome_argv(a):
     """the agent's Chrome on a pipe — the same flags as on a port, without the port"""
     app = Path(a.get("chrome_app") or "/Applications/Google Chrome.app")
     return [str(app / "Contents" / "MacOS" / app.name[:-4]), f"--user-data-dir={a['profile']}", "--remote-debugging-pipe",
+            *([f"--profile-directory={a['profileDirectory']}"] if a.get("profileDirectory") else []),
             "--disable-blink-features=AutomationControlled",  # else the pipe sets navigator.webdriver and Google refuses sign-in
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
             "--disable-features=OptimizationGuideOnDeviceModel", "--no-first-run", "--no-default-browser-check",
@@ -564,6 +631,7 @@ def run(a, shared):
     b = Broker(a, shared)
     b.start_chrome()
     b.load_tab_focus()
+    b.keep_warm()
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
     threading.Thread(target=b.serve, args=(tcp, False), daemon=True).start()
     try:

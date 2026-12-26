@@ -106,6 +106,21 @@ Three times an agent stops and asks its person — in its own chat, whatever tha
 While it waits it reminds them. When they say go on, `browser-owner resume <agent>` — or they press **Continue** next
 to its name in the menu bar. Another agent can't lift it. `browser-owner holds` lists who waits.
 
+**Its sites can stay signed in meanwhile** (pipe mode). A site that signs out a quiet tab would do so during a long wait,
+because the agent's own script is refused too. List such sites in the agent's row, and restart its browser:
+
+```json
+"keepWarm": [{"match": "portal.example", "url": "https://portal.example/home", "everyMinutes": 7,
+              "signedOut": ["/login"], "signedIn": "Sign out", "skipWhenPath": ["/forms/"], "idleEvents": true}]
+```
+
+While the agent waits, the broker itself asks for `url` (a GET, with the tab's cookies) from a tab already open on that
+exact host; choose a page that a GET changes nothing on. The first time is one interval after the wait began. All but
+`match` and `url` can be left out. `signedOut` (part of the final address) and `signedIn` (part of the page) tell whether
+it is still signed in; without them the answer is `unknown`. After `signed-out` it stops until the next wait. A tab on a
+`skipWhenPath` is left alone. `idleEvents` also sends the page a mouse move and a scroll; a page can tell they aren't real.
+`browser-owner holds` shows the last result for each site.
+
 **Continue can also wake the agent.** An agent that asked usually ended its turn, so releasing its browser alone changes
 nothing until someone writes to it. When the person presses Continue, the agent can get one message: it has the
 browser back, what it had asked, read the page again, go on with the same task. Two ways, both off until you set them up:

@@ -4427,6 +4427,93 @@ _th.Event().wait(0.4)
 check("broker: when the hold ends, a page whose helper script was refused is told its live contexts anew — once, and no other page",
       not still and oc.got == [{"method": "Runtime.executionContextsCleared", "params": {}, "sessionId": "P1"}, ctx_ev("P1", 2)], (still, oc.got))
 cbm.rainbow_hold.get = _hget
+# ── keepWarm: an agent's sites stay signed in while it waits; the broker does it, with code of its own ──
+kwm = cbm.rainbow_keepwarm; KW_U = "https://portal.example/home"
+def kw_bad(**k):
+    try:
+        kwm.rules([{"match": "portal.example", "url": KW_U, **k}]); return False
+    except ValueError:
+        return True
+kw1 = kwm.rules([{"match": "portal.example", "url": KW_U}])[0]
+check("keepWarm: a row is checked — https on that exact host, 2 to 240 minutes, plain texts, no key it doesn't know",
+      kw1["everyMinutes"] == 7 and kw1["origin"] == "https://portal.example" and not kw1["idleEvents"] and kwm.rules(None) == []
+      and all(kw_bad(**k) for k in ({"url": "http://portal.example/"}, {"url": "https://other.example/"}, {"url": "https://a.portal.example/"},
+              {"url": "https://portal.example@other.example/"}, {"url": "https://x@portal.example/"}, {"url": KW_U + "#a"}, {"url": KW_U + " b"},
+              {"url": "https://portal.example\\@other.example/"}, {"url": 5}, {"match": "*.portal.example"}, {"everyMinutes": 1}, {"everyMinutes": True},
+              {"everyMinutes": 2.5}, {"signedIn": ""}, {"signedOut": "x"}, {"skipWhenPath": ["forms"]}, {"idleEvents": 1}, {"code": "alert(1)"})))
+kw_t = [{"type": "page", "url": u, "targetId": i} for i, u in (("h", "http://portal.example/"), ("s", "https://a.portal.example/"), ("p", "https://portal.example:8443/"),
+        ("f", "https://portal.example/forms/1"), ("ok", "https://portal.example/x"))] + [{"type": "iframe", "url": KW_U, "targetId": "i"}]
+kw_skip = {**kw1, "skipWhenPath": ["/forms/"]}
+check("keepWarm: only an open page on that very origin, and not one on a path to leave alone",
+      kwm.tab_for(kw_skip, kw_t) == "ok" and kwm.tab_for(kw1, kw_t) == "f" and kwm.tab_for(kw_skip, kw_t[:4]) is None and kwm.tab_for(kw1, kw_t[-1:]) is None)
+check("keepWarm: the page's code is fixed; a row's texts enter it as data only",
+      kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}).startswith(kwm.CODE + "({") and '\\"});alert(1)//\\u2028"' in kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}))
+
+class KwChrome:
+    """answers the broker's own questions as Chrome does: a session of the browser, its tabs, a world, the page's answer"""
+    def __init__(self, tabs, value={"result": "ok", "status": 200}, browser=True):
+        self.tabs, self.value, self.browser, self.got, self.b, self.n, self.on_run = tabs, value, browser, [], None, 0, None
+    def __call__(self, m):
+        self.got.append(m); self.n += 1; me = m["method"]
+        if me == "Runtime.evaluate" and self.on_run: self.on_run()
+        if me == "Runtime.evaluate" and self.value is None: return
+        res = {"Target.attachToBrowserTarget": {"sessionId": f"B{self.n}"}, "Target.getTargets": {"targetInfos": self.tabs}, "Target.attachToTarget": {"sessionId": f"T{self.n}"},
+               "Page.createIsolatedWorld": {"executionContextId": 9}, "Runtime.evaluate": {"result": {"type": "object", "value": self.value}}}.get(me, {})
+        ans = {"id": m["id"], **({"error": {"code": -1}} if me == "Target.attachToBrowserTarget" and not self.browser else {"result": res})}
+        self.b.from_browser(ans)
+    def ran(self): return [m for m in self.got if m["method"] == "Runtime.evaluate"]
+def kw_setup(chrome, **row):
+    b = cbm.Broker(brow, tmp / "kw-home"); chrome.b = b; b.to_browser = chrome; seen = []
+    return b, kwm.Keeper("alpha", kwm.rules([{"match": "portal.example", "url": KW_U, **row}]), b.link, lambda **k: seen.append(k)), seen
+rhx = cbm.rainbow_hold; rhx.resume("alpha"); act_f = cbm.rainbow_presence.activity_path()
+kc = KwChrome(kw_t); kb, kk, kseen = kw_setup(kc, signedIn="Sign out"); kcl = FakeClient(); kcl.local = False; kb.clients.add(kcl); kcl.root = "R"
+kk.tick(time.time() + 9999); free = list(kc.got)
+act0 = act_f.read_bytes() if act_f.exists() else None
+rhx.hold("alpha", "intervened", "a click"); hs = rhx.current("alpha")["since"]
+kk.tick(hs + 7 * 60 - 1); early = list(kc.got); kk.tick(hs + 7 * 60 + 1); one = [m["method"] for m in kc.got]
+kk.sent[0] = hs + 7 * 60 + 1; kk.tick(hs + 10 * 60); again = len(kc.ran()); kk.tick(hs + 14 * 60 + 2)
+check("keepWarm: only while the agent is held; first a whole interval after the hold began, then an interval apart",
+      not free and not early and again == 1 and len(kc.ran()) == 2, (free, early, one))
+check("keepWarm: it only looks up the tabs, attaches, and runs its code in a world of its own — nothing that navigates, shows or closes",
+      one == ["Target.attachToBrowserTarget", "Target.getTargets", "Target.attachToTarget", "Page.createIsolatedWorld", "Runtime.evaluate", "Target.detachFromTarget"]
+      and kc.ran()[0]["params"]["contextId"] == 9 and not kb.pending and not kb.owner and not kcl.got, (one, kb.pending, kb.owner, kcl.got))
+kst = json.loads((rhx.root() / "state" / "keepwarm.json").read_text())["alpha"]
+check("keepWarm: it keeps when, the status and one word — no address; a receipt only when the word changes; it isn't the agent's activity, and the hold stays",
+      set(kst[0]) == {"match", "at", "result", "status"} and (kst[0]["result"], kst[0]["status"]) == ("ok", 200) and kseen == [{"result": "ok", "site": "portal.example", "http": 200}]
+      and (act_f.read_bytes() if act_f.exists() else None) == act0 and rhx.get("alpha")["state"] == "intervened" and kwm.last("alpha") == kst, (kst, kseen))
+kc.got.clear(); kb.from_client(kcl, {"id": 5, "method": "Runtime.evaluate", "params": {"expression": "1"}, "sessionId": "P"}); kb.from_client(kcl, {"id": 6, "method": "Page.navigate", "params": {}, "sessionId": "P"})
+check("keepWarm: the held agent's own evaluate and navigate are refused as before", not kc.got and "exceptionDetails" in kcl.got[0]["result"] and "error" in kcl.got[1], kcl.got)
+kcl.got.clear(); kb.owner["P"] = kcl
+kb.from_browser({"method": "Runtime.executionContextCreated", "sessionId": "P", "params": {"context": {"id": 9, "name": kwm.WORLD}}})
+check("keepWarm: no client is told of the world the broker's code runs in", not kcl.got)
+so = KwChrome(kw_t, {"result": "signed-out", "status": 200, "url": "https://secret.example/"}); _, sk, _ = kw_setup(so)
+sk.tick(hs + 7 * 60 + 1); sk.sent[0] = hs; sk.tick(hs + 60 * 60); s1 = len(so.ran())
+rhx.resume("alpha"); rhx.hold("alpha", "stuck", "x"); hs2 = rhx.current("alpha")["since"]; sk.tick(hs2 + 7 * 60 + 1)
+check("keepWarm: signed out → nothing more until the next hold; whatever else the page answers is dropped",
+      s1 == 1 and len(so.ran()) == 2 and "secret" not in (rhx.root() / "state" / "keepwarm.json").read_text(), len(so.ran()))
+nt = KwChrome(kw_t[:3]); _, nk, nseen = kw_setup(nt); nk.tick(hs2 + 7 * 60 + 1); n1 = len(nt.got); nk.tick(hs2 + 7 * 60 + 6); n2 = len(nt.got); nk.tick(hs2 + 7 * 60 + 40)
+check("keepWarm: no matching tab → nothing runs, and it looks again half a minute later", not nt.ran() and n1 == n2 < len(nt.got) and nseen[0]["result"] == "no-tab", nt.got)
+nb = KwChrome(kw_t, browser=False); _, bk, _ = kw_setup(nb); bk.tick(hs2 + 7 * 60 + 1)
+check("keepWarm: Chrome gives the broker no session of its own → nothing is done", {m["method"] for m in nb.got} == {"Target.attachToBrowserTarget"}, nb.got)
+kwm.FETCH_TIMEOUT_S, _kft = -4.7, kwm.FETCH_TIMEOUT_S
+to = KwChrome(kw_t, None); tb, tk, _ = kw_setup(to); t_was = kwm.last("alpha")[0]["at"]; tk.tick(hs2 + 7 * 60 + 1); t_got = kwm.last("alpha")[0]; kwm.FETCH_TIMEOUT_S = _kft
+check("keepWarm: a page that never answers → error after the timeout, nothing left behind",
+      to.ran() and t_got["result"] == "error" and t_got["at"] > t_was and not tb.pending and not tb.owner, t_got)
+en = KwChrome(kw_t, None); _, ek, _ = kw_setup(en); en_was = kwm.last("alpha"); en.on_run = lambda: rhx.resume("alpha"); ek.tick(hs2 + 7 * 60 + 1)
+check("keepWarm: the hold ends → it stops waiting at once and records nothing", en.ran() and kwm.last("alpha") == en_was and en.got[-1]["method"] == "Target.detachFromTarget", en.got)
+for bad_ in ({"profileDirectory": "../x"}, {"profileDirectory": "a/b"}, {"profileDirectory": ""}, {"profileDirectory": "a..b"}, {"profileDirectory": 1}, {"keepWarm": [{"match": "a.example", "url": "http://a.example/"}]}):
+    kreg = json.loads(REG.read_text()); kreg["agents"]["alpha"].update(bad_); kf = tmp / "kw-reg.json"; kf.write_text(json.dumps(kreg))
+    try:
+        bo.registry(kf); kmsg = ""
+    except ValueError as exc:
+        kmsg = str(exc)
+    check(f"browsers.json: {json.dumps(bad_)[:60]} is refused, naming the agent", kmsg.startswith("alpha"), kmsg)
+kreg = json.loads(REG.read_text()); kreg["agents"]["alpha"].update(profileDirectory="Profile 1", keepWarm=[{"match": "portal.example", "url": KW_U}]); kf.write_text(json.dumps(kreg))
+pa, p0 = bo.registry(kf)["alpha"], bo.registry(REG)["alpha"]; pflag = "--profile-directory=Profile 1"
+check("profileDirectory: Chrome opens that profile, on a port and on a pipe, and its files are the ones used; without it nothing changes",
+      pflag in cbm.chrome_argv(pa) and pflag in bo.chrome_args(pa) and bo.prof_dir(pa).name == "Profile 1" and bo.prof_dir(p0).name == "Default"
+      and [x for x in cbm.chrome_argv(pa) if x != pflag] == cbm.chrome_argv(p0) and [x for x in bo.chrome_args(pa) if x != pflag] == bo.chrome_args(p0)
+      and pa["keepWarm"][0]["match"] == "portal.example" and p0["keepWarm"] == [])
 import rainbow_hold as rh_, rainbow_presence as rp_
 check("hold: a new page is let run while the agent waits (its tool attaches paused) — that isn't the agent working; running code still waits",
       rh_.allowed_while_held("Runtime.runIfWaitingForDebugger") and not rp_.counts_as_activity("Runtime.runIfWaitingForDebugger")

@@ -50,7 +50,7 @@ AGENT_FIELDS = [
     F(key="apps", kind="apps", default={}, section="protection", timing="op"),
     F(key="keepTabs", kind="rules", default=[], section="protection", timing="op", pipeRestart=True),
     *[F(key=k, kind="readonly", section="infrastructure")
-      for k in ("profile", "state", "log", "launcher", "launcherEnv", "onResume", "managedBy", "hermesConfig")],
+      for k in ("profile", "profileDirectory", "keepWarm", "state", "log", "launcher", "launcherEnv", "onResume", "managedBy", "hermesConfig")],
 ]
 # what may change for several agents at once. An agent's name, colour, ports and files are its own; cdp needs changes outside
 # this file too (the agent's own config), one agent at a time
@@ -259,6 +259,8 @@ def values(path=None, raw=None):
                 dflt = "auto"
             if f["key"] == "launcherEnv" and isinstance(got, dict):
                 got = sorted(got)                        # the names only: values can be secrets
+            if f["key"] == "keepWarm" and isinstance(got, list):
+                got = [r["match"] for r in got if isinstance(r, dict) and isinstance(r.get("match"), str)]    # the sites; the rest is in the file
             if f["key"] == "onResume" and isinstance(got, list):
                 got = str(got[0]) if got else None       # the program only, not its words
             vals[f["key"]] = {"value": got if got is not None else dflt, "set": got is not None}

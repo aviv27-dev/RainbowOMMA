@@ -107,6 +107,12 @@ def get(agent):
     return _shown(h) if _held(h) else None
 
 
+def current(agent):
+    """{"id", "since"} of the agent's hold or None — the id stays when a hold changes its state"""
+    h = _read("holds.json").get(agent)
+    return {"id": h.get("id") or h.get("since"), "since": float(h.get("since") or 0)} if _held(h) else None
+
+
 def holds():
     return {k: _shown(v) for k, v in _read("holds.json").items() if _held(v)}
 

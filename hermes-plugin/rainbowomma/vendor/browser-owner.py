@@ -31,6 +31,7 @@ import rainbow_receipts  # noqa: E402
 import rainbow_presence  # noqa: E402
 import rainbow_tabs  # noqa: E402
 import rainbow_hold  # noqa: E402
+import rainbow_keepwarm  # noqa: E402
 from rainbow_i18n import direction, t  # noqa: E402
 import rainbow_next  # noqa: E402
 
@@ -210,6 +211,10 @@ def registry(path=None):
             raise ValueError(f"{name}: {exc}") from None
         if a["cdp"] == "pipe" and a.get("launcher"):
             raise ValueError(f"{name}: cdp pipe starts Chrome itself — it can't go with a launcher")
+        pd = r.get("profileDirectory")                             # which profile inside its user-data-dir, when it has several
+        if pd is not None and (not isinstance(pd, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}", pd) or ".." in pd or pd != pd.strip()):
+            raise ValueError(f"{name}: profileDirectory is the plain name of a folder in its profile, like Default or Profile 1")
+        a["keepWarm"] = rainbow_keepwarm.rules(r.get("keepWarm"), f"{name}: keepWarm")          # its sites, while it waits for its person
         a["restoreTabs"] = str(r.get("restoreTabs") or ("lastJob" if a.get("stayUp") else "none")).strip()   # a browser that
         # closes with every session opens fresh: last session's abandoned tabs never come back in front
         if a["restoreTabs"] not in RESTORE:
@@ -277,7 +282,7 @@ def profile_unsafe(a):
         entries = list(prof.iterdir())
     except OSError as exc:
         return f"{prof}: {exc}"
-    for e in [*entries, *[prof / "Default" / x for x in ("Preferences", "Secure Preferences", "Cookies")]]:
+    for e in [*entries, *[prof_dir(a) / x for x in ("Preferences", "Secure Preferences", "Cookies")]]:
         if e.parent == prof and e.is_symlink() and chrome_marker(e):
             continue                                  # Chrome's own marker (#82) — refusing it would refuse every start
         if e.is_symlink() or (e.exists() and not os.path.realpath(str(e)).startswith(real + os.sep)):
@@ -471,9 +476,18 @@ def really_down(a, probes=3, timeout=10.0, spread=30.0):
     return True
 
 
+def prof_dir(a):
+    """the Chrome profile the agent's browser opens: "profileDirectory" in its row, Chrome's own "Default" without it"""
+    return Path(a["profile"]) / (a.get("profileDirectory") or "Default")
+
+
+def profile_flag(a):
+    return [f"--profile-directory={a['profileDirectory']}"] if a.get("profileDirectory") else []
+
+
 def last_exit_type(a):
     try:
-        return (json.loads((Path(a["profile"]) / "Default" / "Preferences").read_text(encoding="utf-8")).get("profile") or {}).get("exit_type")
+        return (json.loads((prof_dir(a) / "Preferences").read_text(encoding="utf-8")).get("profile") or {}).get("exit_type")
     except (OSError, ValueError):
         return None
 
@@ -494,7 +508,7 @@ def quit_by_person(a, now=None, st=None):
     if last_exit_type(a) != "Normal":
         return False
     try:
-        m = (Path(a["profile"]) / "Default" / "Preferences").stat().st_mtime
+        m = (prof_dir(a) / "Preferences").stat().st_mtime
     except OSError:
         return False
     b = boot_time()
@@ -560,11 +574,11 @@ def paint(a, themed=False):
             av.update({"user_color": color, "user_color2": color})
 
     def local_state(d):
-        ic = d.setdefault("profile", {}).setdefault("info_cache", {}).setdefault("Default", {})
+        ic = d.setdefault("profile", {}).setdefault("info_cache", {}).setdefault(prof_dir(a).name, {})
         ic.update({"name": name, "is_using_default_name": False, "profile_highlight_color": color,
                    "default_avatar_fill_color": color, "default_avatar_stroke_color": color})
 
-    merge(prof / "Default" / "Preferences", prefs)
+    merge(prof_dir(a) / "Preferences", prefs)
     merge(prof / "Local State", local_state)
     return changed
 
@@ -641,7 +655,7 @@ def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
         roots_h = human_bookmark_roots(human_dir)
     except ValueError as exc:
         return {"status": "skipped", "why": f"the human's bookmarks are not readable: {exc}"}
-    dst = Path(a["profile"]) / "Default" / "Bookmarks"
+    dst = prof_dir(a) / "Bookmarks"
     try:
         mine = json.loads(dst.read_text(encoding="utf-8")) if dst.exists() else {"roots": {}}
     except (OSError, ValueError):
@@ -698,7 +712,7 @@ def sync_bookmarks(a, st, human_dir=HUMAN_DIR):
         dst.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(dst, json.dumps(out, ensure_ascii=False, indent=1))   # no checksum: Chrome computes its own
         changed.append(str(dst))
-    pf = Path(a["profile"]) / "Default" / "Preferences"
+    pf = prof_dir(a) / "Preferences"
     try:
         prefs = json.loads(pf.read_text(encoding="utf-8")) if pf.exists() else {}
         if not prefs.get("bookmark_bar", {}).get("show_on_all_tabs"):
@@ -855,7 +869,7 @@ def theme_clean(name):
 def theme_saved(a):
     """the theme extension Chrome has recorded as the profile's theme (a real extension id, not the built-in user color)"""
     try:
-        d = json.loads((Path(a["profile"]) / "Default" / "Preferences").read_text(encoding="utf-8"))
+        d = json.loads((prof_dir(a) / "Preferences").read_text(encoding="utf-8"))
         tid = (d.get("extensions", {}).get("theme") or {}).get("id") or ""
         return tid if re.fullmatch(r"[a-p]{32}", tid) else ""
     except (OSError, ValueError):
@@ -874,7 +888,7 @@ def install_theme(a, folder, timeout=25.0):
         os.dup2(r1, 3); os.dup2(w2, 4); os.setsid()
     app = Path(a.get("chrome_app") or CHROME_APP)
     chrome = str(app / "Contents" / "MacOS" / app.name[:-4])
-    p = subprocess.Popen([chrome, f"--user-data-dir={a['profile']}", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+    p = subprocess.Popen([chrome, f"--user-data-dir={a['profile']}", *profile_flag(a), "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
                           PIPE_NOT_WEBDRIVER,
                           "--no-startup-window", "--no-first-run", "--no-default-browser-check"],
                          preexec_fn=child, close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -956,7 +970,7 @@ def restore_flags(a):
 
 def chrome_args(a):
     port = a["port"]
-    return [f"--user-data-dir={a['profile']}", f"--remote-debugging-port={port}",
+    return [f"--user-data-dir={a['profile']}", *profile_flag(a), f"--remote-debugging-port={port}",
             f"--remote-allow-origins=http://127.0.0.1:{port},http://localhost:{port}",
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
             "--disable-features=OptimizationGuideOnDeviceModel", "--no-first-run", "--no-default-browser-check",
@@ -2272,7 +2286,7 @@ def main(argv=None):
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
     if a.cmd == "holds":                                          # who waits for their person (the menu bar reads this)
-        print(rainbow_next.dumps({"holds": rainbow_hold.holds(), "pings": rainbow_hold.pings()}, ensure_ascii=False))
+        print(rainbow_next.dumps({"holds": rainbow_hold.holds(), "pings": rainbow_hold.pings(), "keepWarm": rainbow_keepwarm.last()}, ensure_ascii=False))
         return 0
     if a.cmd == "recovery":                                       # what fixed a stuck page on that site, for every agent
         site = (a.agent or "").strip().lower()

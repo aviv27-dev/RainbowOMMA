@@ -22,6 +22,12 @@ upgrade prints those in full.
   of yours (`"onResume"` in `browsers.json`). The menu bar shows whether it went on, with "Tell it again" when it didn't.
   Off until you set one of them up; see [docs/AGENTS.md](docs/AGENTS.md#waiting-for-your-person).
 
+- **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
+  row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
+  agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
+  appears. Not for an agent with a `launcher`, which starts Chrome itself.
+
 ### Fixed
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now

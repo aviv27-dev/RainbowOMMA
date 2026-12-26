@@ -354,6 +354,11 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   Code refused during a hold comes back as an exception in the page, the one failure Playwright and puppeteer show as it
   is. Both load a helper script into a page's context once and remember a failure, so when the hold ends the broker tells
   them the contexts of those pages anew. RainbowOMMA's own tools, on the unix socket, get a plain error.
+- **Keep-warm** (`rainbow_keepwarm`, `"keepWarm"`). All clients of an agent share one key, so letting "the keep-alive
+  script" through a hold would let the agent through. The broker does it instead, with fixed code, in a browser session of
+  its own and an isolated world of the page; a row's values enter that code as JSON data. It compares the answer inside the
+  page and gets back one word and the HTTP status. It isn't activity, and no client is told of it — except one that
+  listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.
