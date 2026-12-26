@@ -31,12 +31,45 @@ class PrivacyHook(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.path, env=self.env).decode().strip()
 
-    def check_push(self, allowed):
+    def check_push(self, allowed, old=None):
         tip = self.git("rev-parse", "HEAD")
-        line = f"refs/heads/test {tip} refs/heads/test {'0' * len(tip)}\n"
+        old = old or "0" * len(tip)
+        line = f"refs/heads/test {tip} refs/heads/test {old}\n"
         result = subprocess.run([self.hook], input=line, capture_output=True, text=True, cwd=self.path, env=self.env)
         self.assertEqual(result.returncode, 0 if allowed else 1, result.stderr)
         self.assertNotIn("synthetic-secret", result.stderr)
+
+    def published_main(self):
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-qb", "published")
+        (self.path / "shared").write_text("/Users/" + "synthetic-secret/data" + chr(10))
+        self.git("add", "shared")
+        self.git("commit", "-qm", "Claude-" + "Session: synthetic-secret")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.check_push(True, old=base)
+        self.git("checkout", "-qb", "topic", base)
+        self.git("commit", "--allow-empty", "-qm", "topic")
+        return self.git("rev-parse", "HEAD")
+
+    def test_public_merge(self):
+        tip = self.published_main()
+        self.git("merge", "--no-edit", "published")
+        self.check_push(True)
+        self.check_push(True, old=tip)
+
+    def test_new_content_in_merge(self):
+        tip = self.published_main()
+        self.git("merge", "--no-commit", "published")
+        with (self.path / "shared").open("a") as f:
+            f.write("Claude-" + "Session: synthetic-secret")
+        self.git("commit", "-qam", "merge resolution")
+        self.check_push(False)
+        self.check_push(False, old=tip)
+
+    def test_merge_message(self):
+        tip = self.published_main()
+        self.git("merge", "-m", "Claude-" + "Session: synthetic-secret", "published")
+        self.check_push(False, old=tip)
 
     def test_history(self):
         note = self.path / "note"

@@ -66,8 +66,8 @@ cp -n tools/privacy-pre-push.py "$hooks/pre-push"
 chmod +x "$hooks/pre-push"
 ```
 
-Use a GitHub noreply author address and a public display name. The installed snapshot checks new
-branches against origin/main and updates against the previous remote tip. It checks identities, commit
+Use a GitHub noreply author address and a public display name. The installed snapshot excludes commits already on origin/main and, for updates, the previous remote tip.
+For merges it checks the commit metadata and new content introduced by the resolution. It checks identities, commit
 messages, paths and added lines in each outgoing commit. It stops for binary changes, unreviewed tags
 or unreadable history. Review script changes and refresh both copies together. The scanner checks for a registry beside the script first, then at
 `~/bin/browsers.json` when present. For a custom install, export `BROWSER_OWNER_REGISTRY` in the
