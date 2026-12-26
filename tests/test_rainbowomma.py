@@ -2328,6 +2328,21 @@ left_ = sorted(x.name for x in (mh / "bin").iterdir())
 check("install keeps a file of yours it replaces, and uninstall removes only what it put there unchanged — then puts yours back",
       saved_once and "saved in" not in r2.stdout and left_ == ["browsers.json", "port-owner", "receipts"]
       and (mh / "bin" / "receipts").read_text() == "my own receipts tool\n", (left_, r3.stdout[-400:]))
+# links in the tools folder: replaced, never written through, and back after an uninstall
+lk = tmp / "links-home"; lkb = lk / "bin"; lkb.mkdir(parents=True); (lk / "mine").write_text("mine\n"); (lkb / "browsers.json").write_text('{"agents": {}}')
+lk_to = {"as-agent": "browsers.json", "port-owner": "../mine", "receipts": str(HERE / "receipts"), "sim-owner": "../nowhere"}
+for n_, to_ in lk_to.items():
+    (lkb / n_).symlink_to(to_)
+lk_run = lambda x, *a: subprocess.run(["bash", str(HERE.parent / x), *a], capture_output=True, text=True, env=dict(menv, HOME=str(lk), RAINBOW_HOME=str(lk / ".r")))
+lk_same = lambda: (lkb / "browsers.json").read_text() == '{"agents": {}}' and (lk / "mine").read_text() == "mine\n" and not (lk / "nowhere").exists()
+lk_dry = lk_run("install.sh", "--dry-run"); lk_d = all(os.readlink(lkb / n_) == to_ for n_, to_ in lk_to.items())
+lk_in = lk_run("install.sh"); lk_i = lk_same() and all(not (lkb / n_).is_symlink() and (lkb / n_).read_bytes() == (HERE / n_).read_bytes() for n_ in lk_to)
+lk_un = lk_run("uninstall.sh"); lk_u = lk_same() and all(os.path.islink(lkb / n_) and os.readlink(lkb / n_) == to_ for n_, to_ in lk_to.items())
+check("install: a link where a tool goes is replaced, what it leads to is never written; uninstall puts the link back",
+      lk_dry.returncode == lk_in.returncode == lk_un.returncode == 0 and lk_d and lk_i and lk_u, (lk_d, lk_i, lk_u, lk_in.stderr[-300:], lk_un.stderr[-300:]))
+(lkb / "browsers.json").unlink(); (lkb / "browsers.json").symlink_to("../elsewhere.json"); lk_reg = lk_run("install.sh")
+check("install: a registry that is a link to a missing file is kept and named, and nothing is made where it leads",
+      lk_reg.returncode == 0 and "../elsewhere.json" in lk_reg.stdout and not (lk / "elsewhere.json").exists() and (lkb / "browsers.json").is_symlink(), lk_reg.stdout[-500:])
 # going back after an upgrade (#165): an old version with two edited tools, one file of its own and one unrelated file
 def rb_look(d):
     return {f.name: (f.read_bytes(), f.stat().st_mode & 0o777) for f in d.iterdir() if f.is_file()}
