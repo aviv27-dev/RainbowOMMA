@@ -32,6 +32,7 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
   panel without its server says since when it is old and offers Reopen; an action that failed says so. A window in the
