@@ -2495,6 +2495,27 @@ check("broker: the agent's pipe Chrome does not set navigator.webdriver, so Goog
 preg = json.loads(REG.read_text()); preg["agents"]["alpha"]["cdp"] = "pipe"; preg["agents"]["alpha"].pop("launcher", None); PREG = tmp / "pipe-reg.json"; PREG.write_text(json.dumps(preg))
 pa_ = bo.registry(PREG)["alpha"]
 pipe_cmd = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-pipe --no-first-run"
+# its row changed while its browser was open (#164): stop closes that browser too, and never says "stopped" while the profile is in use
+def om_stop(a, rows_, **k):
+    killed = []; keep = bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy
+    bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy = (lambda: rows_), (lambda tree, grace=8.0: killed.extend(sorted(tree)) or []), (lambda a_: {}), (lambda a_, st: None), (lambda a_, timeout=2.0: False)
+    try:
+        return bo.do_stop(a, "human"), killed, bo.do_start(a, "human") if k.get("start") else None
+    finally:
+        bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy = keep
+om_port = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-port=9222 --no-first-run"
+om_plain = f"{CH} --user-data-dir={pa_['profile']} --no-first-run"
+om_rows = [(700, 1, om_port), (701, 700, HELPER), (200, 1, HUMAN), (201, 200, HELPER), (800, 1, om_port.replace(pa_["profile"], CHARLIE_A["profile"]))]
+om_r, om_k, om_s = om_stop(pa_, om_rows, start=True)
+check("stop: a row moved from port to pipe while the browser was open → that browser closes, and no other",
+      om_r == (0, {"status": "stopped", "processes": 2, "killed": 0}) and om_k == [700, 701], (om_r, om_k))
+check("start: …until then it says the agent's own browser is open in its old mode, and how the person closes it",
+      om_s[0] == 1 and om_s[1]["status"] == "profile-busy" and "700" in om_s[1]["why"] and "stop alpha --by human" in om_s[1]["next"], om_s)
+om_b = [om_stop(ALPHA_A, [(710, 1, om_plain + " --remote-debugging-pipe"), (711, 710, HELPER)]), om_stop(ALPHA_A, [(720, 1, om_port.replace("9222", "9229"))])]
+check("stop: …the same from pipe to port, and from one port to another", [(x[0][1]["status"], x[1]) for x in om_b] == [("stopped", [710, 711]), ("stopped", [720])], om_b)
+om_p, om_pk, _ = om_stop(pa_, [(730, 1, om_plain), (740, 1, pipe_cmd)])
+check("stop: a Chrome the person opened by hand on the profile is left alone, and the answer is profile-busy, not stopped",
+      om_p[0] == 1 and om_p[1]["status"] == "profile-busy" and "730" in om_p[1]["why"] and om_pk == [740], (om_p, om_pk))
 check("broker (registry): a pipe-mode agent's Chrome is known by its profile and the pipe — not by a port",
       bo.is_root(pa_, pipe_cmd) and not bo.is_root(pa_, f"{CH} --user-data-dir={pa_['profile']} --no-first-run"))
 breg = json.loads(REG.read_text()); breg["agents"]["alpha"]["cdp"] = "socket"; BREG = tmp / "bad-cdp.json"; BREG.write_text(json.dumps(breg))
