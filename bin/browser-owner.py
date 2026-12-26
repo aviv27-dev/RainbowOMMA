@@ -412,6 +412,16 @@ def profile_users(a, rows):
     return [pid for pid, _, cmd in rows if CHROME_ANY.search(cmd) and " --type=" not in cmd and a["dir_re"].search(cmd) and not a["port_re"].search(cmd)]
 
 
+CDP_FLAG = re.compile(r"(?:^|\s)--remote-debugging-(?:port=\d+|pipe)(?:\s|$)")
+
+
+def old_mode(a, rows):
+    """this agent's own browser, still open the way its row said before: on a port after a move to pipe (or back), or on
+    another port. Its profile and a control flag are both on it; a Chrome without the flag was opened by a person"""
+    users = set(profile_users(a, rows))
+    return [pid for pid, _, cmd in rows if pid in users and CDP_FLAG.search(cmd)]
+
+
 def listener(a):
     """who LISTENS on the agent's port (lsof) — named when the port answers and it is not the agent's browser"""
     try:
@@ -430,6 +440,11 @@ def foreign_roots(a, rows):
 
 def tree_of(a, rows):
     roots = [pid for pid, _, cmd in rows if is_root(a, cmd)]
+    return roots, descendants(roots, rows)
+
+
+def descendants(roots, rows):
+    """these processes and everything under them"""
     tree = set(roots)
     changed = True
     while changed:
@@ -438,7 +453,7 @@ def tree_of(a, rows):
             if ppid in tree and pid not in tree:
                 tree.add(pid)
                 changed = True
-    return roots, tree
+    return tree
 
 
 def alive(pid):
@@ -1376,7 +1391,7 @@ def view(a, st=None, rows=None):
     running = running_version(a) if status == "up" else None
     installed = installed_version(a) if status == "up" else None
     return {"agent": a["name"], "label": a["label"], "color": a["color"], "port": a["port"], "status": status, "up": status == "up",
-            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
+            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "oldMode": old_mode(a, rows), "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
             "idleMinutes": a.get("idleMinutes"), "idleSince": st.get("idleSince"),
             "offAt": st.get("offAt"), "lastExitType": last_exit_type(a), "lastStart": st.get("lastStart"),
             "lastStop": st.get("lastStop"), "managedBy": a.get("managedBy"),
@@ -1405,6 +1420,9 @@ def blocked(v, a=None):
 
 
 def profile_busy(v):
+    if v.get("oldMode") and set(v["oldMode"]) == set(v["profileBusy"]):       # the agent's own browser: its person can stop it
+        return 1, {"status": "profile-busy", "why": t("bo.old_mode", label=v["label"], pids=v["oldMode"]),
+                   "next": t("bo.old_mode_next", agent=v["agent"])}
     return 1, {"status": "profile-busy", "why": t("bo.profile_busy", label=v["label"], pids=v["profileBusy"])}
 
 
@@ -1453,12 +1471,17 @@ def do_stop(a, by, allow_reopen=False):
         rainbow_hold.resume(a["name"])
     rows = processes()
     roots, tree = tree_of(a, rows)
+    old = old_mode(a, rows)                   # opened before its row changed (port to pipe, another port): still its browser
+    tree = set(tree) | descendants(old, rows)
     st = load(a)
     st.update({"offByHuman": not allow_reopen, "offAt": None if allow_reopen else now_iso(),
                "lastStop": {"at": now_iso(), "by": by, "pids": len(tree), **({"allowReopen": True} if allow_reopen else {})}})
     save(a, st)
     left = terminate_tree(tree) if tree else []
-    log(a, f"stop by {by}: {len(tree)} processes, {len(left)} needed KILL")
+    log(a, f"stop by {by}: {len(tree)} processes, {len(left)} needed KILL" + (f", {len(old)} opened in its previous mode" if old else ""))
+    person = [p for p in profile_users(a, rows) if p not in tree]        # not ours to close, and not "stopped" either
+    if person:
+        return 1, {"status": "profile-busy", "why": t("bo.stop_busy", label=a["label"], pids=person), "processes": len(tree), "killed": len(left)}
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left)}
 
 

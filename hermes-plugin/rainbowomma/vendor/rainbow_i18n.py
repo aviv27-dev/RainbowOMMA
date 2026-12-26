@@ -33,6 +33,12 @@ M = {
                               "not painting or opening it; the human needs to close it",
                         "he": "הפרופיל של {label} פתוח ב-Chrome אחר בלי פורט השליטה (pid {pids}) — "
                               "לא צובעים ולא פותחים; האדם צריך לסגור אותו"},
+    "bo.old_mode": {"en": "{label}'s browser is still open the way it was before its settings changed (pid {pids}) — a port instead of a pipe, or another port",
+                    "he": "הדפדפן של {label} עדיין פתוח כמו לפני שינוי ההגדרות שלו (pid {pids}) — בפורט במקום ב-pipe, או בפורט אחר"},
+    "bo.old_mode_next": {"en": "ask the human to run: browser-owner stop {agent} --by human, and then browser-owner start {agent} --by human",
+                         "he": "לבקש מהאדם להריץ: browser-owner stop {agent} --by human ואז browser-owner start {agent} --by human"},
+    "bo.stop_busy": {"en": "{label}'s profile is still open in a Chrome opened by hand (pid {pids}) — not touching it; close that window yourself",
+                     "he": "הפרופיל של {label} עדיין פתוח ב-Chrome שנפתח ידנית (pid {pids}) — לא נוגעים בו; צריך לסגור את החלון הזה ידנית"},
     "bo.refused_off": {"en": "the human closed {label}'s browser at {at} — it opens only when the human opens it",
                        "he": "האדם סגר את הדפדפן של {label} ב-{at} — נפתח רק כשהאדם פותח"},
     "bo.refused_off_short": {"en": "the human closed {label}'s browser at {at}", "he": "האדם סגר את הדפדפן של {label} ב-{at}"},
