@@ -13,7 +13,7 @@ const until = async (f, ms = 6000) => { for (const t = Date.now(); Date.now() - 
     await pg.goto(url); await pg.waitForSelector('.ov');
     const w = await pg.$$eval('.acts .b', x => [...new Set(x.map(e => Math.round(e.getBoundingClientRect().width)))]);
     check('every action button on the overview has the same width', w.length === 1, w);
-    await pg.focus('#side'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.cmp'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.fld');
+    await pg.focus('#side'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.queue'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.cmp'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.fld');
     check('the arrow keys move through the sidebar', await pg.getAttribute('#nav-a-alpha', 'aria-selected') === 'true');
 
     const inp = (key, sel = '[data-in]') => `#body .fld[data-key="${key}"] ${sel}`;

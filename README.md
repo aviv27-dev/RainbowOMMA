@@ -381,6 +381,10 @@ that would need measuring, are in [docs/DOCK.md](docs/DOCK.md).
 
 - **Overview:** every browser, those waiting for your permission first, with what each did last and two buttons:
   Continue, Show or Open, and Close.
+- **Interventions** shows the oldest waits first with a reason category and next step. After Continue it separates
+  release, notification status and observed browser activity for 15 minutes. Filter recent events by agent.
+  The read-only view shows up to 50 events from the last 128 KiB of each current receipt and browser log.
+  It omits free text and addresses. Return to Overview to continue or retry.
 - **Compare settings:** a row per agent, a column per setting, and a mark on whatever isn't the default. Click a value
   to change it there. Show only the differences, change a setting for several agents, or copy it from one to others: you
   see old → new for each first, it is saved for all of them or none, and Undo puts it back.

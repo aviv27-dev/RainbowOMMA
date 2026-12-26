@@ -33,6 +33,21 @@ REG.write_text(json.dumps({"agents": {
                 "idleMinutes": 0}}}))   # opted out of idle-stop (#91: on by default)
 (tmp / "launcher.sh").write_text("true")
 reg = bo.registry(REG)
+# Intervention queue uses only known events and distinguishes release, dispatch and activity.
+import rainbow_queue
+q_pings = {"alpha": dict(status="sent", at=90, lifted=80), "bravo": dict(status="sent", at=98, lifted=95)}
+q_data = {"_pings": q_pings}
+q_rows = rainbow_queue.project(reg, q_data, [], 124)["deliveries"]
+check("queue: a late dispatch has no observed reply, a recent one is still sent",
+      [(r["agent"], r["delivery"], r["observed"]) for r in q_rows] == [("bravo", "sent", None), ("alpha", "no-answer", None)])
+q_pings["alpha"]["wentOnAt"] = 100
+check("queue: observation is separate from release and dispatch",
+      rainbow_queue.project(reg, q_data, [], 130)["deliveries"][1] ==
+      dict(agent="alpha", delivery="sent", observed=100, released=80))
+check("queue: stale delivery expires and history is bounded",
+      rainbow_queue.project(reg, q_data, [("alpha", "sent", 100)] * 80, 2000) ==
+      dict(waiting=[], deliveries=[], timeline=[dict(agent="alpha", event="sent", at=100)] * 50))
+
 ALPHA_A, CHARLIE_A = reg["alpha"], reg["charlie"]
 bo.time.sleep = lambda s: None                               # the 3-probe wait, instant in tests
 bo.rainbow_presence.IDLE = lambda: 1.0    # the human is here unless a test says otherwise (a CI Mac has no one at it)
