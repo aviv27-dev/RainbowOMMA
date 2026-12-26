@@ -4743,6 +4743,7 @@ check("R02 heal: a person's stop made while heal checks the theme is kept (its w
 
 # ── tab health (#153): what each tab says when asked, two rounds before "doesn't answer", and where it shows ──
 th = bo.rainbow_tabhealth
+NOPROC = {"crash": "typed", "discarded": "reload", "held": None}      # a tab with no process → its page's transition in the history
 class TabCdp:                                        # tabs by what they do; events and answers come as Chrome sends them
     def __init__(self, tabs, url="https://portal.example/a?private=1"):
         self.tabs, self.url, self.ids, self.sent, self.box, self.sk = tabs, url, 0, [], [], self
@@ -4758,7 +4759,10 @@ class TabCdp:                                        # tabs by what they do; eve
         self.sent.append(m["method"]); sid, does = m["sessionId"], self.tabs[m["sessionId"][1:]]
         if m["method"] == "Inspector.enable":
             self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
-            if does == "crash": self.box.append({"method": "Inspector.targetCrashed", "sessionId": sid, "params": {}})
+            if does in NOPROC: self.box.append({"method": "Inspector.targetCrashed", "sessionId": sid, "params": {}})
+        elif m["method"] == "Page.getNavigationHistory":
+            self.box.append({"id": m["id"], "sessionId": sid, **({"error": {"message": "held"}} if NOPROC[does] is None else
+                             {"result": {"currentIndex": 1, "entries": [{"transitionType": "reload" if NOPROC[does] == "typed" else "typed"}, {"transitionType": NOPROC[does]}]}})})
         elif does in ("ok", "slow"): self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
         elif does == "leaving": self.box.append({"method": "Page.frameStartedNavigating", "sessionId": sid, "params": {}})
     def _recv_msg(self):
@@ -4767,8 +4771,8 @@ class TabCdp:                                        # tabs by what they do; eve
 tc = TabCdp({"1": "ok", "2": "busy", "3": "crash", "4": "leaving", "5": "gone"}); th_r = th.ask(tc, 0.2)
 check("tab health: a crash is what Chrome says, no answer is only 'silent', a tab on its way elsewhere is loading; one that closed meanwhile, workers and devtools aren't asked",
       {x["id"]: x["state"] for x in th_r} == {"1": "ok", "2": "silent", "3": "crashed", "4": "loading"} and {x["site"] for x in th_r} == {"portal.example"}, th_r)
-check("tab health: every command is one a held agent's browser allows, and none is the agent working",
-      all(bo.rainbow_hold.allowed_while_held(m) and not bo.rainbow_presence.counts_as_activity(m) for m in tc.sent), tc.sent)
+check("tab health: every command but the history is one a held agent's browser allows, and none is the agent working",
+      all((bo.rainbow_hold.allowed_while_held(m) or m == "Page.getNavigationHistory") and not bo.rainbow_presence.counts_as_activity(m) for m in tc.sent), tc.sent)
 class DeadCdp(TabCdp):
     def call(self, m, p=None, session=None):
         if m != "Target.getTargets": raise OSError("cdp: closed")
@@ -4789,6 +4793,16 @@ th_n = [th_play((0, th_s)), th_play((0, th_s), (300, th_s)), th_play((0, th_s), 
         th_play((0, th_s), (30, th_s), (59, th_s), (70, th_s))]
 check("tab health: not answering only after a miss in two rounds in a row, of the same tab in the same browser; not twice within a minute, not across a sleep. A crash counts at once",
       [x["notAnswering"] for x in th_n] == [0, 1, 0, 0, 0, 0, 1, 0, 1] and th_n[1]["pages"] == 2 and th_n[6]["crashed"] == 1 and "tabs" not in th_n[1], th_n)
+def th_life(*rounds):                                # what one tab does, round by round → is it shown as crashed after each
+    rec, out = {}, []
+    for n_, (id_, does) in enumerate(rounds):
+        rec = th.note(rec, th.ask(TabCdp({id_: does}), 0.05), [7], T0 + 300 * n_); out.append([x["state"] for x in rec["tabs"]] == ["crashed"])
+    return out
+th_l = {"discarded, a new id": th_life(("a", "ok"), ("b", "discarded"), ("b", "discarded")), "then shown, then crashed": th_life(("b", "discarded"), ("b", "ok"), ("b", "discarded"), ("b", "discarded")),
+        "seen busy, then crashed": th_life(("a", "busy"), ("a", "discarded")), "crashed before the first look": th_life(("a", "crash"), ("a", "held")), "first seen in a hold": th_life(("a", "held"), ("a", "held"))}
+check("tab health: a tab Chrome discarded or hasn't loaded has no process either and isn't a crash; the same tab seen alive before, or a page that wasn't restored, is",
+      th_l == {"discarded, a new id": [False] * 3, "then shown, then crashed": [False, False, True, True], "seen busy, then crashed": [False, True],
+               "crashed before the first look": [True, True], "first seen in a hold": [False, False]}, th_l)
 th_t = []; th_rec = {}
 for at_, bad_ in ((0, "A"), (59, "AB"), (60, "AB"), (118, "AB"), (119, "AB"), (180, "A"), (240, "AB")):
     th_rec = th.note(th_rec, [{"id": k_, "site": "", "state": "silent" if k_ in bad_ else "ok"} for k_ in "AB"], [7], T0 + at_)
