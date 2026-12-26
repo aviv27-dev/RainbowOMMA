@@ -145,6 +145,16 @@ def fake_launch(a):
 bo.launch = fake_launch
 code, out = bo.do_start(ALPHA_A, "human")
 check("start --by human clears the flag and launches", code == 0 and not json.loads(st_file.read_text())["offByHuman"] and launched == ["alpha"], (code, out, launched))
+def sp_(a, rc):                                # a start on this row that works or fails → the port the state file then holds
+    def go_(a_): up[a_["port"]] = rc == 0; return rc, "x"
+    keep_, bo.launch = bo.launch, go_; up[a["port"]] = False
+    try: bo.do_start(a, "human")
+    finally: bo.launch = keep_
+    return json.loads(st_file.read_text())["startedOnPort"]
+up[9222] = False; sp_all = [json.loads(st_file.read_text())["startedOnPort"]]
+bo.processes = lambda: [(200, 1, HUMAN)]
+sp_all += [sp_(dict(ALPHA_A, port=9333), 1), sp_(dict(ALPHA_A, cdp="pipe"), 1), sp_(dict(ALPHA_A, cdp="pipe"), 0)]; up[9222] = False; sp_all.append(sp_(ALPHA_A, 0))
+check("start: the port it opened Chrome on is kept through starts that fail; a pipe start's port is the broker's and is not kept", sp_all == [9222, 9222, 9222, None, 9222], sp_all)
 bo.processes = lambda: rows
 code, out = bo.do_start(ALPHA_A, "keepalive")
 check("start when already up = no second launch", code == 0 and out["status"] == "already-up" and launched == ["alpha"], out)
@@ -2524,7 +2534,7 @@ def om_run(a, table, st=None, react=None, start=False, ps=None):
     finally:
         bo.os.kill = k_
         for n_, v_ in keep.items(): setattr(bo, n_, v_)
-om_base = f"{CH} --user-data-dir={pa_['profile']} --no-first-run"; om_port = om_base + " --remote-debugging-port=9222"; om_other = om_base + " --remote-debugging-port=9229"
+om_base = f"{CH} --user-data-dir={pa_['profile']} --no-first-run"; om_mark = f" --window-name={ALPHA_A['label']}-CDP"; om_port = om_base + " --remote-debugging-port=9222" + om_mark; om_other = om_base + " --remote-debugging-port=9229"
 om_rows = [(700, 1, om_port), (701, 700, HELPER), (200, 1, HUMAN), (201, 200, HELPER), (800, 1, om_port.replace(pa_["profile"], CHARLIE_A["profile"]))]
 om_r, om_k, om_s = om_run(pa_, om_rows, start=True)
 check("stop: a row moved from port to pipe while the browser was open → that browser closes, and no other",
@@ -2533,13 +2543,17 @@ check("start: …until then it says the agent's own browser is open in its old m
       om_s[0] == 1 and om_s[1]["status"] == "profile-busy" and "700" in om_s[1]["why"] and "stop alpha --by human" in om_s[1].get("next", ""), om_s)
 om_brk = (709, 1, "/usr/bin/python3 -I /Users/x/bin/cdp-broker.py alpha")
 om_ok = [om_run(ALPHA_A, [om_brk, (710, 709, om_base + " --remote-debugging-pipe"), (711, 710, HELPER)]),
-         om_run(ALPHA_A, [(720, 1, om_other)], st={"lastStart": {"port": 9229}}),
-         om_run(ALPHA_A, [(721, 1, om_other + f" --window-name={ALPHA_A['label']}-CDP")])]
+         om_run(ALPHA_A, [(720, 1, om_other)], st={"startedOnPort": 9229}),
+         om_run(ALPHA_A, [(721, 1, om_other + om_mark)]),
+         om_run(ALPHA_A, [(722, 1, om_other + om_mark + " --flag-switches-begin")]), om_run(dict(ALPHA_A, label="My Alpha"), [(723, 1, om_other + " --window-name=My Alpha-CDP")])]
 check("stop: …the same from pipe to port (this agent's broker is above it) and from another port (browser-owner's own mark, or the port it last started on)",
-      [(x[0][1]["status"], sorted(p_ for p_, _ in x[1])) for x in om_ok] == [("stopped", [710, 711]), ("stopped", [720]), ("stopped", [721])], om_ok)
+      [(x[0][1]["status"], sorted(p_ for p_, _ in x[1])) for x in om_ok] == [("stopped", [710, 711]), ("stopped", [720]), ("stopped", [721]), ("stopped", [722]), ("stopped", [723])], om_ok)
 om_no = [om_run(ALPHA_A, [(730, 1, om_base)]), om_run(ALPHA_A, [(731, 1, om_other)]), om_run(ALPHA_A, [(732, 1, om_base + " --remote-debugging-pipe")]),
-         om_run(ALPHA_A, [(708, 1, om_brk[2].replace("alpha", "bravo")), (733, 708, om_base + " --remote-debugging-pipe")])]
-check("stop: a Chrome on the profile that nothing ties to browser-owner — opened by hand, another tool's port or pipe — gets no signal, and the answer is profile-busy",
+         om_run(ALPHA_A, [(708, 1, om_brk[2].replace("alpha", "bravo")), (733, 708, om_base + " --remote-debugging-pipe")]),
+         om_run(ALPHA_A, [(734, 1, om_other + om_mark + "-two")]), om_run(ALPHA_A, [(735, 1, om_other + om_mark + " two")]), om_run(dict(ALPHA_A, label="My Alpha"), [(736, 1, om_other + " --window-name=My Alpha-CDP two")]),
+         om_run(ALPHA_A, [(737, 1, om_other)], st={"lastStart": {"ok": False, "port": 9229}}),
+         om_run(pa_, [(738, 1, om_base + f" --remote-debugging-port={pa_['port']}")], st={"lastStart": {"ok": True, "port": pa_["port"]}, "startedOnPort": None})]
+check("stop: a Chrome on the profile that nothing ties to browser-owner — opened by hand, another tool's port or pipe, a longer window name, the port of a start that failed or of the broker — gets no signal, and the answer is profile-busy",
       all(x[0][0] == 1 and x[0][1]["status"] == "profile-busy" and str(730 + i_) in x[0][1]["why"] and not x[1] for i_, x in enumerate(om_no)), om_no)
 om_swap = om_run(pa_, om_rows, ps=lambda n_, tb: [(p_, pp_, "/usr/bin/vim notes" if p_ == 701 and n_ > 1 else c_) for p_, pp_, c_ in tb])
 check("stop: a number that is another process by the time of the signal gets none", om_swap[0][1]["status"] == "stopped" and om_swap[1] == [(700, "TERM")], om_swap)

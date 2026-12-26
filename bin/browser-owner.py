@@ -418,17 +418,19 @@ CDP_PIPE = re.compile(r"(?:^|\s)--remote-debugging-pipe(?:\s|$)")
 
 def old_mode(a, rows, st=None):
     """this agent's own browser, still open the way its row said before: on a port after a move to pipe (or back), or on
-    another port. The agent's profile alone doesn't make it ours — something of ours must be on it too: the row's own port,
-    this agent's broker above it, or the port or window name browser-owner gave it. Anything else on the profile was
-    opened by someone else and is never closed"""
+    another port. The agent's profile alone doesn't make it ours — something of ours must be on it too: the window name
+    browser-owner gives (all of it), the port its last start that worked opened Chrome on, or this agent's broker above it.
+    Anything else on the profile may be someone else's and is never closed. The row's own port proves nothing: in pipe
+    mode it is the broker's"""
     cmds = {pid: cmd for pid, _, cmd in rows}
     parent = {pid: ppid for pid, ppid, _ in rows}
-    was = (load(a) if st is None else st).get("lastStart") or {}
+    ours = (load(a) if st is None else st).get("startedOnPort")
+    name = re.compile(r"\s--window-name=" + re.escape(f"{a['label']}-CDP") + r"(?=\s+--|\s*$)")   # ps has no quotes: up to the next flag
     broker = re.compile(r"/cdp-broker\.py\s+" + re.escape(a["name"]) + r"(?:\s|$)")
     out = []
     for pid in profile_users(a, rows):
         port = CDP_PORT.search(cmds[pid])
-        if port and (int(port[1]) in (a["port"], was.get("port")) or f" --window-name={a['label']}-CDP" in cmds[pid]):
+        if port and (int(port[1]) == ours or name.search(cmds[pid])):
             out.append(pid)
         elif CDP_PIPE.search(cmds[pid]) and broker.search(cmds.get(parent[pid], "")):
             out.append(pid)
@@ -1483,8 +1485,10 @@ def do_start(a, by):
     ok = rc == 0 and healthy(a, timeout=5)
     focus = ("front" if do_front(a)[0] == 0 else "unknown") if ok and away else give_focus_back(a, before) if ok and by != "human" else "human"
     tidied = tidy_tabs(a, "start") if ok and by != "human" else None    # the human opened it to look: nothing closes under them
-    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "port": a.get("port"), "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
+    st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
                        **({"bookmarks": marks.get("status")} if marks else {})}
+    if ok:                                    # a start that failed says nothing about what is open; a pipe start's port is the broker's
+        st["startedOnPort"] = a.get("port") if a.get("cdp", "port") == "port" else None
     save(a, st)
     log(a, f"start by {by}: {'ok' if ok else 'FAILED'} {text[:200]}")
     return (0 if ok else 1), {"status": "started" if ok else "failed", "detail": text[:200], **({"tidy": tidied} if tidied else {})}
