@@ -43,6 +43,20 @@ Pattern rules only see the command text an agent runs; `browser-owner`'s own che
 "Ready" means the files follow the framework's documentation and the shared guard is tested against that payload
 shape; please report anything that doesn't work on your version.
 
+## Add one agent
+
+After installation, run `python3 -I ~/bin/rainbow_setup.py` in your own interactive terminal. Agent sessions and piped input are refused. Choose a new agent name,
+a color, an optional port and a connection mode. Prefer the default `pipe`. With `port`, other local programs can control the browser. Press Enter for automatic port selection. Review the proposed profile
+under `~/agents`. Press Enter to cancel or type `yes` to save. Port availability is checked again
+when saving. This does not reserve a socket until the browser starts.
+
+The command saves a private copy of the original registry beside it before adding one row.
+The five most recent setup copies for this registry are retained. Keep them local. It contains all registry settings. The profile is created at first launch.
+The command leaves existing entries, browser processes and client settings alone.
+Follow the adapter instructions below. Where Doctor supports `guard-probe`, ask the agent to
+run `~/bin/rainbowomma-doctor guard-probe` as a single Bash call in the intended client.
+Only a fresh verified denial for that call confirms the hook. Terminal setup cannot verify it.
+
 ## Before you start
 
 `install.sh` puts `rainbowomma-guard`, `cua-color-proxy`, `as-agent`, `rainbowomma-session-end` and `rainbowomma-mcp` in `~/bin`. The adapter files use the placeholder path

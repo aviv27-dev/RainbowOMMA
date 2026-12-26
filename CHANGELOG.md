@@ -15,6 +15,7 @@ upgrade prints those in full.
   and when it takes effect, saved at once; "Reset to defaults" lists what will change. Read-only fields (profile, ports,
   the launcher) are shown, not edited. English and Hebrew, light and dark, chosen in the window. `--demo` shows made-up
   agents and refuses every change.
+- Guided terminal setup for one agent with a registry preview, port checks and a private backup (#141).
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
 - **Continue wakes the agent.** Pressing Continue can now tell the agent, once, to go on with the same task, in the

@@ -892,7 +892,7 @@ check("no browsers.json → one JSON answer that says how to create it", rc == 1
 
 # ── the second review's findings stay fixed ──
 # 1–3: the guard reads the shell line (words, pipes, $( ), sh -c), not the raw text
-bypasses = ["/usr/bin/pkill -f Chrome", "/usr/bin/killall 'Google Chrome'", "\\pkill Chrome", "sudo -u root /usr/bin/pkill x", "nohup env A=1 pkill x &",
+bypasses = ["python3 -I ~/bin/rainbow_setup.py", "/usr/bin/pkill -f Chrome", "/usr/bin/killall 'Google Chrome'", "\\pkill Chrome", "sudo -u root /usr/bin/pkill x", "nohup env A=1 pkill x &",
             "bash -c 'pkill Chrome'", "eval \"killall Chrome\"", "ls\npkill Chrome", "kill -9 \"$(pgrep -f Chrome)\"",
             "ps aux | grep Chrome | awk '{print $2}' | xargs kill -9", "lsof -ti :9223 | xargs kill",
             "open -na 'Google Chrome' --args --remote-debugging-port=9223 --user-data-dir=/tmp/x",
@@ -4740,6 +4740,65 @@ finally:
 _s2_ = bo.load(_rb)
 check("R02 heal: a person's stop made while heal checks the theme is kept (its write is under the lock, on a fresh read)",
       _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
+
+# Guided setup uses a fake home and port probe. No host registry, adapter or Chrome.
+from unittest.mock import patch
+setup = load("rainbow_setup.py")
+with tempfile.TemporaryDirectory() as sandbox, patch.dict(os.environ, {"HOME": sandbox}), patch("sys.stdin") as terminal:
+    os.environ.pop("RAINBOW_AGENT", None)
+    terminal.isatty.return_value = True
+    setup_path = Path(sandbox) / "browsers.json"
+    original = json.dumps({"agents": {"alpha": {"label": "Alpha", "port": 9222, "color": "#123456",
+                           "profile": "~/agents/alpha-profile"}}, "humanPorts": [9223], "future": True}).encode()
+    setup_path.write_bytes(original)
+    setup.bo.REGISTRY = setup_path
+    setup.available = lambda p: p != 9224
+    plan = setup.preview(setup_path, "Bravo", "#abcdef")
+    check("setup: skips assigned, human and busy ports", plan.port == 9225 and plan.name == "bravo")
+    with patch("builtins.input") as prompt, patch("builtins.print"):
+        terminal.isatty.return_value = False
+        piped = setup.main()
+        terminal.isatty.return_value = True
+        with patch.dict(os.environ, {"RAINBOW_AGENT": "alpha"}):
+            agent_result = setup.main()
+    check("setup: no prompts for piped input or agents", piped == agent_result == 1 and not prompt.called)
+    with patch("builtins.input", side_effect=["bravo", "", "", "", ""]), patch("builtins.print"):
+        cancelled = setup.main()
+    check("setup: declining writes nothing", cancelled == 0 and list(Path(sandbox).iterdir()) == [setup_path]
+          and setup_path.read_bytes() == original)
+
+    def setup_refused(action):
+        try:
+            action()
+        except (ValueError, OSError):
+            return setup_path.read_bytes() == original
+        return False
+
+    with patch.dict(os.environ, {"RAINBOW_AGENT": "alpha"}):
+        check("setup: an agent cannot save a preview", setup_refused(lambda: setup.save(setup_path, plan)))
+    check("setup: default pipe and explicit port", plan.cdp == "pipe"
+          and setup.preview(setup_path, "bravo", "#123456", cdp="port").cdp == "port")
+    for bad_name, bad_color, bad_port in [("human", "#abcdef", None), ("alpha", "#abcdef", None),
+                                          ("bravo", "blue", None), ("bravo", "#abcdef", 9224)]:
+        check("setup: invalid or conflicting selection", setup_refused(
+            lambda: setup.preview(setup_path, bad_name, bad_color, bad_port)))
+    with patch.object(setup, "available", return_value=False):
+        check("setup: port taken after preview aborts the write", setup_refused(lambda: setup.save(setup_path, plan)))
+    target = Path(plan.profile).expanduser()
+    target.parent.mkdir()
+    target.symlink_to(target.parent / "absent")
+    check("setup: refuses dangling profile symlink", setup_refused(lambda: setup.save(setup_path, plan)))
+    target.unlink()
+    with patch.object(setup.os, "fsync", side_effect=OSError):
+        check("setup: failed backup leaves original intact", setup_refused(lambda: setup.save(setup_path, plan)))
+    check("setup: no partial backup after failure", not list(Path(sandbox).glob(".rainbow-setup-*.bak")))
+    saved_copy = setup.save(setup_path, plan)
+    check("setup: private byte-exact backup", saved_copy.read_bytes() == original and saved_copy.stat().st_mode & 0o777 == 0o600)
+    check("setup: preserves other fields and defers profile creation", json.loads(setup_path.read_text())["future"]
+          and setup.bo.registry(setup_path)["bravo"]["port"] == 9225 and not target.exists())
+    for index in range(5):
+        setup.save(setup_path, setup.preview(setup_path, "charlie-" + str(index), "#123456"))
+    check("setup: retains five private backups", len(list(Path(sandbox).glob(".rainbow-setup-*.bak"))) == 5)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":

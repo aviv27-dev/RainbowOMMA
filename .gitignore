@@ -13,3 +13,4 @@ report-deny.txt
 *.jsonl
 *.log
 .env.*
+.rainbow-setup-*.bak

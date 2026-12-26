@@ -85,7 +85,7 @@ OWNER_TOOLS = {"browser-owner", "browser-owner.py", "office-owner", "agent-offic
                "port-owner", "port-owner.py", "sim-owner", "sim-owner.py", "screen-owner", "screen-owner.py", "rainbowomma-clip",
                "rainbowomma-clip.py", "rainbowomma-approve", "rainbowomma-approve.py", "rainbowomma-pause", "rainbowomma-pause.py",
                "auth-owner", "auth-owner.py"}
-HUMAN_TOOLS = {"desk-browser.sh", "kill-chrome.sh", "human-chrome.sh"}
+HUMAN_TOOLS = {"rainbow_setup.py", "desk-browser.sh", "kill-chrome.sh", "human-chrome.sh"}
 # subcommands whose first argument is the agent acting: it must be the caller
 AGENT_ARG = {"proc-owner": {"list", "reap", "register"}, "port-owner": {"lease", "release", "env"},
              "sim-owner": {"lease", "release"}, "auth-owner": {"lease", "release", "code"}, "screen-owner": {"take", "release"}, "rainbowomma-clip": {"copy", "paste"},
