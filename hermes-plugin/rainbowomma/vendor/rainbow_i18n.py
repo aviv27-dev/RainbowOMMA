@@ -742,6 +742,8 @@ M.update({                     # the panel (rainbow-panel.html): one key per wor
     "panel.check_again": {"en": "Check again", "he": "בדיקה חוזרת"},
     "panel.chk_ok": {"en": "In place", "he": "תקין"},
     "panel.chk_bad": {"en": "Needs fixing", "he": "דורש תיקון"},
+    "panel.f.profileDirectory": {"en": "Chrome profile in that folder", "he": "פרופיל Chrome בתיקייה"},
+    "panel.f.keepWarm": {"en": "Sites kept signed in while it waits", "he": "אתרים שנשארים מחוברים בהמתנה"},
     "panel.f.onResume": {"en": "Command on Continue", "he": "פקודה בלחיצה על המשך"},
     "panel.save_note": {"en": "Each change is saved at once. Saving never restarts a browser.", "he": "כל שינוי נשמר מיד. שמירה אף פעם לא מפעילה דפדפן מחדש."},
     "panel.g_pause": {"en": "Pause all agents", "he": "השהיית כל הסוכנים"},
