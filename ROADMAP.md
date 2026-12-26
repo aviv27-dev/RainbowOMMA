@@ -1,5 +1,7 @@
 # RainbowOMMA development plan
 
+[Enterprise Readiness](docs/ENTERPRISE-READINESS.md) is a parallel track for scoped permissions, timed escalation and isolation tests with synthetic data.
+
 [תוכנית העבודה בעברית](docs/ROADMAP.he.md) · [Session handoff](HANDOFF.md) · [Contribution rules](CONTRIBUTING.md)
 
 The first goal is a full work session with two agents and a human on one Mac. The human can verify protection, take control and resume the correct conversation once. Personal windows and unsaved work stay intact.
