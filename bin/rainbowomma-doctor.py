@@ -388,6 +388,11 @@ def status():
         row = {"agent": a, "status": st, "cdp": v.get("cdp", "port"), "port": v.get("port"), "color": v.get("color"),
                "themePending": v.get("themePending", False), "offByHuman": v.get("offByHuman", False),
                "idle": f"{quiet}/{v['idleMinutes']} min" if quiet is not None and v.get("idleMinutes") else None}
+        th = v.get("tabHealth") or {}
+        if th.get("notAnswering"):
+            row["tabs"] = f"{th['notAnswering']} of {th['pages']} tabs don't answer" + (f" ({th['crashed']} crashed)" if th.get("crashed") else "")
+            problems.append({"what": f"{a}: {row['tabs']}",
+                             "fix": f"look at its window: answer a message it shows, or reload the tab (which ones: browser-owner status {a})"})
         agents.append(row)
         if st in fixes:
             problems.append({"what": f"{a}: browser {st}", "fix": fixes[st].format(a=a, port=v.get("port"))})
@@ -443,7 +448,7 @@ def status():
 def print_status(s):
     print("Agents")
     for a in s["agents"] or [{"agent": "—", "status": "no agents (browsers.json)"}]:
-        extra = " · ".join(x for x in (a.get("cdp") == "pipe" and "pipe", a.get("idle") and f"idle {a['idle']}",
+        extra = " · ".join(x for x in (a.get("tabs"), a.get("cdp") == "pipe" and "pipe", a.get("idle") and f"idle {a['idle']}",
                                        a.get("offByHuman") and "closed by the human", a.get("themePending") and "colors missing") if x)
         print(f"  {a['agent']:<10} {a['status']:<14} {extra}")
     pr = s["presence"] or {}

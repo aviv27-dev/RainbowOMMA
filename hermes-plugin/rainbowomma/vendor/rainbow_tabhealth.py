@@ -1,0 +1,106 @@
+"""rainbow_tabhealth — do the tabs of an agent's browser still answer? Checked and shown, never touched (#153).
+
+A browser whose tabs all crashed still answers on its port, so it reads as "up". One round asks every page tab two things:
+    Inspector.enable    a tab whose process crashed says so at once (Inspector.targetCrashed). Chrome says it, nothing is guessed
+    Page.enable         answered by the page's own process. No answer in ANSWER_S = a miss
+Neither runs code in the page, takes focus, loads anything, or counts as the agent working, and a held agent's browser
+allows both. Measured on Chrome 158: a busy loop and an open alert/confirm/prompt look the same from outside (no answer), so
+both are "silent", never "crashed". A frozen tab, one Chrome discarded (it isn't woken), one waiting for its first byte
+and one paused in a debugger all answer; a miss while the tab is on its way to another page isn't one.
+"silent" is reported after misses in two rounds in a row, at least GAP_S apart; a crash at once.
+"""
+from __future__ import annotations
+
+import socket
+import time
+
+from rainbow_tabs import host, load_state, save_state
+
+ANSWER_S = 3.0
+EVERY_S = 300.0          # cdp-broker's rounds (pipe mode); in port mode the scheduled jobs make them, less often
+GAP_S = 60.0             # two looks closer than this are one round
+STALE_S = 45 * 60.0      # a round this old says nothing about now
+SKIP = ("devtools://", "chrome-extension://")
+
+
+def path(shared, agent):
+    return shared / "state" / f"tab-health-{agent}.json"
+
+
+def ask(cdp, seconds=ANSWER_S):
+    """one round on an open connection → [{"id", "site", "state": ok | crashed | loading | silent}], one for each page tab"""
+    pages = [x for x in cdp.call("Target.getTargets").get("targetInfos", [])
+             if x.get("type") == "page" and not str(x.get("url", "")).startswith(SKIP)]
+    by_session, waiting, state = {}, {}, {}
+    for x in pages:
+        try:
+            by_session[cdp.call("Target.attachToTarget", {"targetId": x["targetId"], "flatten": True})["sessionId"]] = x["targetId"]
+        except OSError as exc:
+            if not str(exc).startswith("cdp Target.attachToTarget"):     # the connection, not a tab that closed meanwhile
+                raise
+    for sid in by_session:                                  # all at once: the wait is one ANSWER_S, however many tabs
+        for method in ("Inspector.enable", "Page.enable"):
+            cdp.ids += 1
+            cdp._send({"id": cdp.ids, "method": method, "params": {}, "sessionId": sid})
+        waiting[cdp.ids] = sid
+    until = time.monotonic() + seconds
+    while waiting and time.monotonic() < until:
+        cdp.sk.settimeout(max(0.05, until - time.monotonic()))
+        try:
+            m = cdp._recv_msg()
+        except socket.timeout:            # its own class before Python 3.10
+            break
+        sid = m.get("sessionId")
+        if m.get("method") == "Inspector.targetCrashed" and sid in by_session:
+            state[sid] = "crashed"
+            waiting = {i: s for i, s in waiting.items() if s != sid}
+        elif m.get("method") == "Page.frameStartedNavigating" and sid in by_session:
+            state.setdefault(sid, "loading")
+        elif m.get("id") in waiting:
+            state[waiting.pop(m["id"])] = "ok"              # an error is an answer too
+    url = {x["targetId"]: str(x.get("url", "")) for x in pages}
+    return [{"id": tid, "site": host(url[tid]), "state": state.get(sid, "silent")} for sid, tid in by_session.items()]
+
+
+def note(prev, seen, roots, now):
+    """the record after this round: prev (the last record) + what this round saw"""
+    age = now - float(prev.get("at") or 0)
+    old = {x["id"]: x for x in prev.get("tabs", [])} if prev.get("roots") == roots and 0 <= age < STALE_S else {}
+    if old and age < GAP_S:                                 # the same round again: its misses don't add up
+        at, add = prev["at"], 0
+    else:
+        at, add = now, 1
+    tabs = []
+    for x in seen:
+        if x["state"] not in ("crashed", "silent"):
+            continue
+        was = old.get(x["id"], {})
+        same = was.get("state") == x["state"]
+        tabs.append({**x, "since": was["since"] if same else now, "misses": was["misses"] + add if same else 1})
+    return {"at": at, "roots": roots, "pages": len(seen), "tabs": tabs}
+
+
+def check(cdp, shared, agent, roots, now=None):
+    f = path(shared, agent)
+    rec = note(load_state(f), ask(cdp), roots, time.time() if now is None else now)
+    save_state(f, rec)
+    return rec
+
+
+def due(shared, agent, now=None):
+    """no round in the last two broker rounds: a browser on a port, or a broker from before this version"""
+    return (time.time() if now is None else now) - float(load_state(path(shared, agent)).get("at") or 0) > 2 * EVERY_S
+
+
+def read(shared, agent, roots, sites=False, now=None):
+    """what to show → {"pages", "notAnswering", "crashed" (how many of those), "at"[, "tabs"]}; None: no round on this browser lately"""
+    rec = load_state(path(shared, agent))
+    now = time.time() if now is None else now
+    if not roots or rec.get("roots") != roots or not 0 <= now - float(rec.get("at") or 0) < STALE_S:
+        return None
+    bad = [x for x in rec["tabs"] if x["state"] == "crashed" or x["misses"] >= 2]
+    def iso(s): return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(s))
+    out = {"pages": rec["pages"], "notAnswering": len(bad), "crashed": sum(x["state"] == "crashed" for x in bad), "at": iso(rec["at"])}
+    if sites:
+        out["tabs"] = [{"site": x["site"], "state": x["state"], "since": iso(x["since"])} for x in bad]
+    return out

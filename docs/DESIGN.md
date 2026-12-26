@@ -364,6 +364,14 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   page and gets back one word and the HTTP status. It isn't activity, and no client is told of it — except one that
   listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
+- **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
+  `Inspector.enable` (a crashed one sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
+  process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium
+  158 on Linux: a busy loop and an open alert, confirm or prompt are both silent; a frozen or discarded tab, one waiting
+  for its first byte and one paused in a debugger answer, and a discarded one isn't reloaded. Silent counts after two
+  rounds in a row, at least a minute and at most 45 minutes apart, for the same tab of the same browser process. The
+  broker makes the rounds in pipe mode (as a local client of its own); `heal` and `tabs --scheduled` where nobody did in
+  the last 10 minutes. `list` gives counts only, `status AGENT` the sites too.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.
 

@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script
 import rainbow_receipts  # noqa: E402
 import rainbow_presence  # noqa: E402
 import rainbow_tabs  # noqa: E402
+import rainbow_tabhealth  # noqa: E402
 import rainbow_hold  # noqa: E402
 import rainbow_keepwarm  # noqa: E402
 from rainbow_i18n import direction, t  # noqa: E402
@@ -1423,7 +1424,28 @@ def view(a, st=None, rows=None):
             "idleMinutes": a.get("idleMinutes"), "idleSince": st.get("idleSince"),
             "offAt": st.get("offAt"), "lastExitType": last_exit_type(a), "lastStart": st.get("lastStart"),
             "lastStop": st.get("lastStop"), "managedBy": a.get("managedBy"),
-            "version": running, "installedVersion": installed, "updatePending": update_pending(running, installed)}
+            "version": running, "installedVersion": installed, "updatePending": update_pending(running, installed),
+            "tabHealth": rainbow_tabhealth.read(SHARED, a["name"], roots) if status == "up" else None}
+
+
+def check_tabs(a):
+    """one round of asking the agent's open tabs whether they answer (rainbow_tabhealth) → what `status` shows, or None when
+    its browser isn't up. cdp-broker makes these rounds in pipe mode; the scheduled jobs where nobody did lately"""
+    roots = tree_of(a, processes())[0]
+    if a.get("managedBy") or not roots or not healthy(a):
+        return None
+    with cdp_for(a) as c:
+        rainbow_tabhealth.check(c, SHARED, a["name"], roots)
+    return rainbow_tabhealth.read(SHARED, a["name"], roots, sites=True)
+
+
+def check_due_tabs(reg):
+    for name, a in reg.items():
+        try:
+            if rainbow_tabhealth.due(SHARED, name):
+                check_tabs(a)
+        except Exception as exc:                 # a look that failed says nothing, and never stops the job it rides on
+            log(a, f"tab check: {type(exc).__name__}")
 
 
 def reconcile(a, st, v):
@@ -2069,6 +2091,7 @@ def heal(reg):
     """keep every agent's colors: a CLOSED browser whose theme is gone (Chrome Sync, a settings reset) gets it back now
     (windowless install, under its lock); an OPEN one is never restarted from here — one notification, and its next start
     puts it back. A Chrome update is recorded, with one notification on whether every theme and Dock applet is in place."""
+    check_due_tabs(reg)
     idle = auto_idle(reg)                    # first: a browser it stops gets its colors back in this same run
     updates = auto_update(reg)               # then: a browser behind the Chrome on disk restarts on it, when it is safe
     jobs = job_leftovers(reg)                # and: a finished job's tabs nobody kept, once their grace ran out (#55)
@@ -2244,6 +2267,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
     counts = rainbow_tabs.summarize(results, cfg["cpuPercent"])
     out = {"status": "swept", "mode": "apply" if apply else "dry-run", "counts": counts, "agents": results}
     if scheduled:
+        check_due_tabs(reg)
         prev = rainbow_tabs.daily(SHARED, counts)
         if prev and any(prev[k] for k in ("reloaded", "closed", "wouldReload", "wouldClose")):
             line = (f"tabs on {prev['day']}: {prev['reloaded']} reloaded, {prev['closed']} closed"
@@ -2256,7 +2280,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
-                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
+                                    "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
                                     "ask", "stuck", "resume", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
@@ -2311,6 +2335,21 @@ def main(argv=None):
         try:
             print(rainbow_next.dumps(tabs(reg, only, True if a.apply else None, a.scheduled), ensure_ascii=False))
             return 0
+        except Exception as exc:   # one JSON answer, always
+            print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
+            return 1
+    if a.cmd == "tab-check":
+        if me and me != (a.agent or "").strip().lower():
+            print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: `browser-owner tab-check {me}` asks your own tabs only"}))
+            return 2
+        ag = reg.get((a.agent or "").strip().lower())
+        if not ag:
+            print(rainbow_next.dumps({"status": "failed", "why": t("bo.unknown_agent", agent=repr(a.agent), names=", ".join(reg))}, ensure_ascii=False))
+            return 1
+        try:
+            got = check_tabs(ag)
+            print(rainbow_next.dumps({"status": "checked", "agent": ag["name"], **got} if got else {"status": "not-checked", "agent": ag["name"], "browser": view(ag)["status"]}, ensure_ascii=False))
+            return 0 if got else 1
         except Exception as exc:   # one JSON answer, always
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
@@ -2383,6 +2422,8 @@ def main(argv=None):
     if a.cmd == "status":
         out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
                                                                                     if rainbow_hold.get(ag["name"]) else {}))
+        if out.get("tabHealth"):                 # the sites only here: `list` shows every agent's browser to every agent
+            out["tabHealth"] = rainbow_tabhealth.read(SHARED, ag["name"], out["roots"], sites=True)
         if out.get("status") == "up" and ag.get("idleMinutes") and not ag.get("managedBy"):
             try:                                 # the idle clock heal goes by: when it last worked here, and what that was
                 at, what = activity(ag, load(ag))

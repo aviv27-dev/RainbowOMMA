@@ -25,6 +25,10 @@ upgrade prints those in full.
 - **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
   row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
+  (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
+  in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
+  asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
 - **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
