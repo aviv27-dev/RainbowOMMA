@@ -75,7 +75,7 @@ def guard_config(path, event):
                     continue
                 # This is an inventory. Never execute shell fragments or evaluate user regexes.
                 words = shlex.split(command)
-                if not words or Path(words[0]).name != "rainbowomma-guard":
+                if len(words) != 1 or Path(words[0]).name != "rainbowomma-guard":
                     result = "unknown"
                     continue
                 if event == "PreToolUse":

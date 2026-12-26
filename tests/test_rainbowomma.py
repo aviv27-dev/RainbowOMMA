@@ -1491,6 +1491,10 @@ def probe_inventory(*pairs):
     return next(probe_dr.guard_checks())
 
 plain_guard = "/Users/you/bin/rainbowomma-guard"
+for suffix in (" || true", "; true", "||true", " && echo done", " > /dev/null"):
+    chained = probe_inventory(("Bash", plain_guard + suffix))
+    check("doctor: extra shell commands require a live probe",
+          chained["configuration"] == "unknown" and "guard-probe" in chained["fix"])
 for prefix in ("RAINBOW_AGENT=alpha ", "env RAINBOW_AGENT=alpha ", "bash ", "my-hook && "):
     wrapped = probe_inventory(("Bash", prefix + plain_guard))
     check("doctor: a wrapped guard needs a probe, never a second install",
