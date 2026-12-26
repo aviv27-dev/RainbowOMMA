@@ -25,8 +25,12 @@ def check_updates(lines, scan):
             raise ValueError("review tags separately")
         if scan(ref):
             return "ref metadata"
-        base = old if old.strip("0") else "refs/remotes/origin/main"
-        for sha in git("rev-list", tip, "^" + base).decode().splitlines():
+        # Exclude both sources of already-published history on the trusted origin.
+        excluded = ["^refs/remotes/origin/main"]
+        if old.strip("0"):
+            excluded.append("^" + old)
+        for record in git("rev-list", "--parents", tip, *excluded).decode().splitlines():
+            sha, *parents = record.split()
             if sha in seen:
                 continue
             seen.add(sha)
@@ -34,7 +38,10 @@ def check_updates(lines, scan):
             if scan(metadata):
                 return "commit metadata " + sha[:10]
             # Git quotes filenames in patches. Check the original names separately.
-            args = ["diff-tree", "--root", "--no-commit-id", "-m", "-r", "--no-renames"]
+            # Combined diffs exclude inherited paths. A new line has a plus
+            # in every parent's column, including for multi-parent merges.
+            prefix = "+" * max(1, len(parents))
+            args = ["diff-tree", "--root", "--no-commit-id", "-c", "-r", "--no-renames"]
             paths = git(*args, "--name-only", "-z", sha).decode().split("\0")
             for path in filter(None, paths):
                 f = Path(path)
@@ -45,7 +52,7 @@ def check_updates(lines, scan):
             for line in patch.splitlines():
                 if line.startswith("Binary files "):
                     return "binary requires manual review " + sha[:10]
-                if line.startswith("+") and scan(line[1:]):
+                if line.startswith(prefix) and scan(line[len(prefix):]):
                     return "added content " + sha[:10]
     return None
 
