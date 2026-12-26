@@ -8,8 +8,8 @@
 A backup is a folder in ROOT/versions, readable by its owner only: the tools as they were (local edits included), the
 install's own lists, and a copy of browsers.json. Going back saves the version it replaces first, so it can be undone;
 puts the tools back; and removes what only the newer version had, unless it was edited since. It never touches
-browsers.json, the Chrome profiles, keys, state or the launchd jobs. A backup with a missing or changed file is refused
-before anything is written.
+browsers.json, the Chrome profiles, keys, state or the launchd jobs. A backup with a missing or changed file, or a link
+where a file should be, is refused before anything is written.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -45,7 +46,9 @@ def path_in(name, line):
 
 
 def in_scope(path, bin_dir):
-    """a file of this install: in its tools folder, or its SwiftBar item"""
+    """a file of this install: in its tools folder (never the registry), or its SwiftBar item"""
+    if os.path.basename(path) in NOT_TOOLS:
+        return False
     return os.path.dirname(path) == str(bin_dir) or os.path.basename(path) == "rainbowomma.10s.sh"
 
 
@@ -57,15 +60,26 @@ def manifest(lines):
     return {path_in("installed.txt", ln): ln.split("  ", 1)[0] for ln in lines}
 
 
+def odd(path):
+    """something other than a plain file is there: a link (it may lead to a file that isn't ours), a folder"""
+    return os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode)
+
+
+def plain(path):
+    if odd(path):
+        raise OSError(f"{path} is a link or a folder now, not a plain file")
+
+
 def write(path, data, mode=None):
-    """whole or not at all; a link stays a link"""
-    path = os.path.realpath(str(path))
+    """whole or not at all, in the place itself: a link is never followed"""
+    path = str(path)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".rainbow-")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         if mode is not None:
             os.chmod(tmp, mode)
+        plain(path)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -88,9 +102,10 @@ def backups(root, bin_dir):
     return sorted(out, key=lambda x: (x[1].get("at", 0), x[0]))
 
 
-def save(root, bin_dir, adds=None, undo=False, keep=()):
-    """the install as it is now → (name, [names of old backups removed]). adds: {path: sha256} the upgrade will write"""
-    paths = [p for p in dict.fromkeys([*manifest(lines_of(root, "installed.txt", bin_dir)), *(adds or {})]) if os.path.isfile(p)]
+def save(root, bin_dir, adds=None, undo=False, keep=(), also=()):
+    """the install as it is now → (name, [names of old backups removed]). adds: {path: sha256} the upgrade will write;
+    also: more files to save, which the lists may not know (an upgrade that was cut off)"""
+    paths = [p for p in dict.fromkeys([*manifest(lines_of(root, "installed.txt", bin_dir)), *(adds or {}), *also]) if os.path.isfile(p)]
     versions = root / "versions"
     versions.mkdir(mode=0o700, exist_ok=True)
     os.chmod(versions, 0o700)
@@ -131,6 +146,26 @@ def label(name, info):
     return f"{name} (version {info['version']}{', ' + info['source'] if info.get('source') else ''}{', saved by a rollback' if info.get('undo') else ''})"
 
 
+def swap(root, bin_dir, info, box, put, drop):
+    """the writes of a rollback, after every check"""
+    for f in put:
+        write(f["path"], (box / f["saved"]).read_bytes(), f["mode"])
+    for p in drop:
+        plain(p)
+        Path(p).unlink(missing_ok=True)
+    for x in LISTS:
+        other = [ln for ln in read(root / x).splitlines() if ln.strip() and not in_scope(path_in(x, ln), bin_dir)]
+        lines = other + info["lists"][x]
+        if lines:
+            write(root / x, ("\n".join(lines) + "\n").encode(), 0o600)
+        elif (root / x).exists():
+            (root / x).unlink()
+    if info["installedVersion"]:
+        write(root / "installed-version", info["installedVersion"].encode(), 0o644)
+    elif (root / "installed-version").exists():
+        (root / "installed-version").unlink()
+
+
 def back(root, bin_dir, name=None, dry=False):
     have = dict(backups(root, bin_dir))
     if name is None:
@@ -150,26 +185,20 @@ def back(root, bin_dir, name=None, dry=False):
     extra = {p: h for p, h in {**info["adds"], **now}.items() if p not in then and in_scope(p, bin_dir) and os.path.isfile(p)}
     drop = [p for p, h in extra.items() if sha(p) in (h, info["adds"].get(p))]
     kept = [p for p in extra if p not in drop]
-    edited = [p for p in then if p in now and os.path.isfile(p) and sha(p) not in (now[p], then[p]["sha256"], info["adds"].get(p))]
+    edited = [p for p in then if os.path.isfile(p) and sha(p) not in (now.get(p), then[p]["sha256"], info["adds"].get(p))]
+    ends = [root / x for x in (*LISTS, "installed-version")]
+    links = [str(p) for p in dict.fromkeys([*(f["path"] for f in put), *drop, *ends]) if odd(p)]
+    if links:
+        return 1, ["these are links or folders, not the plain files install.sh puts there — nothing was changed:"] + ["  " + p for p in links] + [
+            "  move them away and run it again"]
     out = [f"{'would go' if dry else 'went'} back to {label(name, info)}",
            f"  tools     {len(put)} put back · {len(drop)} removed (only the newer version had them) · {len(then) - len(put)} unchanged"]
     if not dry:
-        undo, gone = save(root, bin_dir, undo=True, keep=(name,))
-        for f in put:
-            write(f["path"], (box / f["saved"]).read_bytes(), f["mode"])
-        for p in drop:
-            Path(p).unlink(missing_ok=True)
-        for x in LISTS:
-            other = [ln for ln in read(root / x).splitlines() if ln.strip() and not in_scope(path_in(x, ln), bin_dir)]
-            lines = other + info["lists"][x]
-            if lines:
-                write(root / x, ("\n".join(lines) + "\n").encode(), 0o600)
-            elif (root / x).exists():
-                (root / x).unlink()
-        if info["installedVersion"]:
-            write(root / "installed-version", info["installedVersion"].encode(), 0o644)
-        elif (root / "installed-version").exists():
-            (root / "installed-version").unlink()
+        undo, gone = save(root, bin_dir, undo=True, keep=(name,), adds={f["path"]: f["sha256"] for f in put}, also=drop)
+        try:
+            swap(root, bin_dir, info, box, put, drop)
+        except OSError as exc:
+            return 1, [f"stopped partway: {exc}", f"  the version that was in place is saved whole as {undo}: --rollback {undo} puts it back"]
         out.append(f"  undo      the version this replaced is saved as {undo}")
         out += [f"  removed   the old backup {x} (the last {KEEP} are kept)" for x in gone]
     out += [f"  kept      {p} — only the newer version had it, and it was edited since" for p in kept]
