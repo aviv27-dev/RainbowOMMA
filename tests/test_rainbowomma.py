@@ -2369,7 +2369,44 @@ rb_bad = rb_inst("--rollback", rb_names[0]); rb_none = rb_inst("--rollback", "20
 check("rollback (#165): a damaged backup, a name that isn't there or a path out of the folder is refused before anything changes",
       (rb_bad.returncode, rb_none.returncode, rb_esc.returncode) == (1, 2, 2) and "nothing was changed" in rb_bad.stderr and rb_names[0] in rb_none.stderr
       and rb_look(rbb) == rb_x and len(list((rbr / "versions").iterdir())) == rb_n, (rb_bad.stderr, rb_none.stderr, rb_esc.stderr))
-rbm = load("../install/rollback.py"); (rbr / "versions" / "my-own-notes").mkdir()
+rbm = load("../install/rollback.py")
+def rb_box():                                        # an install in a folder of its own: two old tools, upgraded; the backup's name
+    d = Path(tempfile.mkdtemp(prefix="rb-", dir=tmp)); r_, b_ = d / "root", d / "bin"; r_.mkdir(); b_.mkdir()
+    (b_ / "browsers.json").write_text('{"agents": {}}\n'); (d / "private").write_text("not ours\n")
+    for n_ in ("one", "two"): (b_ / n_).write_text(f"old {n_}\n")
+    (r_ / "installed.txt").write_text("".join(f"{rb_sha(b_ / n_)}  {b_ / n_}\n" for n_ in ("one", "two")))
+    new_ = {"one": "new one\n", "two": "new two\n", "three": "new three\n"}
+    name_, _ = rbm.save(r_, b_, {str(b_ / k_): hashlib.sha256(v_.encode()).hexdigest() for k_, v_ in new_.items()})
+    for k_, v_ in new_.items(): (b_ / k_).write_text(v_)
+    return d, r_, b_, name_
+def rb_all(d):                                       # everything under d: links as links
+    return {str(p.relative_to(d)): os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None for p in sorted(d.rglob("*"))}
+rb_res = {}
+for case_, at_, to_ in (("registry", "bin/two", "bin/browsers.json"), ("another file", "bin/two", "private"), ("nowhere", "bin/two", "gone"), ("a tool to remove", "bin/three", "same"),
+                        ("the install's list", "root/installed.txt", "listed"), ("a folder", "bin/two", None)):
+    d, r_, b_, name_ = rb_box(); (d / "same").write_text("new three\n"); (d / "listed").write_text((r_ / "installed.txt").read_text()); (d / at_).unlink()
+    (d / at_).symlink_to(d / to_) if to_ else (d / at_).mkdir()
+    was_ = rb_all(d); code_, say_ = rbm.back(r_, b_, name_); rb_res[case_] = (code_, rb_all(d) == was_, str(d / at_) in " ".join(say_))
+check("rollback (#165): a link or folder where a file should be is refused by name before anything is written — tools, registry, lists and backups stay",
+      set(rb_res.values()) == {(1, True, True)}, rb_res)
+d, r_, b_, name_ = rb_box(); was_ = rb_all(b_); rb_w = rbm.write
+def rb_late(path, data, mode=None):                  # the link appears after the checks, just before the second file is replaced
+    if str(path).endswith("two"): (b_ / "two").unlink(); (b_ / "two").symlink_to(b_ / "browsers.json")
+    rb_w(path, data, mode)
+rbm.write = rb_late
+try: rb_cut = rbm.back(r_, b_, name_)
+finally: rbm.write = rb_w
+(b_ / "two").unlink(); rb_undone = rbm.back(r_, b_, re.search(r"--rollback (\S+)", " ".join(rb_cut[1])).group(1))
+check("rollback (#165): a link that appears meanwhile isn't followed either: it stops, says so, and the version it was replacing comes back whole",
+      rb_cut[0] == 1 and "stopped partway" in rb_cut[1][0] and (b_ / "browsers.json").read_text() == '{"agents": {}}\n' and rb_undone[0] == 0 and rb_all(b_) == was_, (rb_cut, rb_undone))
+d, r_, b_, name_ = rb_box(); (b_ / "one").unlink(); was_ = rb_all(b_)            # cut off: the lists are still the old version's
+rb_1 = rbm.back(r_, b_, name_); rb_mid = sorted(x.name for x in b_.iterdir())
+rb_2 = rbm.back(r_, b_, re.search(r"saved as (\S+)", " ".join(rb_1[1])).group(1)); rb_back = rb_all(b_) == was_
+rb_3 = rbm.back(r_, b_, name_)
+check("rollback (#165): after an upgrade that was cut off, going back, undoing it and going back again are all exact",
+      (rb_1[0], rb_2[0], rb_3[0]) == (0, 0, 0) and rb_mid == ["browsers.json", "one", "two"] and rb_back and sorted(x.name for x in b_.iterdir()) == rb_mid
+      and (b_ / "one").read_text() == "old one\n", (rb_1, rb_mid, rb_2, rb_3))
+(rbr / "versions" / "my-own-notes").mkdir()
 rb_kept = [rbm.save(rbr, rbb) for _ in range(rbm.KEEP + 1)]
 check("rollback (#165): the last five backups are kept, the names of the ones removed are given, and nothing else in the folder goes",
       len(rbm.backups(rbr, rbb)) == rbm.KEEP and any(g for _, g in rb_kept) and (rbr / "versions" / "my-own-notes").is_dir(), rb_kept)
