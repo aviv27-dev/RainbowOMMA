@@ -10,7 +10,7 @@ The window is rainbow-panel.js (a native AppKit window with a web view — no br
 starts: the server lives as long as its window, however long that is covered, on another Space or asleep with the Mac.
 
     rainbow-panel.py [--port 8790]        prints {"url": ...} once listening; ends a minute after the last request
-    rainbow-panel.py --window             with its window: ends when the window does, and closes it when it is stopped
+    rainbow-panel.py --window FOLDER      with its window: ends when the window does, and closes it when it is stopped
     rainbow-panel.sh                      what an icon runs: brings the window forward, or starts this with --window
 """
 from __future__ import annotations
@@ -370,37 +370,50 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-def old_windows(rows):
-    """the pids of panel windows left from before (their server is gone, or is being replaced): rows of `ps -axo pid=,command=`"""
-    mark = f"osascript -l JavaScript {HERE / 'rainbow-panel.js'} "
-    return [int(r.split(None, 1)[0]) for r in rows if mark in r and r.split(None, 2)[1].rsplit("/", 1)[-1] == "osascript"]
+def commands(*which):
+    """{pid: its command line} for `ps` with these arguments; nothing when ps fails"""
+    out = subprocess.run(["ps", "-ww", *which, "-o", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+    return {int(r.split(None, 1)[0]): r.split(None, 1)[1] for r in out.splitlines() if len(r.split(None, 1)) == 2}
 
 
-def open_window(url):
-    """close any window left from before, then open this server's own → its process"""
-    run = Path(bo.SHARED) / "panel"
+def is_window(command, run):
+    """a panel window of this RAINBOW_HOME (it was given this home's "raise" file) — another home's is never touched"""
+    return (command.split(None, 1)[0].rsplit("/", 1)[-1] == "osascript" and f" {HERE / 'rainbow-panel.js'} http" in command
+            and f" {run / 'raise'} " in command)
+
+
+def close_windows(run):
+    """close this home's windows left from before: their server is gone, or is being replaced"""
+    for pid in [p for p, c in commands("-ax").items() if is_window(c, run)]:
+        if is_window(commands("-p", str(pid)).get(pid, "-"), run):            # asked again right before: the number may be another's by now
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def open_window(url, run):
+    """close any window of this home left from before, then open this server's own → its process"""
     run.mkdir(parents=True, exist_ok=True)
     (run / "pid").write_text(f"{os.getpid()}\n")
-    for pid in old_windows(subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout.splitlines()):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+    close_windows(run)
     return subprocess.Popen(["osascript", "-l", "JavaScript", str(HERE / "rainbow-panel.js"), url, t("panel.title"), str(run / "raise"),
                              str(HERE / "rainbow-panel.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--window", action="store_true", help="open the panel's window, and live as long as it does")
+    ap.add_argument("--window", metavar="FOLDER", help="open the panel's window, and live as long as it does; FOLDER is $RAINBOW_HOME/panel")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--demo", action="store_true", help="fixed generic agents; reads nothing on this Mac and changes nothing")
     a = ap.parse_args(argv)
+    if a.demo and a.window:
+        ap.error("--demo has no window of its own")
     global DEMO
     DEMO = a.demo
     srv = Server(("127.0.0.1", a.port), H)
     url = f"http://127.0.0.1:{a.port}/#{KEY}"
-    win = open_window(url) if a.window else None
+    win = open_window(url, Path(a.window)) if a.window else None
     print(json.dumps({"url": url, "title": t("panel.title")}, ensure_ascii=False), flush=True)
     if win:
         def stop(*_):
