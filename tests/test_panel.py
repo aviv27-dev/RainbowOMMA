@@ -285,16 +285,38 @@ check("window: one that doesn't answer is replaced, and closed", r3.returncode =
 check("window: it closes → its server ends at once", w_until(lambda: not w_alive(p3)))
 (W / "close").unlink(); (W / "stuck").unlink()
 long_ = subprocess.Popen([sys.executable, "-c", f"import importlib.util as u, sys; s = u.spec_from_file_location('p', {str(ROOT / 'bin' / 'rainbow-panel.py')!r}); m = u.module_from_spec(s); s.loader.exec_module(m); "
-                          f"m.IDLE_EXIT, m.IDLE_LOOK_S = 0, 0.05; m.main(['--window', '--port', '{W_PORT}'])"], env=W_ENV, stdout=subprocess.PIPE, text=True)
+                          f"m.IDLE_EXIT, m.IDLE_LOOK_S = 0, 0.05; m.main(['--port', '{W_PORT}', '--window', '{W / 'home' / 'panel'}'])"], env=W_ENV, stdout=subprocess.PIPE, text=True)
 long_.stdout.readline(); time.sleep(0.6); still = long_.poll() is None; r4 = w_open(); w_last = w_seen()[-1]
 check("window: nothing asked for longer than the idle limit (hidden, asleep) → the server is still there", still and w_alive(w_last), r4)
 long_.send_signal(_sg.SIGTERM); long_.wait(10)
 if w_pid() != long_.pid: os.kill(w_pid(), _sg.SIGTERM)
 check("window: its server is stopped → the window closes with it", w_until(lambda: not any(w_alive(p) for p in w_seen())), w_seen())
-pjs = ROOT / "bin" / "rainbow-panel.js"
-check("window: only panel windows of this install are closed as left over",
-      panel.old_windows([f"  11 osascript -l JavaScript {pjs} http://127.0.0.1:8790/#k RainbowOMMA", f"  12 /usr/bin/osascript -l JavaScript {pjs} http://x t", "  13 osascript -l JavaScript /elsewhere/rainbow-panel.js http://x t",
-                         f"  14 vim {pjs} x", f"  15 grep osascript -l JavaScript {pjs} x", ""]) == [11, 12])
+# two homes on one Mac: each opens, replaces and closes only its own; a stale number in the pid file is nobody's to close
+(W / "stuck").touch()
+A_, B_ = dict(W_ENV), {**W_ENV, "RAINBOW_HOME": str(W / "other home")}
+_s = _so.socket(); _s.bind(("127.0.0.1", 0)); B_["RAINBOW_PANEL_PORT"] = str(_s.getsockname()[1]); _s.close()
+def h_open(env): return subprocess.run(["bash", str(ROOT / "bin" / "rainbow-panel.sh")], env=env, capture_output=True, text=True, timeout=60)
+def h_file(env): return Path(env["RAINBOW_HOME"]) / "panel" / "pid"
+n0 = len(w_seen()); h_open(A_); a_srv = int(h_file(A_).read_text()); w_until(lambda: len(w_seen()) == n0 + 1); a_win = w_seen()[-1]
+h_open(B_); b_srv = int(h_file(B_).read_text()); w_until(lambda: len(w_seen()) == n0 + 2); b_win = w_seen()[-1]
+h_open(B_); b2_srv = int(h_file(B_).read_text()); w_until(lambda: len(w_seen()) == n0 + 3)
+check("window: another home's panel is left alone when this one is replaced", b2_srv != b_srv and w_until(lambda: not w_alive(b_win)) and w_alive(a_srv) and w_alive(a_win), (a_srv, a_win, b_srv, b2_srv))
+h_file(B_).write_text(f"{a_srv}\n"); os.kill(b2_srv, _sg.SIGTERM); w_until(lambda: not w_alive(b2_srv))
+h_open(B_); b3_srv = int(h_file(B_).read_text())
+check("window: a stale pid file that names another home's server closes nothing of it", b3_srv not in (a_srv, b2_srv) and w_alive(a_srv) and w_alive(a_win), (a_srv, b3_srv))
+_cmds, _kill, killed = panel.commands, panel.os.kill, []
+own_ = f"osascript -l JavaScript {ROOT / 'bin' / 'rainbow-panel.js'} http://127.0.0.1:1/#k RainbowOMMA {W / 'x' / 'raise'} s"
+panel.commands = lambda *w: {21: own_, 22: own_, 23: own_.replace("/x/", "/y/"), 24: "vim " + own_} if w[0] == "-ax" else {int(w[1]): own_ if w[1] == "21" else "Mail"}
+panel.os.kill = lambda pid, sig: killed.append(pid)
+try:
+    panel.close_windows(W / "x")
+finally:
+    panel.commands, panel.os.kill = _cmds, _kill
+check("window: who it is is asked again right before it is closed (its number became another program's → left alone)", killed == [21], killed)
+r_demo = subprocess.run([sys.executable, str(ROOT / "bin" / "rainbow-panel.py"), "--demo", "--window", str(W / "x")], capture_output=True, text=True, timeout=30)
+check("window: --demo with --window is refused", r_demo.returncode == 2 and not (W / "x").exists(), r_demo)
+for p_ in (a_srv, b3_srv): os.kill(p_, _sg.SIGTERM)
+w_until(lambda: not any(w_alive(p) for p in w_seen()))
 
 # ── optional: the page in a headless browser (demo; English and Hebrew) — skipped without node + playwright ──
 node = shutil.which("node")

@@ -23,15 +23,20 @@ done
 msg() { "$PY" -I "$I18N" "$@" 2>/dev/null || echo "$1"; }
 
 OLD="$(cat "$RUN/pid" 2>/dev/null)"
-if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null && ps -o command= -p "$OLD" | grep -q rainbow-panel.py; then
+ours() {   # is that number still this home's panel server? (0.6.1 started it without --window)
+  case "$OLD" in ''|*[!0-9]*) return 1 ;; esac
+  case "$(ps -ww -o command= -p "$OLD" 2>/dev/null)" in *"/rainbow-panel.py --port "*" --window $RUN"|*"/rainbow-panel.py --port $PORT") return 0 ;; esac
+  return 1
+}
+if ours; then
   if curl -fs -o /dev/null -m 2 --noproxy '*' "http://127.0.0.1:$PORT/"; then
     : > "$RUN/raise"
     for _ in $(seq 1 30); do [ -e "$RUN/raise" ] || { msg panel.opened; exit 0; }; sleep 0.1; done
   fi
-  kill "$OLD" 2>/dev/null; for _ in $(seq 1 20); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.1; done
+  ours && kill "$OLD" 2>/dev/null; for _ in $(seq 1 20); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.1; done
 fi
 rm -f "$RUN/raise" "$RUN/out"
-nohup "$PY" -I "$DIR/rainbow-panel.py" --port "$PORT" --window > "$RUN/out" 2> "$RUN/err" &
+nohup "$PY" -I "$DIR/rainbow-panel.py" --port "$PORT" --window "$RUN" > "$RUN/out" 2> "$RUN/err" &
 URL=""
 for _ in $(seq 1 30); do URL=$(sed -n 's/.*"url": *"\([^"]*\)".*/\1/p' "$RUN/out" 2>/dev/null); [ -n "$URL" ] && break; sleep 0.2; done
 [ -n "$URL" ] || { msg panel.not_up why="$(tail -1 "$RUN/err" 2>/dev/null)" >&2; exit 1; }
