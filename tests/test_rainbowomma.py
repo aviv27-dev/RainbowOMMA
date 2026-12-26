@@ -103,12 +103,15 @@ check("the example registry loads: alpha 9222, bravo 9223, charlie 9224",
       (lambda r: r["alpha"]["port"] == 9222 and r["bravo"]["port"] == 9223 and not r["bravo"].get("managedBy")
        and r["bravo"]["idleMinutes"] == 60 and r["charlie"]["port"] == 9224)(bo.registry(HERE.parent / "examples" / "browsers.example.json")))
 killed = []
-bo.terminate_tree = lambda t, grace=8.0: killed.append(set(t)) or []
+def fake_term(t, rows=None, grace=8.0):          # as the real one: what it closes is no longer in the process table
+    killed.append(set(t)); left_ = [x for x in bo.processes() if x[0] not in t]; bo.processes = lambda: left_; return []
+_real_term = bo.terminate_tree; bo.terminate_tree = fake_term
 code, out = bo.do_stop(ALPHA_A, "alpha")
 check("stop is the human's only — an agent is refused", code == 2 and not killed, out)
 code, out = bo.do_stop(ALPHA_A, "human")
 st_file = Path(ALPHA_A["state"])
 check("stop --by human: Alpha's tree only, and remembered", code == 0 and killed == [{100, 101, 102}] and json.loads(st_file.read_text())["offByHuman"], (code, out, killed))
+bo.processes = lambda: rows
 code, out = bo.do_start(ALPHA_A, "keepalive")
 check("start by the keepalive is refused while the human closed it", code == 2 and out["status"] == "refused", out)
 code, out = bo.do_recover(ALPHA_A, "alpha")
@@ -155,7 +158,7 @@ check("recover by an agent: one missed probe on a slow Mac does NOT kill the bro
       code == 0 and not killed and out["status"] == "healthy" and any(t >= 10 for t in probes), (out, killed, probes))
 up[9222] = False
 bo.healthy = lambda a, timeout=2.0: up[a["port"]]
-def term(t, grace=8.0):
+def term(t, rows=None, grace=8.0):
     killed.append(set(t)); bo.processes = lambda: [(200, 1, HUMAN)]; return []
 bo.terminate_tree = term
 code, out = bo.do_recover(ALPHA_A, "alpha")
@@ -297,7 +300,7 @@ r = json.loads(REG.read_text()); r["agents"]["bravo"] = {"label": "בראבו", 
 REG.write_text(json.dumps(r)); reg = bo.registry(REG); BRAVO_A = reg["bravo"]
 BRAVO_CMD = f"{CH} --user-data-dir={BRAVO_A['profile']} --remote-debugging-port=9223"
 bo.processes = lambda: [(200, 1, HUMAN), (600, 1, BRAVO_CMD)]
-bo.terminate_tree = lambda t, grace=8.0: killed.append(set(t)) or []
+bo.terminate_tree = fake_term
 killed.clear()
 code0, out0 = bo.do_idle_stop(BRAVO_A, "bravo-reaper")
 check("idle-stop: a browser opened outside the owner (how long it's been idle can't be told) is not stopped",
@@ -2495,27 +2498,63 @@ check("broker: the agent's pipe Chrome does not set navigator.webdriver, so Goog
 preg = json.loads(REG.read_text()); preg["agents"]["alpha"]["cdp"] = "pipe"; preg["agents"]["alpha"].pop("launcher", None); PREG = tmp / "pipe-reg.json"; PREG.write_text(json.dumps(preg))
 pa_ = bo.registry(PREG)["alpha"]
 pipe_cmd = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-pipe --no-first-run"
-# its row changed while its browser was open (#164): stop closes that browser too, and never says "stopped" while the profile is in use
-def om_stop(a, rows_, **k):
-    killed = []; keep = bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy
-    bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy = (lambda: rows_), (lambda tree, grace=8.0: killed.extend(sorted(tree)) or []), (lambda a_: {}), (lambda a_, st: None), (lambda a_, timeout=2.0: False)
+# its row changed while its browser was open (#164): stop closes that browser too, asks who each process is before every
+# signal, and says "stopped" only when a new look at the process table says so. Only os.kill and ps are fakes here
+def om_run(a, table, st=None, react=None, start=False, ps=None):
+    """do_stop on a made-up process table → its answer, the signals sent, (do_start's answer). react(pid, sig, table): what a
+    signal does — by default the process goes"""
+    table, sent, looks = list(table), [], [0]
+    def ps_():
+        looks[0] += 1
+        return ps(looks[0], table) if ps else list(table)
+    def kill_(pid, sig):
+        if sig == 0:
+            if not any(r_[0] == pid for r_ in table): raise ProcessLookupError(pid)
+            return
+        sent.append((pid, "TERM" if sig == bo.signal.SIGTERM else "KILL"))
+        if react: react(pid, sig, table)
+        else: table[:] = [r_ for r_ in table if r_[0] != pid]
+    names = ("processes", "terminate_tree", "load", "save", "healthy", "KILL_GRACE", "STOP_CHECK_S"); keep = {n_: getattr(bo, n_) for n_ in names}; k_ = bo.os.kill
+    bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy = ps_, _real_term, (lambda a_: dict(st or {})), (lambda a_, st_: None), (lambda a_, timeout=2.0: False)
+    bo.KILL_GRACE = bo.STOP_CHECK_S = 0.05; bo.os.kill = kill_
     try:
-        return bo.do_stop(a, "human"), killed, bo.do_start(a, "human") if k.get("start") else None
+        first = bo.do_start(a, "human") if start else None
+        looks[0] = 0
+        return bo.do_stop(a, "human"), sent, first
     finally:
-        bo.processes, bo.terminate_tree, bo.load, bo.save, bo.healthy = keep
-om_port = f"{CH} --user-data-dir={pa_['profile']} --remote-debugging-port=9222 --no-first-run"
-om_plain = f"{CH} --user-data-dir={pa_['profile']} --no-first-run"
+        bo.os.kill = k_
+        for n_, v_ in keep.items(): setattr(bo, n_, v_)
+om_base = f"{CH} --user-data-dir={pa_['profile']} --no-first-run"; om_port = om_base + " --remote-debugging-port=9222"; om_other = om_base + " --remote-debugging-port=9229"
 om_rows = [(700, 1, om_port), (701, 700, HELPER), (200, 1, HUMAN), (201, 200, HELPER), (800, 1, om_port.replace(pa_["profile"], CHARLIE_A["profile"]))]
-om_r, om_k, om_s = om_stop(pa_, om_rows, start=True)
+om_r, om_k, om_s = om_run(pa_, om_rows, start=True)
 check("stop: a row moved from port to pipe while the browser was open → that browser closes, and no other",
-      om_r == (0, {"status": "stopped", "processes": 2, "killed": 0}) and om_k == [700, 701], (om_r, om_k))
+      om_r == (0, {"status": "stopped", "processes": 2, "killed": 0}) and om_k == [(701, "TERM"), (700, "TERM")], (om_r, om_k))
 check("start: …until then it says the agent's own browser is open in its old mode, and how the person closes it",
-      om_s[0] == 1 and om_s[1]["status"] == "profile-busy" and "700" in om_s[1]["why"] and "stop alpha --by human" in om_s[1]["next"], om_s)
-om_b = [om_stop(ALPHA_A, [(710, 1, om_plain + " --remote-debugging-pipe"), (711, 710, HELPER)]), om_stop(ALPHA_A, [(720, 1, om_port.replace("9222", "9229"))])]
-check("stop: …the same from pipe to port, and from one port to another", [(x[0][1]["status"], x[1]) for x in om_b] == [("stopped", [710, 711]), ("stopped", [720])], om_b)
-om_p, om_pk, _ = om_stop(pa_, [(730, 1, om_plain), (740, 1, pipe_cmd)])
-check("stop: a Chrome the person opened by hand on the profile is left alone, and the answer is profile-busy, not stopped",
-      om_p[0] == 1 and om_p[1]["status"] == "profile-busy" and "730" in om_p[1]["why"] and om_pk == [740], (om_p, om_pk))
+      om_s[0] == 1 and om_s[1]["status"] == "profile-busy" and "700" in om_s[1]["why"] and "stop alpha --by human" in om_s[1].get("next", ""), om_s)
+om_brk = (709, 1, "/usr/bin/python3 -I /Users/x/bin/cdp-broker.py alpha")
+om_ok = [om_run(ALPHA_A, [om_brk, (710, 709, om_base + " --remote-debugging-pipe"), (711, 710, HELPER)]),
+         om_run(ALPHA_A, [(720, 1, om_other)], st={"lastStart": {"port": 9229}}),
+         om_run(ALPHA_A, [(721, 1, om_other + f" --window-name={ALPHA_A['label']}-CDP")])]
+check("stop: …the same from pipe to port (this agent's broker is above it) and from another port (browser-owner's own mark, or the port it last started on)",
+      [(x[0][1]["status"], sorted(p_ for p_, _ in x[1])) for x in om_ok] == [("stopped", [710, 711]), ("stopped", [720]), ("stopped", [721])], om_ok)
+om_no = [om_run(ALPHA_A, [(730, 1, om_base)]), om_run(ALPHA_A, [(731, 1, om_other)]), om_run(ALPHA_A, [(732, 1, om_base + " --remote-debugging-pipe")]),
+         om_run(ALPHA_A, [(708, 1, om_brk[2].replace("alpha", "bravo")), (733, 708, om_base + " --remote-debugging-pipe")])]
+check("stop: a Chrome on the profile that nothing ties to browser-owner — opened by hand, another tool's port or pipe — gets no signal, and the answer is profile-busy",
+      all(x[0][0] == 1 and x[0][1]["status"] == "profile-busy" and str(730 + i_) in x[0][1]["why"] and not x[1] for i_, x in enumerate(om_no)), om_no)
+om_swap = om_run(pa_, om_rows, ps=lambda n_, tb: [(p_, pp_, "/usr/bin/vim notes" if p_ == 701 and n_ > 1 else c_) for p_, pp_, c_ in tb])
+check("stop: a number that is another process by the time of the signal gets none", om_swap[0][1]["status"] == "stopped" and om_swap[1] == [(700, "TERM")], om_swap)
+def om_stubborn(pid, sig, tb):               # ignores TERM; meanwhile 701's number is given to another process
+    tb[:] = [(p_, pp_, "/usr/bin/vim notes" if p_ == 701 else c_) for p_, pp_, c_ in tb if not (sig == bo.signal.SIGKILL and p_ == pid)]
+om_esc = om_run(pa_, om_rows, react=om_stubborn)
+check("stop: …asked again before KILL too: only what is still the agent's gets it",
+      om_esc[0] == (0, {"status": "stopped", "processes": 2, "killed": 1}) and [x for x in om_esc[1] if x[1] == "KILL"] == [(700, "KILL")], om_esc)
+om_stay = om_run(pa_, om_rows, react=lambda pid, sig, tb: None)
+def om_blind(n_, tb):
+    if n_ > 3: raise subprocess.CalledProcessError(1, "ps")
+    return list(tb)
+om_unk = om_run(pa_, om_rows, ps=om_blind)
+check("stop: a browser that survives the signals, or a check that can't be made, is failed with a non-zero exit — never stopped",
+      om_stay[0][0] == 1 and om_stay[0][1]["status"] == "failed" and "700" in om_stay[0][1]["why"] and om_unk[0][0] == 1 and om_unk[0][1]["status"] == "failed", (om_stay, om_unk))
 check("broker (registry): a pipe-mode agent's Chrome is known by its profile and the pipe — not by a port",
       bo.is_root(pa_, pipe_cmd) and not bo.is_root(pa_, f"{CH} --user-data-dir={pa_['profile']} --no-first-run"))
 breg = json.loads(REG.read_text()); breg["agents"]["alpha"]["cdp"] = "socket"; BREG = tmp / "bad-cdp.json"; BREG.write_text(json.dumps(breg))
@@ -3471,7 +3510,7 @@ check("update: the window is open from the set time to midnight on the set day o
 ureg = {n: dict(a, peers=["alpha", "bravo", "charlie"]) for n, a in bo.registry(REG).items() if not a.get("managedBy")}
 ver_run, ver_disk = {"alpha": "141.0.1.1", "charlie": "142.0.2.2"}, "142.0.2.2"
 calls_u = []
-ub.processes = lambda: []; ub.tree_of = lambda a, rows: ([1], {1, 2}); ub.terminate_tree = lambda tree, grace=8.0: calls_u.append(("stop", sorted(tree))) or []
+ub.processes = lambda: []; ub.tree_of = lambda a, rows: ([1], {1, 2}); ub.terminate_tree = lambda tree, rows=None, grace=8.0: calls_u.append(("stop", sorted(tree))) or []
 ub.healthy = lambda a, timeout=2.0: True; ub.tree_of = lambda a, rows: ([1], {1, 2})
 ub.running_version = lambda a, timeout=2.0: ver_run.get(a["name"])
 ub.installed_version = lambda a: ver_disk
@@ -3840,7 +3879,7 @@ fin.view = lambda a, st=None, rows=None: {"status": "up"}
 fin.processes = lambda: []
 fin.tree_of = lambda a, rows: ([501], [501, 502, 503])
 killed_ = []
-fin.terminate_tree = lambda tree, grace=8.0: killed_.append(list(tree)) or []
+fin.terminate_tree = lambda tree, rows=None, grace=8.0: killed_.append(list(tree)) or []
 fin.log = lambda a, m: None
 fin.AUTH_LEASES = lambda: {}
 fa = dict(CHARLIE_A, state=str(tmp / "finish-charlie.json"), peers=["alpha", "bravo", "charlie"])
@@ -4187,7 +4226,7 @@ check("resume: after Continue, the same old click (still the last mouse-down, it
       not rcl.got and [m["method"] for m in rsent] == ["Page.navigate"] and cbm.rainbow_hold.get("alpha") is None, (rcl.got, rsent))
 hf = load("browser-owner.py"); hf.SHARED = tmp / "held-finish"; hf.SHARED.mkdir()
 hf.view = lambda a, st=None, rows=None: {"status": "up"}; hf.processes = lambda: []
-hf.tree_of = lambda a, rows: ([1], [1, 2]); hk_ = []; hf.terminate_tree = lambda tree, grace=8.0: hk_.append(tree) or []
+hf.tree_of = lambda a, rows: ([1], [1, 2]); hk_ = []; hf.terminate_tree = lambda tree, rows=None, grace=8.0: hk_.append(tree) or setattr(hf, "tree_of", lambda a, rows: ([], [])) or []
 hf.log = lambda a, m: None; hf.AUTH_LEASES = lambda: {}
 hfa = dict(CHARLIE_A, state=str(tmp / "held-finish.json"), peers=["charlie"], idleMinutes=5)
 hf.rainbow_hold.hold("charlie", "intervened", "clicked", by="click")
