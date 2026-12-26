@@ -33,6 +33,8 @@ upgrade prints those in full.
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
   panel without its server says since when it is old and offers Reopen; an action that failed says so. A window in the
   Dock no longer closes.
+- Opening the panel closes an older version's panel server only when it is this `RAINBOW_HOME`'s. One that can't be told is
+  left running, and the message says how to close it.
 - The panel didn't open when the Mac's name lookup was slow (its server waited for DNS as it started).
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now

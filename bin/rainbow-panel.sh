@@ -23,11 +23,17 @@ done
 msg() { "$PY" -I "$I18N" "$@" 2>/dev/null || echo "$1"; }
 
 OLD="$(cat "$RUN/pid" 2>/dev/null)"
-ours() {   # is that number still this home's panel server? (0.6.1 started it without --window)
-  case "$OLD" in ''|*[!0-9]*) return 1 ;; esac
-  case "$(ps -ww -o command= -p "$OLD" 2>/dev/null)" in *"/rainbow-panel.py --port "*" --window $RUN"|*"/rainbow-panel.py --port $PORT") return 0 ;; esac
-  return 1
+LSOF="$(command -v lsof || echo /usr/sbin/lsof)"
+whose() {   # that number now: "ours" — this home's panel server; "old" — one from 0.6.1 or before that nothing ties to this home
+  case "$OLD" in ''|*[!0-9]*) return ;; esac
+  case "$(ps -ww -o command= -p "$OLD" 2>/dev/null)" in
+    *"/rainbow-panel.py --port "*" --window $RUN") echo ours ;;
+    *"/rainbow-panel.py --port $PORT")       # it doesn't name its home, but it writes to a file in it
+      if "$LSOF" -w -a -p "$OLD" -d 1 -Fn 2>/dev/null | grep -qxF "n$(cd "$RUN" && pwd -P)/out"; then echo ours; else echo old; fi ;;
+  esac
 }
+ours() { [ "$(whose)" = ours ]; }
+if [ "$(whose)" = old ]; then msg panel.old pid="$OLD" port="$PORT" >&2; exit 1; fi
 if ours; then
   if curl -fs -o /dev/null -m 2 --noproxy '*' "http://127.0.0.1:$PORT/"; then
     : > "$RUN/raise"
