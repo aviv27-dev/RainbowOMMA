@@ -4448,6 +4448,8 @@ check("keepWarm: only an open page on that very origin, and not one on a path to
       kwm.tab_for(kw_skip, kw_t) == "ok" and kwm.tab_for(kw1, kw_t) == "f" and kwm.tab_for(kw_skip, kw_t[:4]) is None and kwm.tab_for(kw1, kw_t[-1:]) is None)
 check("keepWarm: the page's code is fixed; a row's texts enter it as data only",
       kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}).startswith(kwm.CODE + "({") and '\\"});alert(1)//\\u2028"' in kwm.expression({**kw1, "signedIn": '"});alert(1)//\u2028'}))
+check("keep-warm: the browser itself stops a redirect to another origin (same-origin fetch: that site gets no request)",
+      kwm.CODE.count("fetch(") == 1 and 'fetch(r.url, {method: "GET", mode: "same-origin", credentials: "same-origin"' in kwm.CODE)
 
 class KwChrome:
     """answers the broker's own questions as Chrome does: a session of the browser, its tabs, a world, the page's answer"""

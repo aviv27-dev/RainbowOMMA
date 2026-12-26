@@ -19,7 +19,7 @@ Off until the agent's row in browsers.json has rules (pipe mode only):
 It never navigates, opens, closes, clicks or shows anything. What it keeps ($RAINBOW_HOME/state/keepwarm.json, shown by
 `browser-owner holds`): when, the HTTP status, and one word —
     ok          signed in, by your signedIn / signedOut          signed-out  signed out: nothing more until the next hold
-    unknown     no rule to tell by, or it was sent to another origin (the browser says no more than "failed")
+    unknown     no rule to tell by, or a redirect to another origin: the browser stops there, and that site gets no request
     error       a status of 400 and up, a timeout, no answer     no-tab      no open tab to do it in; nothing was sent
 The answer is compared inside the page: its text and its address never leave it.
 """
@@ -94,7 +94,7 @@ CODE = r"""(async r => {
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), r.timeoutMs);
   let status = null;
   try {
-    const a = await fetch(r.url, {method: "GET", credentials: "include", cache: "no-store", signal: stop.signal});
+    const a = await fetch(r.url, {method: "GET", mode: "same-origin", credentials: "same-origin", cache: "no-store", signal: stop.signal});
     status = a.status;
     if (r.signedOut.some(t => a.url.includes(t))) return {result: "signed-out", status};
     if (!a.ok) return {result: "error", status};
