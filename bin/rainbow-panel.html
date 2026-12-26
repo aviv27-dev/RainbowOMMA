@@ -131,12 +131,14 @@
   #dlg .row { display:grid; grid-template-columns:130px minmax(0,1fr); gap:10px; align-items:start; margin-block:8px; } #dlg .row > span { padding-block-start:3px; }
   #dlg .fld { display:block; border:0; padding:0; } #dlg .prev { max-block-size:230px; overflow:auto; border:1px solid var(--line); border-radius:6px; margin-block-start:12px; }
   #dlg .prev td, #dlg .prev th { block-size:28px; } #dlg .prev tr:last-child > * { border-block-end:0; } #dlg .old { color:var(--ink2); } #dlg .new { font-weight:600; } #dlg .err { color:var(--bad); margin-block-start:10px; }
+  #gone { display:flex; gap:12px; align-items:center; padding:8px 14px; border-block-end:1px solid var(--line); color:var(--bad); font-weight:600; } #gone span { flex:1; } #gone[hidden] { display:none; }
+  .off main { grid-template-rows:auto 52px minmax(0,1fr) 44px; } .off #tb, .off #body, .off #fr { opacity:.5; }
   .sr { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 </style>
 </head>
 <body>
 <nav class="side" id="side" role="listbox" tabindex="0"></nav>
-<main><div class="tb" id="tb"></div><div class="body" id="body"></div>
+<main><div id="gone" role="alert" hidden></div><div class="tb" id="tb"></div><div class="body" id="body"></div>
 <div class="ft"><div id="fl" class="st"></div><span id="msg" class="grow" role="status" aria-live="polite"></span><div id="fr" style="display:flex;gap:8px"></div></div></main>
 <div id="pop" role="dialog" hidden></div>
 <div id="shade" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"></div></div>
@@ -155,7 +157,7 @@ const tr = (k, v = {}) => String(T[k] ?? (ALL.en || {})[k] ?? k).replace(/\{(\w+
 const he = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const SW = ['#8E24AA','#E53935','#D81B60','#F4511E','#FB8C00','#43A047','#00897B','#00ACC1','#1E88E5','#3949AB','#6D4C41','#757575'];
-const D = { state: null, holds: {}, pings: {}, summary: null, settings: null, doctor: null, err: null };
+const D = { state: null, holds: {}, pings: {}, summary: null, settings: null, doctor: null, err: null, read: 0, gone: false };      // read: when the state was last read; gone: the server is
 const P = { page: 'overview', who: null };                         // what the sidebar chose
 const FIRST = ['idleMinutes', 'restoreTabs', 'maxTabs', 'tabSweep', 'stayUp', 'chrome'];
 let cols = (store.get('rb.cols') || FIRST.join()).split(',').filter(Boolean), onlyDiff = false, picked = new Set(), undo = null;
@@ -163,10 +165,20 @@ const ST = {}, queue = {};                                         // per field:
 let popped = null, dlg = null, msgT = null;
 
 async function api(path, body) {
-  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Panel-Key': KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try { r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Panel-Key': KEY, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); lost(false); }
+  catch (e) { lost(true); throw new Error(tr(body ? 'not_done' : 'gone_short')); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok && !j.line) throw new Error('HTTP ' + r.status);
   return j;
+}
+function lost(gone) {                                               // no server: what is shown is old, and nothing can be done from here
+  if (gone === D.gone) return;
+  D.gone = gone; document.documentElement.classList.toggle('off', gone);
+  for (const id of ['tb', 'body', 'fr']) $(id).inert = gone;
+  const at = D.read && new Date(D.read), day = at && at.toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'numeric' };
+  $('gone').innerHTML = gone ? `<span>${he(at ? tr('gone', { at: at.toLocaleString(LANG, { hour: '2-digit', minute: '2-digit', ...day }) }) : tr('gone_short'))}</span><button class="b" data-reopen>${he(tr('reopen'))}</button>` : '';
+  $('gone').hidden = !gone;
 }
 function say(text, bad) {
   $('msg').textContent = text; $('msg').title = text; $('msg').classList.toggle('bad', !!bad);
@@ -242,7 +254,7 @@ function side() {
   $('side').setAttribute('aria-activedescendant', P.page === 'agent' ? 'nav-a-' + P.who : 'nav-' + P.page);
 }
 $('side').addEventListener('click', e => {
-  if (e.target.closest('[data-add]')) return addAgent();
+  if (e.target.closest('[data-add]')) return D.gone || addAgent();
   const t = e.target.closest('[data-go]'); if (t) go(t.dataset.go, t.dataset.who);
 });
 $('side').addEventListener('keydown', e => {
@@ -588,7 +600,7 @@ function draw(fresh) {
   }[P.page]()}</span>`, fresh);
   put($('body'), { overview, compare, agent: agentPage, global: globalPage, doctor: doctorPage }[P.page](), fresh);
   const n = s?.agents.length || 0, up = (s?.agents || []).filter(x => x.up).length, held = Object.keys(D.holds).length, bad = (D.doctor?.checks || []).filter(c => c.needed && !c.ok).length;
-  $('fl').textContent = D.err ? tr('read_failed', { why: D.err }) : { overview: () => [tr('n_open', { up, n }), held ? tr('n_waiting', { n: held }) : '', tr(sm.presence?.present ? 'you_here' : 'you_away')].filter(Boolean).join(' · '),
+  $('fl').textContent = D.gone ? '' : D.err ? tr('read_failed', { why: D.err }) : { overview: () => [tr('n_open', { up, n }), held ? tr('n_waiting', { n: held }) : '', tr(sm.presence?.present ? 'you_here' : 'you_away')].filter(Boolean).join(' · '),
     compare: () => (picked.size ? tr(picked.size === 1 ? 'n_picked1' : 'n_picked', { n: picked.size }) : tr('compare_hint')), agent: () => tr('save_note'), global: () => tr('save_note'),
     doctor: () => (!D.doctor ? '' : bad ? (bad === 1 ? tr('doctor_bad1') : tr('doctor_bad', { n: bad })) : tr('doctor_ok')) }[P.page]();
   const un = undo ? `<button class="b" data-undo>${he(tr('undo'))}</button>` : '';
@@ -599,6 +611,8 @@ function draw(fresh) {
 }
 document.querySelector('main').addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t || t.disabled) return; const d = t.dataset;
+  const after = () => { const k = t.closest('[data-k]'); if (k) k._src = null; return refresh(true); };      // the button as it was, also when nothing changed
+  if (d.reopen !== undefined) { t.disabled = true; location.hash = 'reopen'; return; }                       // the window sees it (rainbow-panel.js)
   if (d.cell) return pop(t, fieldHtml(fieldOf('agent', d.cell), d.who, he(label(d.who))), { cell: d.cell, who: d.who, name: `${label(d.who)} ${fname(fieldOf('agent', d.cell))}` });
   if (d.retry !== undefined) { D.err = null; draw(true); return refresh(); }
   if (d.recheck !== undefined) return checkup();
@@ -609,15 +623,15 @@ document.querySelector('main').addEventListener('click', async e => {
   if (d.compare) { go('compare', d.compare); return document.querySelector(`[data-k="${CSS.escape('cr ' + d.compare)}"]`)?.scrollIntoView({ block: 'center' }); }
   if (d.undo !== undefined) { const u = undo; undo = null; t.disabled = true; const r = await many(u.changes, u.expect, ''); if (!r.ok) say(r.line, true); return draw(true); }
   if (d.resetAll !== undefined) return resetAll(P.who);
-  if (d.resume || d.again) { t.disabled = true; await post('/api/resume', { who: d.resume || d.again, ...(d.again ? { again: true } : {}) }); return refresh(true); }
+  if (d.resume || d.again) { t.disabled = true; await post('/api/resume', { who: d.resume || d.again, ...(d.again ? { again: true } : {}) }); return after(); }
   if (d.act) {
     const a = agentOf(d.who);
     if (d.act === 'close' && !(await ask(tr('a_close_q', { label: a?.label }), tr('a_close_m'), tr('a_close')))) return;
     t.disabled = true; if (d.act !== 'front') t.textContent = tr(d.act === 'open' ? 'act_opening' : 'act_closing');
-    await post('/api/act', { action: d.act, who: d.who }); return refresh(true);
+    await post('/api/act', { action: d.act, who: d.who }); return after();
   }
   if (d.updateAll !== undefined) { if (await ask(tr('upd_q'), tr('update_confirm'), tr('upd_go'))) { say(tr('updating')); await post('/api/act', { action: 'update-all', who: 'all' }); refresh(true); } return; }
-  if (d.ctl) { t.disabled = true; await post('/api/control', { action: d.ctl }); return refresh(true); }
+  if (d.ctl) { t.disabled = true; await post('/api/control', { action: d.ctl }); return after(); }
   if (d.lang) { LANG = d.lang; T = ALL[LANG] || {}; store.set('rb.lang', LANG); language(); const y = $('body').scrollTop; $('side').innerHTML = ''; draw(true); $('body').scrollTop = y; return document.querySelector(`[data-lang="${LANG}"]`)?.focus(); }
   if (d.look) { store.set('rb.theme', d.look); look(); draw(); }
 });
@@ -643,13 +657,14 @@ async function refresh(force) {
   const was = JSON.stringify([D.state, D.holds, D.pings, D.summary, D.settings, D.err]);
   try {
     const [s, h, sm] = await Promise.all([api('/api/state'), api('/api/holds'), api('/api/summary'), loadSettings()]);
-    D.state = s; D.holds = h.holds || {}; D.pings = h.pings || {}; D.summary = sm;
+    D.state = s; D.holds = h.holds || {}; D.pings = h.pings || {}; D.summary = sm; D.read = Date.now();
   } catch (e) { D.err = e.message; }
   if (force || was !== JSON.stringify([D.state, D.holds, D.pings, D.summary, D.settings, D.err])) draw();
 }
 function look() { const x = store.get('rb.theme') || 'system'; if (x === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', x); }
 function language() { document.documentElement.lang = LANG; document.documentElement.dir = LANG === 'he' ? 'rtl' : 'ltr'; document.title = tr('title'); }
 look(); language(); draw(true); refresh(true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 (function again() { setTimeout(async () => { if (!document.hidden) await refresh(); again(); }, 3000); })();
 setInterval(() => draw(), 60000);                                   // "3 minutes ago" moves on
 </script>

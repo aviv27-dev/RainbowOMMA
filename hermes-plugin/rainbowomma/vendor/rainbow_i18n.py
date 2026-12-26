@@ -503,8 +503,8 @@ M = {
     "help.kill-chrome.sh.2": {"en": "agents' browsers too (through browser-owner where it can)",
                               "he": "גם הדפדפנים של הסוכנים (דרך browser-owner כשאפשר)"},
     "help.rainbow-panel.sh": {"en": "one window for every browser on the Mac", "he": "חלון אחד לכל הדפדפנים ב-Mac"},
-    "help.rainbow-panel.sh.1": {"en": "start the panel's local server with a fresh key, then open its window",
-                                "he": "מפעיל את השרת המקומי של הפאנל עם מפתח חדש, ואז פותח את החלון"},
+    "help.rainbow-panel.sh.1": {"en": "bring the panel's window forward, or open it",
+                                "he": "מביא את חלון הפאנל קדימה, או פותח אותו"},
     "help.rainbow-panel.sh.x1": {"en": "the panel didn't start (the message says why)",
                                  "he": "הפאנל לא עלה (ההודעה אומרת למה)"},
     # ── what to do next, on every refusal and failure (bin/rainbow_next.py) ──
@@ -628,6 +628,10 @@ M = {
 
 M.update({                     # the panel (rainbow-panel.html): one key per word on it
     "panel.title2": {"en": "RainbowOMMA", "he": "RainbowOMMA"},
+    "panel.gone": {"en": "The panel isn't connected. This is how things were at {at}.", "he": "הפאנל לא מחובר. כך היה המצב ב-{at}."},
+    "panel.gone_short": {"en": "The panel isn't connected", "he": "הפאנל לא מחובר"},
+    "panel.not_done": {"en": "Not done: the panel isn't connected", "he": "לא בוצע: הפאנל לא מחובר"},
+    "panel.reopen": {"en": "Reopen", "he": "פתיחה מחדש"},
     "panel.retry": {"en": "Try again", "he": "לנסות שוב"},
     "panel.cancel": {"en": "Cancel", "he": "ביטול"},
     "panel.saved_settings": {"en": "✓ Saved", "he": "✓ נשמר"},

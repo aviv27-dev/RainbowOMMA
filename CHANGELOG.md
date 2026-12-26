@@ -23,6 +23,10 @@ upgrade prints those in full.
   Off until you set one of them up; see [docs/AGENTS.md](docs/AGENTS.md#waiting-for-your-person).
 
 ### Fixed
+- The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
+  "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
+  panel without its server says since when it is old and offers Reopen; an action that failed says so. A window in the
+  Dock no longer closes.
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now
   refused when it kills, and what it starts is judged like a command of its own; those names are refused only in

@@ -84,6 +84,18 @@ const until = async (f, ms = 6000) => { for (const t = Date.now(); Date.now() - 
       reason({ agent: 'x', lastStop: { by: 'auto-idle', at: '2026-01-01T10:15:00' } }), reason({ agent: 'x', lastStop: { by: 'human', at: '2026-01-01T10:15:00' } })]);
     check('Hebrew: a command inside a sentence keeps its own order', said[0].includes('<bdi dir="ltr">install.sh --adapter hermes</bdi> (') && said[0].includes('<bdi dir="ltr">brew upgrade</bdi>)'), said);
     check('Hebrew: an hour ago has no (1); who closed a browser is said in words', !said[1].includes('(') && !/[a-z]/.test(said[2] + said[3]), said);
+    await pg.click('#nav-overview'); await pg.waitForSelector('.ov'); let hold = null;
+    await pg.route('**/api/act', r => { hold = r; }); await pg.click('[data-act=open][data-who=alpha]');
+    const during = await pg.textContent('[data-act=open][data-who=alpha]'); await until(() => hold);
+    await hold.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":false,"line":"no"}' });
+    check('an action that fails leaves its button as it was', during !== '' && await until(async () => { const t = pg.locator('[data-act=open][data-who=alpha]'); return await t.isEnabled() && await t.textContent() !== during; }), during);
+    hold = null; await pg.click('[data-act=open][data-who=alpha]'); await until(() => hold); await pg.route('**/api/**', r => r.abort()); await hold.abort();
+    check('no server: the page says since when it is old, and that the action was not done', await until(() => pg.isVisible('#gone')) && /\d/.test(await pg.textContent('#gone span')) && await until(async () => (await pg.textContent('#msg')).includes(await pg.evaluate(() => tr('not_done')))), await pg.textContent('#msg'));
+    check('no server: nothing on the page can be pressed but Reopen', await pg.$eval('#body', e => e.inert) && await until(async () => (await pg.textContent('[data-act=open][data-who=alpha]')) !== during));
+    if (process.env.GONE_SHOT) await pg.screenshot({ path: process.env.GONE_SHOT });
+    const url0 = pg.url(); await pg.click('[data-reopen]'); check('Reopen asks the window for it', pg.url().endsWith('#reopen'));
+    await pg.evaluate(u => history.replaceState(null, '', u), url0); await pg.unroute('**/api/**'); await pg.unroute('**/api/act');
+    check('the server is back: the page works again', await until(() => pg.$eval('#body', e => !e.inert)) && !(await pg.isVisible('#gone')));
     check('no script error', !errs.length, errs);
     console.log('done');
   } finally { await b.close(); }

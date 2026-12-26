@@ -387,7 +387,7 @@ A change is saved at once, through browser-owner's own validation under a file l
 stays as it was, byte for byte; fields it doesn't know are kept. An agent's name, color, ports, profile, launcher and
 connection never change for several agents at once. The window switches between English and Hebrew, and light and dark,
 on its own. It is a native window on a local server bound to 127.0.0.1 with a key per launch, so no web page can drive
-it; it exits a minute after you close it. `rainbow-panel.py --demo` shows it with made-up agents and changes nothing;
+it; it ends when you close the window. `rainbow-panel.py --demo` shows it with made-up agents and changes nothing;
 `node tools/capture-panel-demo.js` takes its screenshots.
 
 ![Colored desktop icons for opening and closing each agent's browser, the human's Chrome, and all agents](docs/images/desktop-icons.png)

@@ -249,6 +249,49 @@ for lg in ("en", "he"):
     check(f"menu bar: the section titles exist in {lg}", all(mb.t(k) != k for k in ("mb.h_waiting", "mb.h_browsers", "mb.h_you", "mb.panel")))
 os.environ["RAINBOW_LANG"] = "en"
 
+# ── the server lives as long as its window; opening again brings that window forward (a fake osascript is the window) ──
+import signal as _sg, socket as _so, time
+W = Path(tempfile.mkdtemp(prefix="panel-window-")); (W / "bin").mkdir(); (W / "home").mkdir(); W_LOG = W / "windows"
+(W / "bin" / "osascript").write_text(f"""#!/bin/bash
+echo "$$" >> '{W_LOG}'
+trap 'exit 0' TERM
+while [ ! -e '{W}/close' ]; do [ -e '{W}/stuck' ] || rm -f "$6"; sleep 0.05; done
+"""); (W / "bin" / "osascript").chmod(0o755)
+_s = _so.socket(); _s.bind(("127.0.0.1", 0)); W_PORT = _s.getsockname()[1]; _s.close()
+W_ENV = {**os.environ, "PATH": f"{W / 'bin'}:{os.environ['PATH']}", "RAINBOW_HOME": str(W / "home"), "RAINBOW_PANEL_PORT": str(W_PORT), "BROWSER_OWNER_REGISTRY": str(REG), "RAINBOW_LANG": "en"}
+def w_open(): return subprocess.run(["bash", str(ROOT / "bin" / "rainbow-panel.sh")], env=W_ENV, capture_output=True, text=True, timeout=60)
+def w_pid(): return int((W / "home" / "panel" / "pid").read_text())
+def w_alive(p):
+    try:
+        os.kill(p, 0); return "Z" not in subprocess.run(["ps", "-o", "stat=", "-p", str(p)], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+def w_until(f, s=8):
+    end = time.time() + s
+    while time.time() < end:
+        if f(): return True
+        time.sleep(0.05)
+    return False
+def w_seen(): return [int(x) for x in W_LOG.read_text().split()] if W_LOG.exists() else []
+r1 = w_open(); p1 = w_pid(); w_until(lambda: w_seen()); r2 = w_open()
+check("window: opening the panel again brings its window forward — one server, one window", r1.returncode == r2.returncode == 0 and w_pid() == p1 and len(w_seen()) == 1 and w_alive(p1), (r1, r2, w_seen()))
+(W / "stuck").touch(); r3 = w_open(); p3 = w_pid(); w_until(lambda: len(w_seen()) == 2)
+check("window: one that doesn't answer is replaced, and closed", r3.returncode == 0 and p3 != p1 and len(w_seen()) == 2 and w_until(lambda: not w_alive(p1) and not w_alive(w_seen()[0])), (r3, w_seen()))
+(W / "close").touch()
+check("window: it closes → its server ends at once", w_until(lambda: not w_alive(p3)))
+(W / "close").unlink(); (W / "stuck").unlink()
+long_ = subprocess.Popen([sys.executable, "-c", f"import importlib.util as u, sys; s = u.spec_from_file_location('p', {str(ROOT / 'bin' / 'rainbow-panel.py')!r}); m = u.module_from_spec(s); s.loader.exec_module(m); "
+                          f"m.IDLE_EXIT, m.IDLE_LOOK_S = 0, 0.05; m.main(['--window', '--port', '{W_PORT}'])"], env=W_ENV, stdout=subprocess.PIPE, text=True)
+long_.stdout.readline(); time.sleep(0.6); still = long_.poll() is None; r4 = w_open(); w_last = w_seen()[-1]
+check("window: nothing asked for longer than the idle limit (hidden, asleep) → the server is still there", still and w_alive(w_last), r4)
+long_.send_signal(_sg.SIGTERM); long_.wait(10)
+if w_pid() != long_.pid: os.kill(w_pid(), _sg.SIGTERM)
+check("window: its server is stopped → the window closes with it", w_until(lambda: not any(w_alive(p) for p in w_seen())), w_seen())
+pjs = ROOT / "bin" / "rainbow-panel.js"
+check("window: only panel windows of this install are closed as left over",
+      panel.old_windows([f"  11 osascript -l JavaScript {pjs} http://127.0.0.1:8790/#k RainbowOMMA", f"  12 /usr/bin/osascript -l JavaScript {pjs} http://x t", "  13 osascript -l JavaScript /elsewhere/rainbow-panel.js http://x t",
+                         f"  14 vim {pjs} x", f"  15 grep osascript -l JavaScript {pjs} x", ""]) == [11, 12])
+
 # ── optional: the page in a headless browser (demo; English and Hebrew) — skipped without node + playwright ──
 node = shutil.which("node")
 has_pw = node and subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode == 0
