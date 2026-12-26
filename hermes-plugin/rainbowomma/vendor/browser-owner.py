@@ -2422,7 +2422,7 @@ def main(argv=None):
     if a.cmd == "status":
         out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
                                                                                     if rainbow_hold.get(ag["name"]) else {}))
-        if out.get("tabHealth"):                 # the sites only here: `list` shows every agent's browser to every agent
+        if out.get("tabHealth") and me in ("", ag["name"]):      # the sites: for the human and the agent itself; a peer sees counts
             out["tabHealth"] = rainbow_tabhealth.read(SHARED, ag["name"], out["roots"], sites=True)
         if out.get("status") == "up" and ag.get("idleMinutes") and not ag.get("managedBy"):
             try:                                 # the idle clock heal goes by: when it last worked here, and what that was

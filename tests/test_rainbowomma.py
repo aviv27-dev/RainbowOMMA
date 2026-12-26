@@ -4789,6 +4789,16 @@ th_n = [th_play((0, th_s)), th_play((0, th_s), (300, th_s)), th_play((0, th_s), 
         th_play((0, th_s), (30, th_s), (59, th_s), (70, th_s))]
 check("tab health: not answering only after a miss in two rounds in a row, of the same tab in the same browser; not twice within a minute, not across a sleep. A crash counts at once",
       [x["notAnswering"] for x in th_n] == [0, 1, 0, 0, 0, 0, 1, 0, 1] and th_n[1]["pages"] == 2 and th_n[6]["crashed"] == 1 and "tabs" not in th_n[1], th_n)
+th_t = []; th_rec = {}
+for at_, bad_ in ((0, "A"), (59, "AB"), (60, "AB"), (118, "AB"), (119, "AB"), (180, "A"), (240, "AB")):
+    th_rec = th.note(th_rec, [{"id": k_, "site": "", "state": "silent" if k_ in bad_ else "ok"} for k_ in "AB"], [7], T0 + at_)
+    th_t.append({x["id"]: x["misses"] for x in th_rec["tabs"]})
+check("tab health: every tab has its own clock — another tab's earlier miss doesn't shorten the minute, and an answer starts over",
+      [x.get("B") for x in th_t] == [None, 1, 1, 1, 2, None, 1] and th_t[2]["A"] == 2, th_t)
+th_urls = ["file:///private/secret-name.txt", "data:text/html,secret-name", "https://[secret-name", "about:secret-name", "https:secret-name", "https://se%20cret-name/x", "blob:https://x.example/secret-name", "secret-name", ""]
+check("tab health: only the host of a web address is kept; a file, data or broken address leaves nothing",
+      [th.site(u_) for u_ in th_urls] == [""] * len(th_urls) and th.site("https://user:pw@Portal.example:8443/secret-name?q=1#x") == "portal.example"
+      and [x["site"] for u_ in th_urls for x in th.ask(TabCdp({"1": "crash"}, u_), 0.1)] == [""] * len(th_urls), [th.site(u_) for u_ in th_urls])
 check("tab health: a round of another browser process, or an old one, shows nothing",
       th_play((0, th_c), roots=(8,)) is None and th_play((0, th_c), at=th.STALE_S + 1) is None and th.read(TH, "bravo", [7]) is None)
 _ = th_play((0, th_c))
@@ -4811,6 +4821,28 @@ finally:
     for k_, v_ in th_keep.items(): setattr(bo, k_, v_)
 check("tab health: one round through browser-owner; not for a browser that is down or managed by another tool; the scheduled jobs look only where nobody did lately",
       th_one["notAnswering"] == 1 and th_one["crashed"] == 1 and th_managed is None and th_down is None and th_fresh == [] and th_logs == ["tab check: OSError"], (th_one, th_logs))
+th_keep = {k_: getattr(bo, k_) for k_ in ("processes", "healthy", "cdp_for", "SHARED", "registry")}; th_env = os.environ.pop("RAINBOW_AGENT", None); th_who = {}
+def th_cli(*argv):
+    out_ = io.StringIO()
+    with contextlib.redirect_stdout(out_): code_ = bo.main(list(argv))
+    return code_, out_.getvalue()
+try:
+    bo.SHARED, bo.processes, bo.healthy = TH / "home2", (lambda: [th_root]), (lambda a_, timeout=2.0: True)
+    bo.registry = lambda *x: {"alpha": th_row}
+    bo.cdp_for = lambda a_, timeout=5.0: CmCdp({"1": "ok", "3": "crash"}, "https://own-site.example/private")
+    th_who["human check"] = th_cli("tab-check", "alpha")
+    for w_ in ("", "alpha", "bravo"):
+        os.environ["RAINBOW_AGENT"] = w_
+        th_who[w_] = [th_cli(c_, *x_) for c_, x_ in (("status", ["alpha"]), ("list", []), ("tab-check", ["alpha"]))]
+finally:
+    for k_, v_ in th_keep.items(): setattr(bo, k_, v_)
+    os.environ.pop("RAINBOW_AGENT", None)
+    if th_env is not None: os.environ["RAINBOW_AGENT"] = th_env
+th_sees = {w_: ["own-site" in o_ for _, o_ in v_] for w_, v_ in th_who.items() if w_ != "human check"}
+check("tab health: the human and the agent itself see the site in `status` and `tab-check`; a peer sees counts only and may not check; `list` never has it",
+      th_sees == {"": [True, False, True], "alpha": [True, False, True], "bravo": [False, False, False]} and th_who["bravo"][2][0] == 2
+      and all('"notAnswering": 1' in v_[0][1] for w_, v_ in th_who.items() if w_ != "human check"), (th_sees, th_who))
+check("tab health: the saved record has the host, never the address", "own-site.example" in th.path(TH / "home2", "alpha").read_text() and "private" not in th.path(TH / "home2", "alpha").read_text())
 th_b = cbm.Broker({"name": "alpha", "port": 1}, TH); th_calls = []
 def th_look():
     th_calls.append(1)
