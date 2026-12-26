@@ -246,6 +246,8 @@ check("menu bar: a newline or | in a label or a reason never becomes a menu item
       all(ln.count("|") <= 1 for ln in lines) and "/tmp/evil" not in "".join(ln.split("|")[1] for ln in lines if "|" in ln), txt)
 txt2 = mb.menu(ag[:1], False, [], None, {})
 check("menu bar: no one waiting → no 'waiting' section", mb.t("mb.h_waiting") not in txt2 and mb.t("mb.h_browsers") in txt2, txt2)
+txt3 = mb.menu([dict(ag[0], tabHealth={"pages": 2, "notAnswering": 2, "crashed": 1}), dict(ag[1], tabHealth={"pages": 3, "notAnswering": 0, "crashed": 0})], False, [], None, {})
+check("menu bar: a browser whose tabs don't answer says how many", txt3.count("tabs don't answer") == 1 and "Alpha — up · ⚠ 2 of 2 tabs don't answer |" in txt3, txt3)
 for lg in ("en", "he"):
     os.environ["RAINBOW_LANG"] = lg
     check(f"menu bar: the section titles exist in {lg}", all(mb.t(k) != k for k in ("mb.h_waiting", "mb.h_browsers", "mb.h_you", "mb.panel")))

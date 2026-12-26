@@ -4741,6 +4741,89 @@ _s2_ = bo.load(_rb)
 check("R02 heal: a person's stop made while heal checks the theme is kept (its write is under the lock, on a fresh read)",
       _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
 
+# ── tab health (#153): what each tab says when asked, two rounds before "doesn't answer", and where it shows ──
+th = bo.rainbow_tabhealth
+class TabCdp:                                        # tabs by what they do; events and answers come as Chrome sends them
+    def __init__(self, tabs, url="https://portal.example/a?private=1"):
+        self.tabs, self.url, self.ids, self.sent, self.box, self.sk = tabs, url, 0, [], [], self
+    def settimeout(self, s): pass
+    def call(self, m, p=None, session=None):
+        self.sent.append(m)
+        if m == "Target.getTargets":
+            return {"targetInfos": [{"targetId": t_, "type": "page", "url": self.url} for t_ in self.tabs]
+                    + [{"targetId": "w", "type": "service_worker", "url": self.url}, {"targetId": "d", "type": "page", "url": "devtools://devtools/x"}]}
+        if self.tabs[p["targetId"]] == "gone": raise OSError("cdp Target.attachToTarget: No target with given id found")
+        return {"sessionId": "S" + p["targetId"]}
+    def _send(self, m):
+        self.sent.append(m["method"]); sid, does = m["sessionId"], self.tabs[m["sessionId"][1:]]
+        if m["method"] == "Inspector.enable":
+            self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
+            if does == "crash": self.box.append({"method": "Inspector.targetCrashed", "sessionId": sid, "params": {}})
+        elif does in ("ok", "slow"): self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
+        elif does == "leaving": self.box.append({"method": "Page.frameStartedNavigating", "sessionId": sid, "params": {}})
+    def _recv_msg(self):
+        if self.box: return self.box.pop(0)
+        raise socket.timeout("timed out")
+tc = TabCdp({"1": "ok", "2": "busy", "3": "crash", "4": "leaving", "5": "gone"}); th_r = th.ask(tc, 0.2)
+check("tab health: a crash is what Chrome says, no answer is only 'silent', a tab on its way elsewhere is loading; one that closed meanwhile, workers and devtools aren't asked",
+      {x["id"]: x["state"] for x in th_r} == {"1": "ok", "2": "silent", "3": "crashed", "4": "loading"} and {x["site"] for x in th_r} == {"portal.example"}, th_r)
+check("tab health: every command is one a held agent's browser allows, and none is the agent working",
+      all(bo.rainbow_hold.allowed_while_held(m) and not bo.rainbow_presence.counts_as_activity(m) for m in tc.sent), tc.sent)
+class DeadCdp(TabCdp):
+    def call(self, m, p=None, session=None):
+        if m != "Target.getTargets": raise OSError("cdp: closed")
+        return super().call(m, p, session)
+try: th.ask(DeadCdp({"1": "ok"}), 0.1); th_dead = "no error"
+except OSError: th_dead = "raised"
+check("tab health: a lost connection is no answer about the tabs", th_dead == "raised")
+th_s = [{"id": "2", "site": "portal.example", "state": "silent"}, {"id": "1", "site": "portal.example", "state": "ok"}]
+th_c = [{"id": "3", "site": "portal.example", "state": "crashed"}]
+TH = Path(tempfile.mkdtemp(prefix="tab-health-")); T0 = 1_800_000_000.0
+def th_play(*rounds, roots=(7,), at=None):           # (seconds, what was seen[, roots]) … → what is shown after the last
+    rec = {}
+    for r_ in rounds: rec = th.note(rec, r_[1], list(r_[2] if len(r_) > 2 else (7,)), T0 + r_[0])
+    th.save_state(th.path(TH, "alpha"), rec)
+    return th.read(TH, "alpha", list(roots), now=T0 + (rounds[-1][0] if at is None else at))
+th_n = [th_play((0, th_s)), th_play((0, th_s), (300, th_s)), th_play((0, th_s), (20, th_s)), th_play((0, th_s), (300, th_s[1:]), (600, th_s)),
+        th_play((0, th_s), (4000, th_s)), th_play((0, th_s, (6,)), (300, th_s)), th_play((0, th_c)), th_play((0, th_s), (300, [dict(th_s[0], id="9")])),
+        th_play((0, th_s), (30, th_s), (59, th_s), (70, th_s))]
+check("tab health: not answering only after a miss in two rounds in a row, of the same tab in the same browser; not twice within a minute, not across a sleep. A crash counts at once",
+      [x["notAnswering"] for x in th_n] == [0, 1, 0, 0, 0, 0, 1, 0, 1] and th_n[1]["pages"] == 2 and th_n[6]["crashed"] == 1 and "tabs" not in th_n[1], th_n)
+check("tab health: a round of another browser process, or an old one, shows nothing",
+      th_play((0, th_c), roots=(8,)) is None and th_play((0, th_c), at=th.STALE_S + 1) is None and th.read(TH, "bravo", [7]) is None)
+_ = th_play((0, th_c))
+th_v = th.read(TH, "alpha", [7], sites=True, now=T0)
+check("tab health: `status AGENT` names the site, never the address or title", [set(x) for x in th_v["tabs"]] == [{"site", "state", "since"}] and th_v["tabs"][0]["site"] == "portal.example", th_v)
+th_keep = {k_: getattr(bo, k_) for k_ in ("processes", "healthy", "cdp_for", "SHARED", "log")}; th_logs = []
+class CmCdp(TabCdp):
+    def __enter__(self): return self
+    def __exit__(self, *x): pass
+th_row = dict(ALPHA_A); th_root = (70, 1, f"{CH} --remote-debugging-port={ALPHA_A['port']} --user-data-dir={ALPHA_A['profile']}")
+try:
+    bo.SHARED, bo.processes, bo.healthy, bo.log = TH / "home", (lambda: [th_root]), (lambda a_, timeout=2.0: True), (lambda a_, m_: th_logs.append(m_))
+    bo.cdp_for = lambda a_, timeout=5.0: CmCdp({"1": "ok", "3": "crash"})
+    th_one = bo.check_tabs(th_row); th_managed = bo.check_tabs(dict(th_row, managedBy="other"))
+    bo.cdp_for = lambda a_, timeout=5.0: (_ for _ in ()).throw(OSError("refused"))
+    bo.check_due_tabs({"alpha": th_row}); th_fresh = list(th_logs)      # a round was just made: not due, so nothing was asked
+    bo.check_due_tabs({"bravo": dict(th_row, name="bravo")})            # due, and the look fails: logged, not raised
+    bo.processes = lambda: []; th_down = bo.check_tabs(th_row)
+finally:
+    for k_, v_ in th_keep.items(): setattr(bo, k_, v_)
+check("tab health: one round through browser-owner; not for a browser that is down or managed by another tool; the scheduled jobs look only where nobody did lately",
+      th_one["notAnswering"] == 1 and th_one["crashed"] == 1 and th_managed is None and th_down is None and th_fresh == [] and th_logs == ["tab check: OSError"], (th_one, th_logs))
+th_b = cbm.Broker({"name": "alpha", "port": 1}, TH); th_calls = []
+def th_look():
+    th_calls.append(1)
+    if len(th_calls) == 1: raise OSError("not yet")
+    if len(th_calls) == 3: th_b.done.set()
+th_b.watch_tabs(th_look, 0.01)
+check("tab health (broker): it looks again and again, a failed look included, until Chrome is gone", th_b.done.wait(5) and len(th_calls) == 3, th_calls)
+th_dr = load("rainbowomma-doctor.py"); th_dr._json = lambda tool, *x: {"agents": [
+    {"agent": "alpha", "status": "up", "tabHealth": {"pages": 2, "notAnswering": 2, "crashed": 1}}, {"agent": "bravo", "status": "up", "tabHealth": None}]} if x == ("list",) and tool == "browser-owner" else {}
+th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answer" in x["what"]]
+check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
+      len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
+
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":
     sys.exit(0 if all(results) else 1)
