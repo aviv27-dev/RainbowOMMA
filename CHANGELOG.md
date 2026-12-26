@@ -27,6 +27,9 @@ upgrade prints those in full.
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
+- **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
+  `~/.rainbowomma/versions` (the last five), and prints the command that goes back: `install.sh --rollback`. It also lists
+  the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on

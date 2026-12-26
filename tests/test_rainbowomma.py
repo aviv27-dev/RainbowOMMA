@@ -2323,6 +2323,56 @@ left_ = sorted(x.name for x in (mh / "bin").iterdir())
 check("install keeps a file of yours it replaces, and uninstall removes only what it put there unchanged — then puts yours back",
       saved_once and "saved in" not in r2.stdout and left_ == ["browsers.json", "port-owner", "receipts"]
       and (mh / "bin" / "receipts").read_text() == "my own receipts tool\n", (left_, r3.stdout[-400:]))
+# going back after an upgrade (#165): an old version with two edited tools, one file of its own and one unrelated file
+def rb_look(d):
+    return {f.name: (f.read_bytes(), f.stat().st_mode & 0o777) for f in d.iterdir() if f.is_file()}
+rbh = tmp / "rollback home"; rbb = rbh / "bin"; rbr = rbh / ".rainbowomma"; rbh.mkdir()
+rb_env = dict(ienv, HOME=str(rbh)); rb_inst = lambda *a: subprocess.run(["bash", installer, *a], capture_output=True, text=True, env=rb_env)
+rb_inst(); rb_first = (rbr / "versions").exists()
+rb_man = rbr / "installed.txt"; rb_new = {"sim-owner", "rainbow_keepwarm.py"}
+for n_ in rb_new:
+    (rbb / n_).unlink()                                                        # tools the old version didn't have
+(rbb / "as-agent").write_text("#!/bin/bash\necho the old version\n"); (rbb / "old-tool").write_text("only the old version had it\n")
+rb_sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+rb_man.write_text("".join(f"{rb_sha(f)}  {f}\n" for f in sorted(rbb.iterdir()) if f.is_file() and f.name != "browsers.json") + f"{'0' * 64}  /elsewhere/bin/other\n")
+(rbr / "installed-version").write_text('{"version": "0.0.9", "source": "archive"}\n')
+for n_ in ("port-owner", "receipts"):
+    (rbb / n_).write_text((rbb / n_).read_text() + "# my edit\n")
+(rbb / "unrelated").write_text("not RainbowOMMA's\n"); (rbb / "browsers.json").write_text('{"agents": {}}\n')
+(rbr / "state" / "a-key").write_text("secret\n")
+rb_before = rb_look(rbb); rb_lists = rb_look(rbr)
+rb_dry = rb_inst("--dry-run"); rb_same = rb_look(rbb) == rb_before and not (rbr / "versions").exists()
+rb_up = rb_inst(); rb_names = sorted(x.name for x in (rbr / "versions").iterdir())
+check("install (#165): a first install saves no version; an upgrade saves the one it replaces, in a folder only you can read, and prints how to go back",
+      not rb_first and rb_dry.returncode == 0 and rb_same and "would be saved first" in rb_dry.stdout and rb_up.returncode == 0 and len(rb_names) == 1
+      and f"install.sh --rollback {rb_names[0]}" in rb_up.stdout and (rbr / "versions" / rb_names[0]).stat().st_mode & 0o777 == 0o700
+      and (rbr / "versions").stat().st_mode & 0o777 == 0o700 and rb_inst().returncode == 0 and len(list((rbr / "versions").iterdir())) == 1, (rb_names, rb_up.stdout[-500:], rb_up.stderr))
+rb_tail = rb_up.stdout.split("no longer active")[-1]
+check("install (#165): an upgrade lists the edited tools whose edits are no longer active, and where they are saved — and no other file",
+      all(f"{rbb / n_} — yours: " in rb_tail for n_ in ("port-owner", "receipts")) and rb_tail.count("— yours: ") == 2, rb_tail[:600])
+rb_after = rb_look(rbb); rb_prev = rb_inst("--rollback", "--dry-run"); rb_still = rb_look(rbb) == rb_after
+rb_go = rb_inst("--rollback")
+check("rollback (#165): the tools folder is exactly as before the upgrade — edits, modes, no newer files — and so are the install's lists",
+      rb_prev.returncode == 0 and rb_still and "would go back" in rb_prev.stdout and rb_go.returncode == 0 and rb_look(rbb) == rb_before
+      and sorted(rb_man.read_text().splitlines()) == sorted(rb_lists["installed.txt"][0].decode().splitlines())
+      and (rbr / "installed-version").read_bytes() == rb_lists["installed-version"][0] and (rbr / "state" / "a-key").read_text() == "secret\n",
+      (rb_go.stdout, rb_go.stderr, sorted(set(rb_look(rbb)) ^ set(rb_before))))
+rb_undo = re.search(r"saved as (\S+)", rb_go.stdout).group(1); rb_again = rb_inst("--rollback", rb_undo)
+check("rollback (#165): it can be undone, by the name it printed", rb_again.returncode == 0 and rb_look(rbb) == rb_after, (rb_again.stdout, rb_again.stderr, sorted(set(rb_look(rbb)) ^ set(rb_after))))
+(rbb / "sim-owner").write_text("edited after the upgrade\n"); (rbb / "browsers.json").write_text('{"agents": {"new": 1}}\n')
+rb_ed = rb_inst("--rollback", rb_names[0])
+check("rollback (#165): a newer file edited since stays and is named; browsers.json is never put back, only the difference is said",
+      rb_ed.returncode == 0 and (rbb / "sim-owner").read_text() == "edited after the upgrade\n" and f"kept      {rbb / 'sim-owner'}" in rb_ed.stdout
+      and "new" in (rbb / "browsers.json").read_text() and "registry  " in rb_ed.stdout, rb_ed.stdout + rb_ed.stderr)
+rb_x = rb_look(rbb); rb_box = rbr / "versions" / rb_names[0]; (rb_box / "000").write_text("damaged"); rb_n = len(list((rbr / "versions").iterdir()))
+rb_bad = rb_inst("--rollback", rb_names[0]); rb_none = rb_inst("--rollback", "20200101-000000"); rb_esc = rb_inst("--rollback", "../state")
+check("rollback (#165): a damaged backup, a name that isn't there or a path out of the folder is refused before anything changes",
+      (rb_bad.returncode, rb_none.returncode, rb_esc.returncode) == (1, 2, 2) and "nothing was changed" in rb_bad.stderr and rb_names[0] in rb_none.stderr
+      and rb_look(rbb) == rb_x and len(list((rbr / "versions").iterdir())) == rb_n, (rb_bad.stderr, rb_none.stderr, rb_esc.stderr))
+rbm = load("../install/rollback.py"); (rbr / "versions" / "my-own-notes").mkdir()
+rb_kept = [rbm.save(rbr, rbb) for _ in range(rbm.KEEP + 1)]
+check("rollback (#165): the last five backups are kept, the names of the ones removed are given, and nothing else in the folder goes",
+      len(rbm.backups(rbr, rbb)) == rbm.KEEP and any(g for _, g in rb_kept) and (rbr / "versions" / "my-own-notes").is_dir(), rb_kept)
 lh = tmp / "legacy-home"; (lh / "bin").mkdir(parents=True)
 for f in ("browser-owner", "receipts"):
     (lh / "bin" / f).write_bytes((HERE / f).read_bytes())
