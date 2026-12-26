@@ -4813,6 +4813,11 @@ th_urls = ["file:///private/secret-name.txt", "data:text/html,secret-name", "htt
 check("tab health: only the host of a web address is kept; a file, data or broken address leaves nothing",
       [th.site(u_) for u_ in th_urls] == [""] * len(th_urls) and th.site("https://user:pw@Portal.example:8443/secret-name?q=1#x") == "portal.example"
       and [x["site"] for u_ in th_urls for x in th.ask(TabCdp({"1": "crash"}, u_), 0.1)] == [""] * len(th_urls), [th.site(u_) for u_ in th_urls])
+th_old = {"at": T0, "roots": [7], "pages": 1, "tabs": [{"id": "1", "site": "file:///private/secret-name", "state": "silent", "since": T0, "misses": 2}]}
+th.save_state(th.path(TH, "alpha"), th_old)          # as an earlier candidate build wrote it: no format, no missAt, an address
+th_leg = [th.read(TH, "alpha", [7], sites=True, now=T0 + 90), th.due(TH, "alpha", now=T0 + 90), th.check(TabCdp({"1": "busy"}), TH, "alpha", [7], now=T0 + 90)["tabs"][0]["misses"]]
+check("tab health: a record in another format is as good as none — nothing of it is shown, a round is due, and the round replaces it",
+      th_leg == [None, True, 1] and "secret-name" not in th.path(TH, "alpha").read_text() and not th.due(TH, "alpha", now=T0 + 90), th_leg)
 check("tab health: a round of another browser process, or an old one, shows nothing",
       th_play((0, th_c), roots=(8,)) is None and th_play((0, th_c), at=th.STALE_S + 1) is None and th.read(TH, "bravo", [7]) is None)
 _ = th_play((0, th_c))

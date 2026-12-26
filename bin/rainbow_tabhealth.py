@@ -25,6 +25,7 @@ ANSWER_S = 3.0
 EVERY_S = 300.0          # cdp-broker's rounds (pipe mode); in port mode the scheduled jobs make them, less often
 GAP_S = 60.0             # two misses of one tab closer than this are one
 STALE_S = 45 * 60.0      # a round this old says nothing about now
+FORMAT = 2                # of the state file; one in another format is as good as none, so no upgrade has to read it
 SKIP = ("devtools://", "chrome-extension://")
 
 
@@ -40,6 +41,12 @@ def site(url):
     except ValueError:
         return ""
     return name if re.fullmatch(r"[a-z0-9._:-]{1,253}", name) else ""
+
+
+def last(shared, agent):
+    """the last round's record, or {}"""
+    rec = load_state(path(shared, agent))
+    return rec if rec.get("format") == FORMAT else {}
 
 
 def ask(cdp, seconds=ANSWER_S):
@@ -102,25 +109,25 @@ def note(prev, seen, roots, now):
         else:                                               # each tab has its own clock: misses closer than GAP_S are one
             more = now - was["missAt"] >= GAP_S
             tabs.append({**x, "since": was["since"], "misses": was["misses"] + more, "missAt": now if more else was["missAt"]})
-    return {"at": now, "roots": roots, "pages": len(seen), "tabs": tabs,
+    return {"format": FORMAT, "at": now, "roots": roots, "pages": len(seen), "tabs": tabs,
             "lived": [x["id"] for x in seen if x["state"] not in ("crashed", "unloaded") or x["id"] in lived]}
 
 
 def check(cdp, shared, agent, roots, now=None):
     f = path(shared, agent)
-    rec = note(load_state(f), ask(cdp), roots, time.time() if now is None else now)
+    rec = note(last(shared, agent), ask(cdp), roots, time.time() if now is None else now)
     save_state(f, rec)
     return rec
 
 
 def due(shared, agent, now=None):
     """no round in the last two broker rounds: a browser on a port, or a broker from before this version"""
-    return (time.time() if now is None else now) - float(load_state(path(shared, agent)).get("at") or 0) > 2 * EVERY_S
+    return (time.time() if now is None else now) - float(last(shared, agent).get("at") or 0) > 2 * EVERY_S
 
 
 def read(shared, agent, roots, sites=False, now=None):
     """what to show → {"pages", "notAnswering", "crashed" (how many of those), "at"[, "tabs"]}; None: no round on this browser lately"""
-    rec = load_state(path(shared, agent))
+    rec = last(shared, agent)
     now = time.time() if now is None else now
     if not roots or rec.get("roots") != roots or not 0 <= now - float(rec.get("at") or 0) < STALE_S:
         return None
