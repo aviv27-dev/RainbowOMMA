@@ -3,7 +3,6 @@
 Run: python3 tests/test_panel.py        (the headless-page check runs only where node + playwright are installed)
 """
 import http.client, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +36,10 @@ rs = panel.rainbow_settings
 ran = []
 panel.RUN = lambda *argv, timeout=60: ran.append(argv) or (0, {"status": "ok"})
 
-srv = ThreadingHTTPServer(("127.0.0.1", 0), panel.H)
+import socket as _so
+_fqdn, _so.getfqdn = _so.getfqdn, lambda *a: 1 / 0
+srv = panel.Server(("127.0.0.1", 0), panel.H)             # fails here if the server asks DNS for a name
+_so.getfqdn = _fqdn
 PORT = srv.server_port
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -250,7 +252,7 @@ for lg in ("en", "he"):
 os.environ["RAINBOW_LANG"] = "en"
 
 # ── the server lives as long as its window; opening again brings that window forward (a fake osascript is the window) ──
-import signal as _sg, socket as _so, time
+import signal as _sg, time
 W = Path(tempfile.mkdtemp(prefix="panel-window-")); (W / "bin").mkdir(); (W / "home").mkdir(); W_LOG = W / "windows"
 (W / "bin" / "osascript").write_text(f"""#!/bin/bash
 echo "$$" >> '{W_LOG}'
@@ -273,7 +275,9 @@ def w_until(f, s=8):
         time.sleep(0.05)
     return False
 def w_seen(): return [int(x) for x in W_LOG.read_text().split()] if W_LOG.exists() else []
-r1 = w_open(); p1 = w_pid(); w_until(lambda: w_seen()); r2 = w_open()
+r1 = w_open()
+if r1.returncode: raise SystemExit(f"the panel did not start: {r1}")
+p1 = w_pid(); w_until(lambda: w_seen()); r2 = w_open()
 check("window: opening the panel again brings its window forward — one server, one window", r1.returncode == r2.returncode == 0 and w_pid() == p1 and len(w_seen()) == 1 and w_alive(p1), (r1, r2, w_seen()))
 (W / "stuck").touch(); r3 = w_open(); p3 = w_pid(); w_until(lambda: len(w_seen()) == 2)
 check("window: one that doesn't answer is replaced, and closed", r3.returncode == 0 and p3 != p1 and len(w_seen()) == 2 and w_until(lambda: not w_alive(p1) and not w_alive(w_seen()[0])), (r3, w_seen()))
