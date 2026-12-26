@@ -365,10 +365,14 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
-  `Inspector.enable` (a crashed one sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
+  `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium
   158 on Linux: a busy loop and an open alert, confirm or prompt are both silent; a frozen or discarded tab, one waiting
-  for its first byte and one paused in a debugger answer, and a discarded one isn't reloaded. Silent counts after two
+  for its first byte and one paused in a debugger answer, and a discarded one isn't reloaded. Where Chrome
+  drops the discarded tab's process (Chrome 159 on a Mac), and for tabs a restart hasn't loaded yet, `targetCrashed` comes
+  too: they count as crashed only if `Page.getNavigationHistory` says the page wasn't restored or reloaded, or if the same
+  tab was seen with a process before. So a reloaded page that crashes before its first round isn't reported, and during a
+  hold (history is refused) neither is a tab first seen crashed. Silent counts after two
   rounds in a row, at least a minute and at most 45 minutes apart, for the same tab of the same browser process. The
   broker makes the rounds in pipe mode (as a local client of its own); `heal` and `tabs --scheduled` where nobody did in
   the last 10 minutes. `list` gives counts only; `status AGENT` adds the sites

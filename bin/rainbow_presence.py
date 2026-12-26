@@ -145,7 +145,7 @@ _last_write = {}
 # connection. Everything else an agent sends (Page.navigate, Runtime.evaluate, Input.*, Browser.setDownloadBehavior …) is.
 NOT_ACTIVITY = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|attachToTarget|detachFromTarget|setDiscoverTargets|"
                           r"setAutoAttach|closeTarget|activateTarget)|Browser\.(?:getVersion|getWindowForTarget|close)|SystemInfo\..*|"
-                          r"Performance\..*|Runtime\.runIfWaitingForDebugger|[A-Za-z]+\.(?:enable|disable))$")
+                          r"Performance\..*|Page\.getNavigationHistory|Runtime\.runIfWaitingForDebugger|[A-Za-z]+\.(?:enable|disable))$")
 
 
 def activity_path():

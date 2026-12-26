@@ -1,12 +1,15 @@
 """rainbow_tabhealth — do the tabs of an agent's browser still answer? Checked and shown, never touched (#153).
 
 A browser whose tabs all crashed still answers on its port, so it reads as "up". One round asks every page tab two things:
-    Inspector.enable    a tab whose process crashed says so at once (Inspector.targetCrashed). Chrome says it, nothing is guessed
+    Inspector.enable    a tab with no process says so at once (Inspector.targetCrashed): it crashed, or Chrome never loaded it
     Page.enable         answered by the page's own process. No answer in ANSWER_S = a miss
 Neither runs code in the page, takes focus, loads anything, or counts as the agent working, and a held agent's browser
 allows both. Measured on Chrome 158: a busy loop and an open alert/confirm/prompt look the same from outside (no answer), so
 both are "silent", never "crashed". A frozen tab, one Chrome discarded (it isn't woken), one waiting for its first byte
 and one paused in a debugger all answer; a miss while the tab is on its way to another page isn't one.
+A tab Chrome discarded or didn't load yet after a restart is well, but on some versions it has no process either (Chrome 159
+on a Mac). Its page came back from a saved list, which its history shows as "reload"; so can a page someone reloaded. Such
+a tab is "unloaded", and becomes "crashed" only if the same tab was seen with a process before (a discard gives a new id).
 "silent" is reported after misses in two rounds in a row, at least GAP_S apart; a crash at once.
 """
 from __future__ import annotations
@@ -40,10 +43,10 @@ def site(url):
 
 
 def ask(cdp, seconds=ANSWER_S):
-    """one round on an open connection → [{"id", "site", "state": ok | crashed | loading | silent}], one for each page tab"""
+    """one round on an open connection → [{"id", "site", "state": ok | crashed | unloaded | loading | silent}], one for each page tab"""
     pages = [x for x in cdp.call("Target.getTargets").get("targetInfos", [])
              if x.get("type") == "page" and not str(x.get("url", "")).startswith(SKIP)]
-    by_session, waiting, state = {}, {}, {}
+    by_session, waiting, asked, state = {}, {}, {}, {}
     for x in pages:
         try:
             by_session[cdp.call("Target.attachToTarget", {"targetId": x["targetId"], "flatten": True})["sessionId"]] = x["targetId"]
@@ -56,16 +59,24 @@ def ask(cdp, seconds=ANSWER_S):
             cdp._send({"id": cdp.ids, "method": method, "params": {}, "sessionId": sid})
         waiting[cdp.ids] = sid
     until = time.monotonic() + seconds
-    while waiting and time.monotonic() < until:
+    while (waiting or asked) and time.monotonic() < until:
         cdp.sk.settimeout(max(0.05, until - time.monotonic()))
         try:
             m = cdp._recv_msg()
         except socket.timeout:            # its own class before Python 3.10
             break
         sid = m.get("sessionId")
-        if m.get("method") == "Inspector.targetCrashed" and sid in by_session:
-            state[sid] = "crashed"
+        if m.get("method") == "Inspector.targetCrashed" and sid in by_session and sid not in asked.values():
+            state[sid] = "unloaded"                         # until its history says otherwise; a held agent's browser refuses that
             waiting = {i: s for i, s in waiting.items() if s != sid}
+            cdp.ids += 1
+            asked[cdp.ids] = sid
+            cdp._send({"id": cdp.ids, "method": "Page.getNavigationHistory", "params": {}, "sessionId": sid})
+        elif m.get("id") in asked:
+            sid, h = asked.pop(m["id"]), m.get("result") or {}
+            now_at = h.get("currentIndex", -1)
+            if 0 <= now_at < len(h.get("entries") or []) and h["entries"][now_at].get("transitionType", "reload") != "reload":
+                state[sid] = "crashed"
         elif m.get("method") == "Page.frameStartedNavigating" and sid in by_session:
             state.setdefault(sid, "loading")
         elif m.get("id") in waiting:
@@ -78,8 +89,11 @@ def note(prev, seen, roots, now):
     """the record after this round: prev (the last record) + what this round saw"""
     age = now - float(prev.get("at") or 0)
     old = {x["id"]: x for x in prev.get("tabs", [])} if prev.get("roots") == roots and 0 <= age < STALE_S else {}
+    lived = set(prev.get("lived", [])) if prev.get("roots") == roots else set()
     tabs = []
     for x in seen:
+        if x["state"] == "unloaded" and (x["id"] in lived or old.get(x["id"], {}).get("state") == "crashed"):
+            x = {**x, "state": "crashed"}
         if x["state"] not in ("crashed", "silent"):
             continue
         was = old.get(x["id"], {})
@@ -88,7 +102,8 @@ def note(prev, seen, roots, now):
         else:                                               # each tab has its own clock: misses closer than GAP_S are one
             more = now - was["missAt"] >= GAP_S
             tabs.append({**x, "since": was["since"], "misses": was["misses"] + more, "missAt": now if more else was["missAt"]})
-    return {"at": now, "roots": roots, "pages": len(seen), "tabs": tabs}
+    return {"at": now, "roots": roots, "pages": len(seen), "tabs": tabs,
+            "lived": [x["id"] for x in seen if x["state"] not in ("crashed", "unloaded") or x["id"] in lived]}
 
 
 def check(cdp, shared, agent, roots, now=None):
