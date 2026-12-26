@@ -65,10 +65,10 @@ def check_files():
 
 
 # ── the gate: every route needs the panel's own Host; every /api GET also the launch key ──
-for path in ("/", "/api/state", "/api/settings", "/api/holds", "/api/summary", "/api/doctor"):
+for path in ("/", "/api/state", "/api/settings", "/api/holds", "/api/queue", "/api/summary", "/api/doctor"):
     s_evil, _ = req("GET", path, host="evil.example")
     check(f"gate: GET {path} from another Host → 403", s_evil == 403, s_evil)
-for path in ("/api/state", "/api/settings", "/api/holds", "/api/summary", "/api/doctor"):
+for path in ("/api/state", "/api/settings", "/api/holds", "/api/queue", "/api/summary", "/api/doctor"):
     s_nokey, _ = req("GET", path, key=False); s_bad, _ = req("GET", path, key="nope")
     check(f"gate: GET {path} without the key (or a wrong one) → 403", s_nokey == 403 and s_bad == 403, (s_nokey, s_bad))
 s_page, page_body = req("GET", "/")
@@ -197,6 +197,42 @@ outs = {a: req("POST", "/api/control", {"action": a})[1] for a in ("pause", "unp
 check("controls: pause/unpause → rainbowomma-pause on/off, takeover/handback → screen-owner; an unknown one runs nothing",
       ran == [("rainbowomma-pause", "on"), ("rainbowomma-pause", "off"), ("screen-owner", "takeover"), ("screen-owner", "handback")]
       and all(outs[a]["ok"] for a in ("pause", "unpause", "takeover", "handback")) and not outs["rm"]["ok"], (ran, outs["rm"]))
+
+# Queue: a single read-only projection, even when old delivery and new hold coexist.
+import time
+now_q = time.time()
+secret_q = "https://example.invalid/private?token=synthetic"
+data_q = {"alpha": {"state": "stuck", "since": now_q - 40, "why": secret_q},
+          "bravo": {"state": "needs-permission", "since": now_q - 100, "why": secret_q},
+          "_pings": {"alpha": {"status": "failed", "lifted": now_q - 80, "at": now_q - 75, "error": secret_q}}}
+qh = HOME / "state" / "holds.json"
+qh.parent.mkdir(exist_ok=True)
+qh.write_text(json.dumps(data_q))
+qr = HOME / "logs" / "receipts.jsonl"
+qr.parent.mkdir(exist_ok=True)
+qr.write_text("broken\n" + "".join(json.dumps(dict(tool="browser-owner", at="2026-01-01T10:20:00+0000",
+              action="ping", status="failed", agent=n, why=secret_q)) + "\n" for n in ("alpha", "other")))
+qcode, qbody = req("GET", "/api/queue")
+check("queue: oldest first, suppress older notification and private fields", qcode == 200
+      and [r["agent"] for r in qbody["waiting"]] == ["bravo", "alpha"] and not qbody["deliveries"]
+      and secret_q not in json.dumps(qbody) and [r["agent"] for r in qbody["timeline"]] == ["alpha"], qbody)
+q_log = HOME / "logs" / "browser-owner.log"
+q_log.write_text("[2026-01-02 12:00:00] bravo: start by human: FAILED " + secret_q + "\n"
+                 "[2026-01-02 12:01:00] alpha: open by human: " + secret_q + "\n")
+qbody = req("GET", "/api/queue")[1]
+check("queue: merges known Doctor log events without carrying log text",
+      [e["event"] for e in qbody["timeline"]] == ["start-failed", "failed"] and secret_q not in json.dumps(qbody), qbody)
+del data_q["alpha"]
+data_q["_pings"]["alpha"]["wentOnAt"] = now_q - 5
+qh.write_text(json.dumps(data_q))
+qbody = req("GET", "/api/queue")[1]
+check("queue: observed activity never turns a failed delivery into success",
+      qbody["deliveries"] == [dict(agent="alpha", delivery="failed", released=now_q - 80, observed=now_q - 5)]
+      and secret_q not in json.dumps(qbody) and json.loads(qh.read_text()) == data_q)
+qh.write_text("broken")
+check("queue: unreadable state is not an empty queue or a raw error",
+      req("GET", "/api/queue") == (500, {"error": "queue-unavailable"}))
+qh.unlink()
 
 # ── demo: fixed generic agents, nothing read, every POST refused ──
 before = REG.read_bytes(); ran.clear()
@@ -343,7 +379,7 @@ if has_pw:
     out = Path(tempfile.mkdtemp(prefix="panel-shots-"))
     r = subprocess.run([node, str(ROOT / "tools" / "capture-panel-demo.js"), str(out)], capture_output=True, text=True, timeout=400)
     shots = sorted(p.name for p in out.glob("*.png"))
-    check("page: the demo renders its five pages — English and Hebrew, light and dark, at the default and the smallest size", r.returncode == 0 and len(shots) == 40,
+    check("page: the demo renders its six pages — English and Hebrew, light and dark, at the default and the smallest size", r.returncode == 0 and len(shots) == 48,
           (r.stderr[-400:], shots))
     REG.write_text(json.dumps({"agents": {n: {"label": n.title(), "port": 9222 + i, "profile": str(HOME / n), "color": "#1E88E5", **more}
                                           for i, (n, more) in enumerate([("alpha", {"idleMinutes": 30}), ("bravo", {}), ("charlie", {"maxTabs": 12, "futureKey": 7})])}}, indent=1))

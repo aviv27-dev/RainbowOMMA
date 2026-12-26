@@ -134,6 +134,15 @@
   #gone { display:flex; gap:12px; align-items:center; padding:8px 14px; border-block-end:1px solid var(--line); color:var(--bad); font-weight:600; } #gone span { flex:1; } #gone[hidden] { display:none; }
   .off main { grid-template-rows:auto 52px minmax(0,1fr) 44px; } .off #tb, .off #body, .off #fr { opacity:.5; }
   .sr { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .queue h2, .q-head h2 { font-size:15px; margin:16px 12px 8px; }
+  .q-empty { padding:8px 12px; }
+  .q-row { display:grid; grid-template-columns:23% 1fr 29%; gap:12px; align-items:center; padding:9px 10px; border-block-end:1px solid var(--line); overflow-wrap:anywhere; }
+  .q-row strong { display:block; margin-block-start:4px; }
+  .q-wait { background:var(--mark); }
+  .q-row > :last-child, .q-empty { color:var(--ink2); }
+  .q-failed { color:var(--bad); }
+  .q-head { display:flex; align-items:center; justify-content:space-between; margin-block:8px 6px; padding-inline-end:12px; }
+  #q-filter { inline-size:auto; max-inline-size:50%; margin-block-start:8px; }
 </style>
 </head>
 <body>
@@ -157,7 +166,7 @@ const tr = (k, v = {}) => String(T[k] ?? (ALL.en || {})[k] ?? k).replace(/\{(\w+
 const he = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const SW = ['#8E24AA','#E53935','#D81B60','#F4511E','#FB8C00','#43A047','#00897B','#00ACC1','#1E88E5','#3949AB','#6D4C41','#757575'];
-const D = { state: null, holds: {}, pings: {}, summary: null, settings: null, doctor: null, err: null, read: 0, gone: false };      // read: when the state was last read; gone: the server is
+const D = { queue: null, state: null, holds: {}, pings: {}, summary: null, settings: null, doctor: null, err: null, read: 0, gone: false };      // read: when the state was last read; gone: the server is
 const P = { page: 'overview', who: null };                         // what the sidebar chose
 const FIRST = ['idleMinutes', 'restoreTabs', 'maxTabs', 'tabSweep', 'stayUp', 'chrome'];
 let cols = (store.get('rb.cols') || FIRST.join()).split(',').filter(Boolean), onlyDiff = false, picked = new Set(), undo = null;
@@ -240,14 +249,14 @@ function reason(a) {
 }
 
 // ── sidebar ──
-const I = { overview: 'M2 3h12v10H2zM2 6.5h12M6 6.5V13', compare: 'M2 3h12v10H2zM6 3v10M10 3v10', global: 'M2 5h7M12 5h2M2 11h2M7 11h7M10.5 3.2v3.6M5.5 9.2v3.6', doctor: 'M2 8h3l2-4 3 8 1.5-4H14' };
+const I = { queue: "M2 4h12M2 8h12M2 12h8", overview: 'M2 3h12v10H2zM2 6.5h12M6 6.5V13', compare: 'M2 3h12v10H2zM6 3v10M10 3v10', global: 'M2 5h7M12 5h2M2 11h2M7 11h7M10.5 3.2v3.6M5.5 9.2v3.6', doctor: 'M2 8h3l2-4 3 8 1.5-4H14' };
 const icon = k => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${I[k]}"/></svg>`;
-const places = () => [['overview'], ['compare'], ...(D.state?.agents || []).map(a => ['agent', a.agent]), ['global'], ['doctor']];
+const places = () => [['overview'], ['queue'], ['compare'], ...(D.state?.agents || []).map(a => ['agent', a.agent]), ['global'], ['doctor']];
 function side() {
   const sel = (p, w) => P.page === p && (p !== 'agent' || P.who === w);
   const it = (p, w, inner, id) => `<div class="it" role="option" id="${id}" data-k="${id}" data-go="${p}" ${w ? `data-who="${he(w)}"` : ''} aria-selected="${sel(p, w)}">${inner}</div>`;
   const pl = p => it(p, null, `<span style="display:flex">${icon(p)}</span><span>${he(tr('nav_' + p))}</span>`, 'nav-' + p);
-  put($('side'), pl('overview') + pl('compare') + `<div class="h" role="presentation"><span>${he(tr('ov_agents'))}</span><button data-add aria-label="${he(tr('add_row'))}" title="${he(tr('add_row'))}">+</button></div>`
+  put($('side'), pl('overview') + pl('queue') + pl('compare') + `<div class="h" role="presentation"><span>${he(tr('ov_agents'))}</span><button data-add aria-label="${he(tr('add_row'))}" title="${he(tr('add_row'))}">+</button></div>`
     + (D.state?.agents || []).map(a => it('agent', a.agent, `${sq(a.color)}<span><bdi>${he(a.label)}</bdi></span>${dot(a, true)}`, 'nav-a-' + a.agent)).join('')
     + `<div class="h" role="presentation"><span>${he(tr('pg_general'))}</span></div>` + pl('global') + pl('doctor'));
   $('side').setAttribute('aria-label', tr('title2'));
@@ -270,6 +279,7 @@ function go(page, who = null) {
   closePop(); P.page = page; P.who = who;
   if (changed) { undo = null; for (const id in ST) if (ST[id].s === 'failed') delete ST[id]; }
   if (page === 'doctor' && !D.doctor) checkup();
+  if (page === "queue") { D.queue = null; loadQueue(); }
   draw(true);
   if (keep) seek(keep); else body.scrollTop = 0;
 }
@@ -466,6 +476,41 @@ document.addEventListener('mousedown', e => { if (popped && !dlg && !e.target.cl
 
 // ── overview ──
 const btn = (word, act, who, more = '') => `<button class="b" data-act="${act}" data-who="${he(who)}" ${more}>${he(word)}</button>`;
+// The queue only reads a projection. Continue and approval are separate operations.
+let filterAgent = '', queueRequest = 0;
+async function loadQueue() {
+  const id = ++queueRequest;
+  let q;
+  try { q = await api('/api/queue'); } catch { q = false; }
+  if (id === queueRequest && P.page === 'queue') { D.queue = q; draw(); }
+}
+$('body').addEventListener('change', e => {
+  if (e.target.id === 'q-filter') { filterAgent = e.target.value; draw(); }
+});
+function queuePage() {
+  const q = D.queue;
+  if (q === false) return `<div data-k="q-error" class="empty">${he(tr('q_error'))}</div>`;
+  if (!q || !D.state) return `<div data-k="q-loading">${wait()}</div>`;
+  const who = n => `<span class="who">${sq(agentOf(n)?.color || '#888')}<bdi>${he(label(n))}</bdi></span>`;
+  const none = `<div class="q-empty">${he(tr('q_none'))}</div>`;
+  const next = { stuck: 'q_help', intervened: 'q_return', 'needs-permission': 'q_review' };
+  const waiting = q.waiting.map(r => `<div class="q-row q-wait">${who(r.agent)}
+    <span>${he(tr('hold_' + r.reason))}<strong>${he(tr(next[r.reason]))}</strong></span>
+    <span>${he(tr('q_waiting'))} · ${r.since ? he(tr('minutes', { n: Math.max(0, Math.floor((Date.now()/1000 - r.since)/60)) })) : '—'}</span></div>`).join('');
+  const delivery = q.deliveries.map(r => `<div class="q-row q-delivery">${who(r.agent)}
+    <span>${he(tr('q_released'))} · ${he(ago(r.released))}
+    <strong class="${r.delivery === 'failed' ? 'q-failed' : ''}">${he(tr(['sent','failed'].includes(r.delivery) ? 'q_' + r.delivery : 'ping_' + r.delivery))}</strong></span>
+    <span>${he(tr(r.observed ? 'q_seen' : 'q_unseen'))}</span></div>`).join('');
+  if (!agentOf(filterAgent)) filterAgent = '';
+  const options = D.state.agents.map(a => `<option value="${he(a.agent)}" ${filterAgent === a.agent ? 'selected' : ''}>${he(a.label)}</option>`).join('');
+  const events = q.timeline.filter(r => !filterAgent || r.agent === filterAgent).map(r => `<div class="q-row q-event">${who(r.agent)}
+    <span>${he(tr((next[r.event] ? 'hold_' : 'q_') + r.event))}</span><time>${he(ago(r.at))}</time></div>`).join('');
+  return `<section class="queue" data-k="q-current"><h2>${he(tr('q_wait'))} · ${q.waiting.length}</h2>${waiting || none}
+    <h2>${he(tr('q_recent'))}</h2>${delivery || none}</section>
+    <div class="q-head" data-k="q-filter"><h2>${he(tr('q_activity'))}</h2>
+    <select class="in" id="q-filter" aria-label="${he(tr('q_filter'))}"><option value="">${he(tr('q_all'))}</option>${options}</select></div>
+    <div data-k="q-events">${events || none}</div>`;
+}
 function overview() {
   const s = D.state; if (!s) return wait();
   const rows = [...s.agents].sort((a, b) => !!D.holds[b.agent] - !!D.holds[a.agent]);
@@ -592,15 +637,17 @@ function draw(fresh) {
   side();
   const demo = s?.demo ? `<span class="demo">${he(tr('demo_badge'))}</span>` : '';
   put($('tb'), `<span data-k="tb ${P.page} ${he(P.who || '')} ${LANG}" style="display:contents">${{
+    queue: () => `<h1>${he(tr("nav_queue"))}</h1>${demo}`,
     overview: () => `<h1>${he(tr('nav_overview'))}</h1>${demo}<span class="grow"></span>${sm.paused ? `<span class="st">${he(tr('ov_paused'))}</span>` : ''}<button class="b" data-ctl="${sm.paused ? 'unpause' : 'pause'}">${he(tr(sm.paused ? 'g_unpause' : 'g_pause'))}</button>`,
     compare: () => `<h1>${he(tr('nav_compare'))}</h1>${demo}<span class="grow"></span><div class="seg fit" role="radiogroup" aria-label="${he(tr('columns'))}">${[['', 'all_cols'], ['1', 'only_diff']].map(([x, w]) => `<button role="radio" aria-checked="${!!x === onlyDiff}" tabindex="${!!x === onlyDiff ? 0 : -1}" data-diff="${x}">${he(tr(w))}</button>`).join('')}</div><button class="b" data-cols>${he(tr('columns'))}…</button>`,
     agent: () => (a ? `${sq(a.color)}<h1><bdi>${he(a.label)}</bdi></h1><span class="stw st">${dot(a)}${he(status(a)[1])}</span>${demo}<span class="grow"></span><button class="b" data-compare="${he(P.who)}">${he(tr('a_compare'))}</button>${D.holds[P.who] ? `<button class="b prim" data-resume="${he(P.who)}">${he(tr('hold_resume'))}</button>` : ''}${a.up ? btn(tr('a_show'), 'front', P.who) : btn(tr('a_open'), 'open', P.who, a.managedBy ? 'disabled' : '')}${btn(tr('a_close'), 'close', P.who, a.managedBy || !(a.up || a.status === 'hung') ? 'disabled' : '')}` : `<h1>${he(P.who || '')}</h1>`),
     global: () => `<h1>${he(tr('nav_global'))}</h1>${demo}`,
     doctor: () => `<h1>${he(tr('nav_doctor'))}</h1>${demo}<span class="grow"></span><button class="b" data-recheck ${D.doctor ? '' : 'disabled'}>${he(tr('check_again'))}</button>`,
   }[P.page]()}</span>`, fresh);
-  put($('body'), { overview, compare, agent: agentPage, global: globalPage, doctor: doctorPage }[P.page](), fresh);
+  put($('body'), { overview, queue: queuePage, compare, agent: agentPage, global: globalPage, doctor: doctorPage }[P.page](), fresh);
   const n = s?.agents.length || 0, up = (s?.agents || []).filter(x => x.up).length, held = Object.keys(D.holds).length, bad = (D.doctor?.checks || []).filter(c => c.needed && !c.ok).length;
   $('fl').textContent = D.gone ? '' : D.err ? tr('read_failed', { why: D.err }) : { overview: () => [tr('n_open', { up, n }), held ? tr('n_waiting', { n: held }) : '', tr(sm.presence?.present ? 'you_here' : 'you_away')].filter(Boolean).join(' · '),
+    queue: () => tr("q_note"),
     compare: () => (picked.size ? tr(picked.size === 1 ? 'n_picked1' : 'n_picked', { n: picked.size }) : tr('compare_hint')), agent: () => tr('save_note'), global: () => tr('save_note'),
     doctor: () => (!D.doctor ? '' : bad ? (bad === 1 ? tr('doctor_bad1') : tr('doctor_bad', { n: bad })) : tr('doctor_ok')) }[P.page]();
   const un = undo ? `<button class="b" data-undo>${he(tr('undo'))}</button>` : '';
@@ -654,6 +701,7 @@ function addAgent() {
 // ── data: the file and the browsers may change outside this window ──
 async function loadSettings() { try { D.settings = await api('/api/settings'); D.err = null; } catch (e) { D.err = e.message; } }
 async function refresh(force) {
+  if (P.page === "queue") loadQueue();
   const was = JSON.stringify([D.state, D.holds, D.pings, D.summary, D.settings, D.err]);
   try {
     const [s, h, sm] = await Promise.all([api('/api/state'), api('/api/holds'), api('/api/summary'), loadSettings()]);

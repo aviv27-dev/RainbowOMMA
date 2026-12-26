@@ -17,6 +17,7 @@ upgrade prints those in full.
   agents and refuses every change.
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
+- The panel now shows waiting agents, Continue outcomes and a filterable activity timeline in Interventions (#142).
 - **Continue wakes the agent.** Pressing Continue can now tell the agent, once, to go on with the same task, in the
   conversation that was working its browser: through the Hermes plugin (`allow_gateway_injection: true`), or a command
   of yours (`"onResume"` in `browsers.json`). The menu bar shows whether it went on, with "Tell it again" when it didn't.
