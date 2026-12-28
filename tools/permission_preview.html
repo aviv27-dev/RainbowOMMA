@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="__LANG__" dir="__DIR__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>RainbowOMMA</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5fa;color:#19273a;font:16px/1.5 system-ui,sans-serif}
+main{width:min(800px,94%);margin:5vh auto}
+header{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:#41516a}
+bdi{font-weight:750;color:#1c3558}
+bdi::before{content:"";display:inline-block;background:linear-gradient(115deg,#7554cf,#1387c4,#059669);width:24px;height:12px;border-radius:16px 16px 0 0;margin-right:7px}
+article{border-radius:20px;background:white;padding:clamp(16px,4vw,38px);margin-top:16px;border:1px solid #dce3ee}
+h1{font-size:clamp(24px,4vw,34px);margin:0;letter-spacing:-.02em}
+p{margin:6px 0;color:#475b74}
+#fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px;margin:24px 0}
+label{font-weight:600;font-size:14px}
+select{display:block;width:100%;padding:10px 8px;margin-top:5px;border-radius:8px;border:1px solid #afbed3;background:#f9fbfe;color:#19273a;font:16px system-ui}
+select:focus-visible{outline:3px solid #2874c7;outline-offset:2px}
+section{border-radius:12px;padding:16px 20px;background:#fff3e5;color:#884716;border-inline-start:5px solid #cf7428}
+section.ok{background:#e6f7f0;color:#106045;border-color:#10835d}
+h2{margin:0;font-size:21px}
+section p{color:inherit;margin:3px 0 0}
+footer{font-size:15px;margin-top:20px}
+@media(max-width:600px){#fields{grid-template-columns:1fr;gap:10px}main{margin:16px auto}header{font-size:12px}}
+</style>
+<main>
+<header><bdi>RainbowOMMA</bdi><span id="policy"></span></header>
+<article>
+<h1 id="title"></h1><p id="note"></p>
+<div id="fields"></div>
+<section id="result" aria-live="polite" aria-atomic="true"><h2 id="decision"></h2><p id="detail"></p></section>
+<footer><p id="route"></p><p id="limit"></p><p id="short"></p></footer>
+</article>
+</main>
+<script>
+const {text, outcomes, minutes, revision} = __DATA__;
+const el = id => document.getElementById(id);
+const show = (id, value) => { el(id).textContent = value; };
+document.title += ' · ' + text.title;
+show('title', text.title);
+show('policy', text.policy + ' · ' + revision);
+show('note', text.note);
+function field(key, values) {
+  const label = document.createElement('label');
+  label.textContent = text[key];
+  const select = document.createElement('select');
+  select.id = key;
+  for (const value of values) select.add(new Option(text[value] ?? value, value));
+  label.append(select);
+  el('fields').append(label);
+  return select;
+}
+const agent = field('agent', ['bravo', 'charlie']);
+const role = field('role', ['primary', 'backup']);
+const scenario = field('scenario', ['normal','unreachable','prior','forbidden','own','out','old']);
+const clock = field('clock', minutes);
+function draw() {
+  const code = outcomes[[agent.value,role.value,clock.value,scenario.value].join('.')];
+  const ok = code === 'eligible';
+  el('result').classList.toggle('ok', ok);
+  show('decision', text[ok ? 'yes' : 'no']);
+  show('detail', text[code]);
+  const active = ok || code === 'waiting';
+  const escalated = Number(clock.value) >= minutes[1] || scenario.value === 'unreachable';
+  show('route', active ? text[escalated ? 'added' : 'next'] : '');
+  show('limit', active ? text.limit : '');
+  show('short', active && agent.value === 'bravo' ? text.short : '');
+}
+el('fields').addEventListener('change', draw);
+draw();
+</script>
+</html>
