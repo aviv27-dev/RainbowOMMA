@@ -4899,6 +4899,17 @@ th_l = {"discarded, a new id": th_life(("a", "ok"), ("b", "discarded"), ("b", "d
 check("tab health: a tab Chrome discarded or hasn't loaded has no process either and isn't a crash; the same tab seen alive before, or a page that wasn't restored, is",
       th_l == {"discarded, a new id": [False] * 3, "then shown, then crashed": [False, False, True, True], "seen busy, then crashed": [False, True],
                "crashed before the first look": [True, True], "first seen in a hold": [False, False]}, th_l)
+th_z = [{"id": "5", "site": "portal.example", "state": "unloaded"}, {"id": "1", "site": "portal.example", "state": "ok"}]
+th_o = [th_play((0, th_z)), th_play((0, th_z), (300, th_z)), th_play((0, th_z), (300, [dict(th_z[0], state="ok"), th_z[1]])), th_play((0, th_c), (300, [dict(th_c[0], state="unloaded")]))]
+_ = th_play((0, th_z), (300, th_z)); th_ov = th.read(TH, "alpha", [7], sites=True, now=T0 + 300)
+check("tab health: a tab that isn't loaded is counted apart, never as one that doesn't answer, however many rounds; loaded again, it's gone; a crashed one stays crashed",
+      [(x["notLoaded"], x["notAnswering"]) for x in th_o] == [(1, 0), (1, 0), (0, 0), (0, 1)] and not any("next" in x for x in th_o), th_o)
+check("tab health: `status AGENT` names the site of a tab that isn't loaded, since when, and says to reload it first; with none there is no advice",
+      [(x["site"], x["state"], x["since"]) for x in th_ov["tabs"]] == [("portal.example", "unloaded", time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(T0)))]
+      and th_ov["next"] == th.t("tabs.not_loaded_next") and "next" not in th_play((0, th_c)) and "next" not in th.read(TH, "alpha", [7], sites=True, now=T0), th_ov)
+th_was = th.last(TH, "alpha"); th_was.pop("unloaded"); th.save_state(th.path(TH, "alpha"), th_was)
+check("tab health: a record a broker from before this version wrote still reads, with none not loaded",
+      th.read(TH, "alpha", [7], sites=True, now=T0)["notLoaded"] == 0)
 th_t = []; th_rec = {}
 for at_, bad_ in ((0, "A"), (59, "AB"), (60, "AB"), (118, "AB"), (119, "AB"), (180, "A"), (240, "AB")):
     th_rec = th.note(th_rec, [{"id": k_, "site": "", "state": "silent" if k_ in bad_ else "ok"} for k_ in "AB"], [7], T0 + at_)

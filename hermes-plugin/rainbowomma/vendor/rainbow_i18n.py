@@ -75,6 +75,8 @@ M = {
     "mb.held_needs-permission": {"en": "waiting for your permission", "he": "ממתינה לאישור שלך"},
     "mb.held_stuck": {"en": "stuck", "he": "תקועה"},
     "tabs.silent": {"en": "{n} of {all} tabs don't answer", "he": "{n} מתוך {all} לשוניות לא עונות"},
+    "tabs.not_loaded_next": {"en": "Chrome hasn't loaded the tabs marked \"unloaded\". Reload one before working in it, or a command to its page waits without an answer. A form left half-filled there may be lost.",
+                             "he": "Chrome לא טען את הלשוניות המסומנות \"unloaded\". לפני עבודה בלשונית כזאת יש לטעון אותה מחדש, אחרת פקודה לדף ממתינה בלי תשובה. טופס שמולא שם חלקית עלול לאבד את תוכנו."},
     "mb.ping_sending": {"en": "released, telling it…", "he": "שוחרר, מודיעים לו…"},
     "mb.ping_sent": {"en": "told to continue, no browser action yet", "he": "קיבל הודעה להמשיך, עוד לא פעל בדפדפן"},
     "mb.ping_continuing": {"en": "continuing", "he": "ממשיך"},
