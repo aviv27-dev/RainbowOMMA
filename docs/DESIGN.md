@@ -364,6 +364,10 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   page and gets back one word and the HTTP status. It isn't activity, and no client is told of it — except one that
   listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
+- **A forgotten click** (`releaseAfterMinutes`, `rainbow_hold.Clock`). The broker looks every 10 s, while a click holds its
+  agent, at the last input (`CGEventSourceSecondsSinceLastEventType`; CDP and keep-warm post none) and the app in front.
+  It adds up only the time it watched, on a clock that stops in sleep. A click after the last look is newer than the
+  release, so it holds again. `resume … timeout` is the receipt; the ping of that release also marks keep-warm's extra time.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
   `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium

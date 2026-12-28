@@ -4971,6 +4971,97 @@ th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answ
 check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
       len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
 
+# ── releaseAfterMinutes (#194): a click hold its person forgot ends by itself — late if anything, never early ──
+rh_home = os.environ["RAINBOW_HOME"]; os.environ["RAINBOW_HOME"] = str(tmp / "release-home")
+rl = cbm.rainbow_hold; REL_ME = os.getpid(); rl_real_time = rl.time.time
+class RelMac:                                        # a Mac: its clock, who is in front, the last input, the setting
+    def __init__(self, agent, minutes=10, command=False):
+        self.now, self.awake, self.front, self.input_at, self.minutes, self.readable, self.out = 1_800_000_000.0, 50.0, 1, 0.0, minutes, True, []
+        rl.time.time = lambda: self.now
+        rl.INPUT = lambda: (self.now - self.input_at, self.front) if self.readable else (None, None)
+        rl.CLICK = lambda: (self.now - self.input_at, self.front)
+        self.agent = agent; self.new_clock(command)
+    def new_clock(self, command=False):
+        self.c = rl.Clock(self.agent, lambda: [4242], lambda: self.minutes, self.out.append, command=command, clock=lambda: self.awake)
+    def go(self, seconds, typing=False, front=None):
+        if front is not None: self.front = front
+        for _ in range(int(seconds // 10)):
+            self.now += 10; self.awake += 10
+            if typing: self.input_at = self.now - 1
+            self.c.tick()
+        return rl.get(self.agent)
+@contextlib.contextmanager
+def rel_swap(obj, name, new):
+    old = getattr(obj, name); setattr(obj, name, new)
+    try: yield
+    finally: setattr(obj, name, old)
+def rel(agent, state="intervened", **kw):
+    m_ = RelMac(agent, **kw); m_.front, m_.input_at = 4242, m_.now; rl.hold(agent, state, "clicked", by="click"); return m_
+try:
+    m_ = rel("alpha"); rl.saw_session("alpha", "conv-1", "hermes", REL_ME, browser=True); rl.hold("alpha", "intervened", "clicked", by="click")
+    r1 = m_.go(530), m_.go(30), m_.go(30); r2 = m_.go(30); rp = rl.ping("alpha"); rt_ = rl.claim("alpha", "hermes", REL_ME)
+    check("timed release: a click hold with no input ends after the set time, once; the menu bar's minute comes first",
+          "releaseAt" not in r1[0] and r1[1].get("releaseAt") and r1[2] and r2 is None and len(m_.out) == 1, (r1, r2, m_.out))
+    check("timed release: the agent is told once that time passed and nobody approved anything, never that its person pressed Continue",
+          rp["by"] == "timeout" and "time passed" in rt_["text"] and "approved nothing" in rt_["text"] and "Read the page again" in rt_["text"]
+          and "pressed Continue" not in rt_["text"] and rl.claim("alpha", "hermes", REL_ME) is None, (rp, rt_))
+    old_click = rl.intervened([4242], m_.now - rl.resumed_at("alpha")); m_.now += 5; m_.input_at = m_.now - 1
+    check("timed release: the click from before it doesn't hold the agent again; a new one does", not old_click and rl.intervened([4242], m_.now - rl.resumed_at("alpha")))
+    m_ = rel("bravo"); far = m_.go(300, typing=True, front=7), m_.go(310, typing=True)
+    check("timed release: input in another app — a remote session's too — doesn't extend it", far[0] and far[1] is None, far)
+    m_ = rel("bravo"); typed = m_.go(3000, typing=True); m_.go(580); back = m_.go(10, typing=True); soon = m_.go(590); gone = m_.go(30)
+    check("timed release: typing in that browser, without a click, keeps it, also in the last minute; then a whole term again",
+          typed and "releaseAt" not in typed and back and "releaseAt" not in back and soon and gone is None, (typed, back, soon, gone))
+    never = {}
+    for st_ in ("needs-permission", "stuck"): never[st_] = rel("charlie", st_).go(90000); rl.resume("charlie")
+    never["off"] = rel("charlie", minutes=None).go(90000); rl.resume("charlie")
+    m_ = rel("charlie"); m_.readable = False; never["input can't be read"] = m_.go(90000); rl.resume("charlie")
+    m_ = rel("charlie"); m_.go(590); rl.hold("charlie", "stuck", "asked meanwhile"); never["asked meanwhile"] = m_.go(3000); rl.resume("charlie")
+    check("timed release: needs-permission, stuck, no setting and unreadable input always wait for Continue", all(v_ and "releaseAt" not in v_ for v_ in never.values()), never)
+    m_ = rel("charlie"); m_.go(560); kept = rl.keep_holding("charlie"); rl.hold("charlie", "intervened", "again", by="click"); k_long = m_.go(9000)
+    rl.resume("charlie"); k_none = rl.keep_holding("charlie"); rl.hold("charlie", "intervened", "new", by="click"); k_new = rl.get("charlie"); rl.resume("charlie")
+    check("timed release: 'keep holding' stays until Continue, and ends with that hold", kept and k_long.get("keep") and "releaseAt" not in k_long and not k_none and "keep" not in k_new, (kept, k_long, k_new))
+    m_ = rel("charlie"); m_.go(590); m_.new_clock(); again_ = m_.go(590); m_.now += 8 * 3600; slept = m_.go(10); m_.go(30)
+    check("timed release: a restart of the broker starts the clock over, and the Mac's sleep doesn't count", again_ and slept and rl.get("charlie") is None, (again_, slept))
+    m_ = rel("charlie"); m_.go(590); hid = rl.current("charlie")["id"]
+    rl.resume("charlie"); rl.hold("charlie", "intervened", "a new click", by="click"); stale = rl.release("charlie", hid, m_.now); st_get = rl.get("charlie")
+    check("timed release: a clock that ran for an earlier hold doesn't end the new one", stale is None and st_get["why"] == "a new click", (stale, st_get))
+    rl.resume("charlie"); ma = rel("charlie"); rl.hold("delta", "intervened", "d", by="click")
+    other = rl.Clock("delta", lambda: [5555], lambda: 10, lambda h_: None, clock=lambda: ma.awake)
+    for _ in range(63): ma.go(10, typing=True); other.tick()
+    check("timed release: two held agents, each with its own clock", rl.get("charlie") and rl.get("delta") is None)
+    rl.resume("charlie")
+    # keepWarm after it: until the agent's first browser command, half an hour at most; after Continue, not at all
+    m_ = rel("alpha"); was_id = rl.waiting("alpha")["id"]; m_.go(620); w_after = rl.waiting("alpha"); m_.now += 29 * 60 - 20; w_late = rl.waiting("alpha"); m_.now += 120; w_end = rl.waiting("alpha")
+    m_ = rel("alpha"); m_.go(620); w_two = rl.waiting("alpha"); rl.went_on("alpha"); w_works = rl.waiting("alpha")
+    rl.hold("alpha", "intervened", "c", by="click"); rl.resume("alpha", person=True); w_cont = rl.waiting("alpha")
+    check("timed release: keepWarm goes on until the agent's first browser command, 30 minutes at most; not after Continue",
+          w_after["id"] == was_id and w_late and w_end is None and w_two and w_works is None and w_cont is None, (w_after, w_late, w_end, w_two, w_works, w_cont))
+    m_ = rel("alpha"); m_.go(620); rkc = KwChrome(kw_t); rkb, rkk, _ = kw_setup(rkc); rkk.tick(m_.now); rl.went_on("alpha"); rkk.tick(m_.now + 3000)
+    check("timed release: one keepWarm request in the pause, none once the agent works", len(rkc.ran()) == 1, rkc.got)
+    m_ = rel("alpha"); sent_ = []; rec_ = []; rb_ = cbm.Broker(dict(brow, onResume=["/bin/true"]), tmp / "rel-b"); rb_.proc = FakeProc()
+    with rel_swap(rl, "send_later", lambda a_, c_: sent_.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: rec_.append(a_)), rel_swap(rl.Clock, "run", lambda s_, done: rec_.append(s_)):
+        rb_.watch_hold(lambda: 10); [threading.Event().wait(0.05) for _ in range(40) if not rec_]; clk_ = rec_.pop(); clk_.clock = lambda: m_.awake; clk_.pids = lambda: [4242]; m_.c = clk_; m_.go(620)
+    check("timed release: the receipt says timeout, and onResume gets the message", rec_ == [("cdp-broker", "resume", "alpha", "timeout", "released")] and sent_ == [("alpha", ["/bin/true"])]
+          and rl.get("alpha") is None, (rec_, sent_))
+finally:
+    rl.time.time = rl_real_time; rl.INPUT = rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home
+rm1 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "releaseAt": 1.0}})
+rm2 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "keep": True}})
+rm3 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {}, {"alpha": {"status": "sent", "by": "timeout"}})
+check("timed release: the menu bar says it, offers to keep holding, and tells it apart from Continue",
+      hmb.t("mb.release_soon") in rm1 and "param1=keep-holding param2=alpha param3=--by param4=human" in rm1 and hmb.t("mb.kept") in rm2 and "keep-holding" not in rm2
+      and hmb.t("mb.by_timeout") in rm3 and hmb.t("mb.by_timeout") not in mt2)
+rel_home = tmp / "release-cli"; rel_env = dict(genv, RAINBOW_HOME=str(rel_home), BROWSER_OWNER_REGISTRY=str(rel_home / "reg.json")); rel_home.mkdir()
+rel_reg = json.loads(REG.read_text()); (rel_home / "reg.json").write_text(json.dumps(rel_reg)); (rel_home / "state").mkdir()
+(rel_home / "state" / "holds.json").write_text(json.dumps({"alpha": {"state": "intervened", "id": "x", "since": 1.0}}))
+rel_no = bo_cli("keep-holding", "alpha", "--by", "human", env=dict(rel_env, RAINBOW_AGENT="alpha")); rel_yes = bo_cli("keep-holding", "alpha", "--by", "human", env=rel_env)
+rel_bad = []
+for v_ in (-1, 1441, "10", True, 2.5):
+    rel_reg["agents"]["alpha"]["releaseAfterMinutes"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); rel_bad.append("releaseAfterMinutes" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
+check("timed release: only the person keeps a hold; the setting is a whole number of minutes, 0 to 1440",
+      rel_no[0] == 2 and rel_no[1]["status"] == "refused" and rel_yes[1] == {"status": "kept"} and json.loads((rel_home / "state" / "holds.json").read_text())["alpha"]["keep"] is True and all(rel_bad), (rel_no, rel_yes, rel_bad))
+
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":
     sys.exit(0 if all(results) else 1)

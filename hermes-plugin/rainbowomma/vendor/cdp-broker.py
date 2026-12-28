@@ -415,6 +415,23 @@ class Broker:
                 pass
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
+    def watch_hold(self, minutes):
+        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock)"""
+        if not rainbow_hold:
+            return
+        name, command = self.a["name"], self.a.get("onResume")
+
+        def released(_hold):
+            try:
+                import rainbow_receipts
+                rainbow_receipts.write("cdp-broker", "resume", name, "timeout", "released")
+            except Exception:
+                pass
+            if command:
+                rainbow_hold.send_later(name, command)
+        clock = rainbow_hold.Clock(name, lambda: [self.proc.pid] if self.proc else [], minutes, released, command=bool(command))
+        threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
+
     def watch_tabs(self, check, every):
         """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
         def rounds():
@@ -622,7 +639,7 @@ def chrome_argv(a):
             f"--window-name={a['label']}-CDP"]
 
 
-def run(a, shared, check=None, every=300.0):
+def run(a, shared, check=None, every=300.0, minutes=None):
     ensure_token(shared, a["name"])
     sp = socket_path(shared, a["name"])
     try:
@@ -642,6 +659,8 @@ def run(a, shared, check=None, every=300.0):
     b.start_chrome()
     b.load_tab_focus()
     b.keep_warm()
+    if minutes:
+        b.watch_hold(minutes)
     if check:
         b.watch_tabs(check, every)
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
@@ -680,7 +699,8 @@ def main(argv=None):
         print(json.dumps({"status": "refused", "why": f"{argv[0]} is not an agent with \"cdp\": \"pipe\" in browsers.json"}))
         return 2
     try:
-        return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S)
+        return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S,
+                   lambda: (bo.registry().get(a["name"]) or {}).get("releaseAfterMinutes"))       # as saved now, not at the start
     except OSError as exc:
         print(json.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}))
         return 1

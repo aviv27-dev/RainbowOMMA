@@ -210,6 +210,10 @@ def registry(path=None):
             a["onResume"] = rainbow_hold.valid_command(r.get("onResume"))      # what tells the agent its person pressed Continue
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from None
+        rel = r.get("releaseAfterMinutes")                         # a hold a click made ends by itself after so long; off until set
+        if rel is not None and (isinstance(rel, bool) or not isinstance(rel, int) or not 0 <= rel <= 1440):
+            raise ValueError(f"{name}: releaseAfterMinutes is a whole number of minutes, up to 1440 (0: wait for Continue)")
+        a["releaseAfterMinutes"] = rel or None
         if a["cdp"] == "pipe" and a.get("launcher"):
             raise ValueError(f"{name}: cdp pipe starts Chrome itself — it can't go with a launcher")
         pd = r.get("profileDirectory")                             # which profile inside its user-data-dir, when it has several
@@ -2281,7 +2285,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
                                     "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
-                                    "ask", "stuck", "resume", "holds", "recovery"])
+                                    "ask", "stuck", "resume", "keep-holding", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
     ap.add_argument("--why", default="", help="ask / stuck: what the agent needs from its person, in a line")
@@ -2459,6 +2463,14 @@ def main(argv=None):
             rainbow_receipts.write("browser-owner", "job-close", ag["name"], "job-start", "closed", tabs=len(out["closedFromLastJob"]))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
+    if a.cmd == "keep-holding":              # releaseAfterMinutes: the person wants this hold to wait for their Continue
+        if me or a.by.strip().lower() != "human":
+            print(rainbow_next.dumps({"status": "refused", "why": t("bo.keep_human")}, ensure_ascii=False))
+            return 2
+        out = {"status": "kept" if rainbow_hold.keep_holding(ag["name"]) else "not-held"}
+        rainbow_receipts.write("browser-owner", a.cmd, ag["name"], a.by, out["status"])
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd in ("ask", "stuck", "resume"):  # waiting for its person (rainbow_hold): the agent itself, or the person
         if me and me != ag["name"]:
             print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}, ensure_ascii=False))

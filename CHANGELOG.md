@@ -25,6 +25,10 @@ upgrade prints those in full.
 - **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
   row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- **A click you forgot can end by itself** (`"releaseAfterMinutes"`, per agent, pipe mode, off until you set it): when you
+  haven't used the agent's browser for that long, the agent gets it back and is told that you approved nothing. An open
+  remote session and work in other apps don't extend it; `ask` and `stuck` always wait for you. The menu bar offers
+  "Keep holding" a minute before.
 - **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
   (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
   in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
