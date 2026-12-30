@@ -36,6 +36,7 @@ M = {
     "preview.clock": {"en": "Minutes since request", "he": "דקות מפתיחת הבקשה"},
     "preview.policy": {"en": "Sample policy", "he": "מדיניות לדוגמה"},
     "preview.yes": {"en": "Eligible to respond", "he": "רשאי להשיב"},
+    "preview.later": {"en": "Not yet", "he": "עדיין לא ניתן להשיב"},
     "preview.no": {"en": "Cannot respond", "he": "אין הרשאה להשיב"},
     "preview.eligible": {"en": "The role covers this action and resource. An explicit decision is still required.", "he": "ההרשאה תקפה לפעולה ולמשאב. עדיין נדרשת החלטה מפורשת."},
     "preview.waiting": {"en": "Only the primary responder is eligible until escalation.", "he": "עד ההסלמה רק העובד הראשי רשאי להשיב."},

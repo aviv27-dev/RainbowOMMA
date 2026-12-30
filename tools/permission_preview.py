@@ -51,21 +51,21 @@ GRANTS = (
 def preview(agent, subject, minute, *, resource, operation=ACTION, revision=REVISION,
             refused=False, permanent_failure=False, grants=GRANTS):
     """Return only an explanation code for a hypothetical responder. Never issues an approval."""
+    row = AGENTS.get(agent)
+    if not row or row.scope == "personal" or resource != row.resource:
+        return "hidden"
+    candidates = [g for g in grants if g.subject == subject and g.scope == row.scope
+                  and g.resource == resource and g.role in ("primary", "backup")]
+    if subject != row.owner and len(candidates) != 1:
+        return "hidden"
     if type(minute) is not int or minute < 0 or minute >= DEADLINE:
         return "expired"
     if type(revision) is not int or revision != REVISION:
         return "stale"
-    row = AGENTS.get(agent)
-    if not row or row.scope == "personal" or resource != row.resource:
-        return "hidden"
     if row.revision != revision or minute >= row.expires:
         return "stale"
     if subject == row.owner:
         return "self"
-    candidates = [g for g in grants if g.subject == subject and g.scope == row.scope
-                  and g.resource == resource and g.role in ("primary", "backup")]
-    if len(candidates) != 1:
-        return "hidden"
     grant = candidates[0]
     if grant.revision != revision or minute >= grant.expires:
         return "stale"

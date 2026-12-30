@@ -617,6 +617,18 @@ check("preview: scope, operation, resource, revision and expiry checked independ
       policy_result("primary-b") == policy_result(resource="dialog-b") == "hidden"
       and policy_result(operation="send") == "blocked" and policy_result(revision=6) == "stale"
       and policy_result(minute=15) == "expired")
+check("preview: an unrelated responder cannot distinguish expiry, refusal or outdated policy",
+      all(policy_result(who, minute, **opts) == "hidden"
+          for who in ("unknown", "primary-b") for minute in (0, 12, 15)
+          for opts in ({}, {"revision": 6}, {"refused": True}, {"operation": "send"}, {"permanent_failure": True})))
+enrollment = preview_tool.AGENTS["bravo"]
+try:
+    preview_tool.AGENTS["bravo"] = enrollment._replace(expires=0)
+    check("preview: expired enrollment is visible only within the authorized scope",
+          policy_result("unknown") == policy_result("primary-b") == policy_result(agent="missing") == "hidden"
+          and policy_result() == policy_result("owner-a") == "stale")
+finally:
+    preview_tool.AGENTS["bravo"] = enrollment
 first_grant = preview_tool.GRANTS[0]
 check("preview: revoked, ambiguous or stale grants fail closed",
       all(policy_result(grants=grants) != "eligible" for grants in ((), (first_grant, first_grant),

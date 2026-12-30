@@ -60,7 +60,7 @@ function draw() {
   const code = outcomes[[agent.value,role.value,clock.value,scenario.value].join('.')];
   const ok = code === 'eligible';
   el('result').classList.toggle('ok', ok);
-  show('decision', text[ok ? 'yes' : 'no']);
+  show('decision', text[ok ? 'yes' : code === 'waiting' ? 'later' : 'no']);
   show('detail', text[code]);
   const active = ok || code === 'waiting';
   const escalated = Number(clock.value) >= minutes[1] || scenario.value === 'unreachable';
