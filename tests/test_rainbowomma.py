@@ -5056,6 +5056,19 @@ check("window state: maximized is asked again, by what Chrome says to maximizing
 def mac_broker(wins, here=True, **k):
     ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
     cl = FakeClient(); vars(cl).update(local=True, root=None); return b, ch, cl
+def mac_look(b):
+    with b.link() as ask: return {w: s for w, (s, _) in b.all_windows(ask).items()}
+def asked(ch): return sum(1 for m in ch.got if m["method"] == "Browser.setWindowBounds")
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box = [0, 0]; plain_ = ch_.answer
+def boxed(me, p):
+    r = plain_(me, p)
+    if me == "Browser.getWindowForTarget" and r: r["bounds"].update(left=ch_.box[0], width=900 + ch_.box[1]); ch_.box[1] += ch_.box[0] and ch_.drag
+    return r
+ch_.answer, ch_.drag = boxed, 0; rest_ = [mac_look(b_)[1], asked(ch_)]; ch_.box[0], ch_.drag = 5, 7
+for _ in range(4): rest_.append(mac_look(b_)[1])
+ch_.drag = 0; mac_look(b_); mac_look(b_); rest_.append(asked(ch_)); b_.resting[1] = (b_.resting[1][0], time.monotonic() - 11); ch_.wins[1][0] = True; rest_ += [mac_look(b_)[1], asked(ch_)]
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box, plain_ = [5, 0], ch_.answer; ch_.answer, ch_.drag = boxed, 7; rest_ += [mac_look(b_)[1], asked(ch_)]
+check("window state: a maximized window its person is sizing isn't asked, from the first look on; once it rests it is", rest_ == ["maximized", 1] + ["maximized"] * 4 + [1, "minimized", 2, "maximized", 0], rest_)
 def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
 cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
 b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60

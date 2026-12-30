@@ -56,6 +56,7 @@ except Exception:
 CLICK_CHECK_EVERY_S = 2.0
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
 WINDOW_WAIT_S = 2.0               # an answer about a window, or its animation
+RESTS_S = 10.0                    # a maximized window that changed its place or size is left alone for so long
 OWN_COMMANDS = ("RainbowOMMA.front", "RainbowOMMA.windowState")   # the broker answers these itself, for browser-owner (local only)
 RUNS_CODE = ("Runtime.evaluate", "Runtime.callFunctionOn")
 CONTEXTS = ("Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared")
@@ -205,6 +206,7 @@ class Broker:
         self.done = threading.Event()
         self._here = (0.0, True)
         self.hold_lock = threading.Lock()
+        self.resting = {}                         # {window id: (its bounds while maximized, when they changed)}: see window_of
         self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
@@ -438,25 +440,45 @@ class Broker:
                 self._here = (now, True)
         return self._here[1]
 
-    @staticmethod
-    def window_of(ask, target_id):
-        """(window id, its state, what Chrome says) of the window that tab is in; the state is None when it can't be told"""
+    def window_of(self, ask, target_id, moving=True):
+        """(window id, its state, what Chrome says) of the window that tab is in; the state is None when it can't be told.
+        moving: the person may be sizing the window just now. Chrome goes on saying "maximized" for a moment then, and asking it to
+        maximize would undo what they do: so it is asked only once the window rests"""
         w = ask("Browser.getWindowForTarget", {"targetId": target_id}, timeout=WINDOW_WAIT_S) or {}
-        wid, says = w.get("windowId"), (w.get("bounds") or {}).get("windowState")
+        wid, box = w.get("windowId"), w.get("bounds") or {}
+        says = box.get("windowState")
+        if wid is None or not rainbow_presence:
+            return wid, None, says
+        if says != "maximized":
+            self.resting.pop(wid, None)
+        elif moving:
+            now, known = time.monotonic(), self.resting.get(wid)
+            if not known:
+                self.done.wait(0.05)
+                again = (ask("Browser.getWindowForTarget", {"targetId": target_id}, timeout=WINDOW_WAIT_S) or {}).get("bounds")
+                if again != box:
+                    return wid, "maximized", says
+                self.resting[wid] = (box, 0.0)
+            elif known[0] != box:
+                self.resting[wid] = (box, now)
+                return wid, "maximized", says
+            elif known[1] and now - known[1] < RESTS_S:
+                return wid, "maximized", says
 
         def maximize():
             got = ask("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "maximized"}}, timeout=WINDOW_WAIT_S, whole=True)
             return None if got and "result" in got else str(((got or {}).get("error") or {}).get("message") or "no answer")
-        return wid, (rainbow_presence.window_state(says, maximize) if wid is not None and rainbow_presence else None), says
+        return wid, rainbow_presence.window_state(says, maximize), says
 
-    def all_windows(self, ask):
-        """{window id: (state, what Chrome says)} of every window with a tab"""
-        out = {}
-        for t in (ask("Target.getTargets", {}, timeout=WINDOW_WAIT_S) or {}).get("targetInfos") or []:
+    def all_windows(self, ask, moving=True):
+        """{window id: (state, what Chrome says)} of every window with a tab, or None: Chrome doesn't answer"""
+        tabs, out = ask("Target.getTargets", {}, timeout=WINDOW_WAIT_S), {}
+        if not tabs:
+            return None
+        for t in tabs.get("targetInfos") or []:
             if t.get("type") == "page" and not t.get("subtype"):             # a prerendered page has a subtype, and no window
-                wid, state, says = self.window_of(ask, t["targetId"])
-                if wid is not None:
-                    out[wid] = (state, says)
+                wid, state, says = self.window_of(ask, t["targetId"], moving)
+                out[wid] = (state, says)                                     # wid None: a tab whose window can't be told
         return out
 
     def own_command(self, method, params):
@@ -468,16 +490,16 @@ class Broker:
                 raise OSError("the browser doesn't answer")
             if method == "RainbowOMMA.windowState":
                 return {"state": self.window_of(ask, str(params.get("targetId") or ""))[1]}
-            wins = self.all_windows(ask)
+            wins = self.all_windows(ask, moving=False) or {}
             down = {w: says for w, (state, says) in wins.items() if state == "minimized"}
             self.click_was_elsewhere(bool(params.get("person")) and bool(wins) and len(down) == len(wins))
             for w, says in down.items():
                 ask("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
             until = time.time() + WINDOW_WAIT_S
-            now = self.all_windows(ask) if down else wins
+            now = (self.all_windows(ask, moving=False) or {}) if down else wins
             while any((now.get(w) or ("",))[0] == "minimized" for w in down) and time.time() < until:      # its animation
                 self.done.wait(0.1)
-                now = self.all_windows(ask)
+                now = self.all_windows(ask, moving=False) or {}
             big, until = {w for w, says in down.items() if says == "maximized"}, time.time() + 0.6
             while big and not self.done.is_set():            # on macOS "normal" also takes that away, a moment later
                 for w in [w for w in big if (now.get(w) or ("",))[0] == "normal"]:
@@ -486,7 +508,7 @@ class Broker:
                 if not big or time.time() > until:
                     break
                 self.done.wait(0.1)
-                now = self.all_windows(ask)
+                now = self.all_windows(ask, moving=False) or {}
             if params.get("targetId"):
                 ask("Target.activateTarget", {"targetId": str(params["targetId"])})
             left = [w for w in down if (now.get(w) or ("",))[0] == "minimized"]

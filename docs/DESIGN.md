@@ -86,7 +86,8 @@
   browser's root process is brought to the front. Local CDP calls never go through an `http_proxy`.
   A window that is maximized and then minimized goes on saying `maximized` on macOS. Asking Chrome to maximize it tells
   (`rainbow_presence.window_state`): it refuses for a minimized window and does nothing to an open maximized one; no macOS
-  permission. In pipe mode the broker does the work itself (`RainbowOMMA.front`, only over its own socket): its rule never
+  permission. While its person sizes such a window, Chrome is a moment behind and the question would undo that, so the
+  broker asks only about a window that rests: the same bounds in two looks, and for 10 s after they changed. In pipe mode the broker does the work itself (`RainbowOMMA.front`, only over its own socket): its rule never
   to raise a window over a person, and a hold, are for the agent's commands and not for a person asking to see the
   browser. The click on the icon isn't a click in the browser: when every window was minimized, or another app was in
   front, it doesn't count for a hold. A window still minimized afterwards is `no-front`, exit 1.
