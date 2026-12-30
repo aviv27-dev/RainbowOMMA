@@ -10,6 +10,7 @@ and one paused in a debugger all answer; a miss while the tab is on its way to a
 A tab Chrome discarded or didn't load yet after a restart is well, but on some versions it has no process either (Chrome 159
 on a Mac). Its page came back from a saved list, which its history shows as "reload"; so can a page someone reloaded. Such
 a tab is "unloaded", and becomes "crashed" only if the same tab was seen with a process before (a discard gives a new id).
+It is shown apart, as "not loaded": nothing is wrong, but a command sent to its page waits until the tab is loaded again.
 "silent" is reported after misses in two rounds in a row, at least GAP_S apart; a crash at once.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ import socket
 import time
 from urllib.parse import urlsplit
 
+from rainbow_i18n import t
 from rainbow_tabs import load_state, save_state
 
 ANSWER_S = 3.0
@@ -97,10 +99,13 @@ def note(prev, seen, roots, now):
     age = now - float(prev.get("at") or 0)
     old = {x["id"]: x for x in prev.get("tabs", [])} if prev.get("roots") == roots and 0 <= age < STALE_S else {}
     lived = set(prev.get("lived", [])) if prev.get("roots") == roots else set()
-    tabs = []
+    before = {x["id"]: x["since"] for x in prev.get("unloaded", [])} if prev.get("roots") == roots else {}
+    tabs, unloaded = [], []
     for x in seen:
         if x["state"] == "unloaded" and (x["id"] in lived or old.get(x["id"], {}).get("state") == "crashed"):
             x = {**x, "state": "crashed"}
+        if x["state"] == "unloaded":
+            unloaded.append({**x, "since": before.get(x["id"], now)})
         if x["state"] not in ("crashed", "silent"):
             continue
         was = old.get(x["id"], {})
@@ -109,7 +114,7 @@ def note(prev, seen, roots, now):
         else:                                               # each tab has its own clock: misses closer than GAP_S are one
             more = now - was["missAt"] >= GAP_S
             tabs.append({**x, "since": was["since"], "misses": was["misses"] + more, "missAt": now if more else was["missAt"]})
-    return {"format": FORMAT, "at": now, "roots": roots, "pages": len(seen), "tabs": tabs,
+    return {"format": FORMAT, "at": now, "roots": roots, "pages": len(seen), "tabs": tabs, "unloaded": unloaded,
             "lived": [x["id"] for x in seen if x["state"] not in ("crashed", "unloaded") or x["id"] in lived]}
 
 
@@ -126,14 +131,19 @@ def due(shared, agent, now=None):
 
 
 def read(shared, agent, roots, sites=False, now=None):
-    """what to show → {"pages", "notAnswering", "crashed" (how many of those), "at"[, "tabs"]}; None: no round on this browser lately"""
+    """what to show → {"pages", "notAnswering", "crashed" (how many of those), "notLoaded" (none of those), "at"[, "tabs"]};
+    None: no round on this browser lately"""
     rec = last(shared, agent)
     now = time.time() if now is None else now
     if not roots or rec.get("roots") != roots or not 0 <= now - float(rec.get("at") or 0) < STALE_S:
         return None
+    asleep = rec.get("unloaded", [])           # a record from before this key has none
     bad = [x for x in rec["tabs"] if x["state"] == "crashed" or x["misses"] >= 2]
     def iso(s): return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(s))
-    out = {"pages": rec["pages"], "notAnswering": len(bad), "crashed": sum(x["state"] == "crashed" for x in bad), "at": iso(rec["at"])}
+    out = {"pages": rec["pages"], "notAnswering": len(bad), "crashed": sum(x["state"] == "crashed" for x in bad),
+           "notLoaded": len(asleep), "at": iso(rec["at"])}
     if sites:
-        out["tabs"] = [{"site": x["site"], "state": x["state"], "since": iso(x["since"])} for x in bad]
+        out["tabs"] = [{"site": x["site"], "state": x["state"], "since": iso(x["since"])} for x in bad + asleep]
+        if asleep:
+            out["next"] = t("tabs.not_loaded_next")
     return out

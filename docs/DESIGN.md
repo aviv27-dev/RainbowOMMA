@@ -384,7 +384,10 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   drops the discarded tab's process (Chrome 159 on a Mac), and for tabs a restart hasn't loaded yet, `targetCrashed` comes
   too: they count as crashed only if `Page.getNavigationHistory` says the page wasn't restored or reloaded, or if the same
   tab was seen with a process before. So a reloaded page that crashes before its first round isn't reported, and during a
-  hold (history is refused) neither is a tab first seen crashed. Silent counts after two
+  hold (history is refused) neither is a tab first seen crashed. Those are "not loaded": counted apart (`notLoaded`),
+  never as not answering. Measured on Chrome 158 after a restart: `Runtime.evaluate` in such a tab waits until it is
+  loaded, `Page.reload` loads it, and Chrome loads some by itself later. So `status AGENT` tells the agent to reload it
+  before working there; nothing reloads by itself, since a reload can lose a form or send a request again. Silent counts after two
   rounds in a row, at least a minute and at most 45 minutes apart, for the same tab of the same browser process. The
   broker makes the rounds in pipe mode (as a local client of its own); `heal` and `tabs --scheduled` where nobody did in
   the last 10 minutes. `list` gives counts only; `status AGENT` adds the sites

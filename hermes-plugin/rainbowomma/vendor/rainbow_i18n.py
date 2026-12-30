@@ -81,6 +81,8 @@ M = {
     "mb.kept": {"en": "waits for your Continue", "he": "ממתין ללחיצה שלך על המשך"},
     "mb.by_timeout": {"en": "released by itself", "he": "שוחרר לבד"},
     "bo.keep_human": {"en": "only the person decides how long you wait", "he": "רק האדם מחליט כמה זמן להמתין"},
+    "tabs.not_loaded_next": {"en": "Chrome hasn't loaded the tabs marked \"unloaded\". Reload one before working in it, or a command to its page waits without an answer. A form left half-filled there may be lost.",
+                             "he": "Chrome לא טען את הלשוניות המסומנות \"unloaded\". לפני עבודה בלשונית כזאת יש לטעון אותה מחדש, אחרת פקודה לדף ממתינה בלי תשובה. טופס שמולא שם חלקית עלול לאבד את תוכנו."},
     "mb.ping_sending": {"en": "released, telling it…", "he": "שוחרר, מודיעים לו…"},
     "mb.ping_sent": {"en": "told to continue, no browser action yet", "he": "קיבל הודעה להמשיך, עוד לא פעל בדפדפן"},
     "mb.ping_continuing": {"en": "continuing", "he": "ממשיך"},
