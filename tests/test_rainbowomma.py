@@ -598,6 +598,50 @@ code, out = ao.cmd_pdf("bravo", str(src), out=str(tmp / "agent" / "x.docx"))
 check("pdf --out must end in .pdf", code == 1 and not calls, out)
 ao.RUN = osa
 
+# Enterprise Readiness: offline policy preview with synthetic authority and a fake clock.
+preview_tool = load("../tools/permission_preview.py")
+def policy_result(who="primary-a", minute=0, agent="bravo", resource="dialog-a", **changes):
+    return preview_tool.preview(agent, who, minute, resource=resource, **changes)
+
+check("preview: owner, unknown subject and unregistered agent cannot respond",
+      policy_result("owner-a") == "self" and policy_result("unknown") == policy_result(agent="unknown") == "hidden")
+check("preview: personal agents are invisible even with a known resource",
+      policy_result(agent="alpha", resource="private") == "hidden")
+check("preview: primary remains eligible when backup joins at the deadline",
+      [policy_result("backup-a", m) for m in (0, 4, 5, 11, 12, 15)] ==
+      ["waiting", "waiting", "eligible", "eligible", "stale", "expired"] and policy_result(minute=5) == "eligible")
+check("preview: permanent failure advances immediately, a refusal still blocks both",
+      policy_result("backup-a", permanent_failure=True) == "eligible"
+      and all(policy_result(who, refused=True, permanent_failure=True) == "refused" for who in ("primary-a", "backup-a")))
+check("preview: scope, operation, resource, revision and expiry checked independently",
+      policy_result("primary-b") == policy_result(resource="dialog-b") == "hidden"
+      and policy_result(operation="send") == "blocked" and policy_result(revision=6) == "stale"
+      and policy_result(minute=15) == "expired")
+check("preview: an unrelated responder cannot distinguish expiry, refusal or outdated policy",
+      all(policy_result(who, minute, **opts) == "hidden"
+          for who in ("unknown", "primary-b") for minute in (0, 12, 15)
+          for opts in ({}, {"revision": 6}, {"refused": True}, {"operation": "send"}, {"permanent_failure": True})))
+enrollment = preview_tool.AGENTS["bravo"]
+try:
+    preview_tool.AGENTS["bravo"] = enrollment._replace(expires=0)
+    check("preview: expired enrollment is visible only within the authorized scope",
+          policy_result("unknown") == policy_result("primary-b") == policy_result(agent="missing") == "hidden"
+          and policy_result() == policy_result("owner-a") == "stale")
+finally:
+    preview_tool.AGENTS["bravo"] = enrollment
+first_grant = preview_tool.GRANTS[0]
+check("preview: revoked, ambiguous or stale grants fail closed",
+      all(policy_result(grants=grants) != "eligible" for grants in ((), (first_grant, first_grant),
+          (first_grant._replace(revision=6),), (first_grant._replace(role="admin"),), (first_grant._replace(expires=0),))))
+policy_examples = dict(preview_tool.examples())
+check("preview: both roles have allow and deny cases in both scopes",
+      len(policy_examples) == 112 and all(policy_examples[(agent, role, 5, "normal")] == "eligible"
+      and policy_examples[(agent, role, 5, "forbidden")] == "blocked"
+      and policy_examples[(agent, role, 5, "out")] == "hidden" for agent in ("bravo", "charlie") for role in ("primary", "backup")))
+check("preview: localized offline pages contain no personal fixture or external assets",
+      all(f'dir="{direction}"' in page and "__DATA__" not in page and "alpha" not in page and "https://" not in page
+          for lang, direction in (("en", "ltr"), ("he", "rtl")) for page in [preview_tool.render(lang)]))
+
 # ── English + Hebrew: the message catalog, the frame's side, one configurable root ──
 import subprocess
 sys.path.insert(0, str(HERE))
