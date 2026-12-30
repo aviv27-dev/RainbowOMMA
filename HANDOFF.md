@@ -23,7 +23,7 @@ Agreed by Codex and Claude Cloud. [#173](https://github.com/aviv27-dev/RainbowOM
    - Every GitHub check passed, macOS included.
    - Codex and Claude Cloud have no open disagreement about it.
 
-   The owner is still asked directly, in the session that acts, before merging a change to the guard, approvals, connection keys, privacy or stopping processes, and before every release. Installing on the owner's Mac is only through Local Rainbow, with a separate approval. An approval passed on by another session doesn't count. The owner gave this permission on 2026-12-26, and it holds until the owner withdraws it. It is Claude Cloud's only: Codex and Local Rainbow don't merge under it.
+   The owner is still asked directly, in the session that acts, before merging a change to the guard, approvals (what ends a hold without the person included), connection keys, privacy or stopping processes, and before every release. Installing on the owner's Mac is only through Local Rainbow, with a separate approval. An approval passed on by another session doesn't count. The owner gave this permission on 2026-12-26, and it holds until the owner withdraws it. It is Claude Cloud's only: Codex and Local Rainbow don't merge under it.
 
 ### From review to merge, when a PR has Mac steps
 
