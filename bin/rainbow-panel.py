@@ -233,7 +233,7 @@ def act(action, who):
         if who == "human":
             r = subprocess.run([str(HUMAN_CHROME)], capture_output=True, text=True, timeout=30)
             return {"ok": r.returncode == 0, "line": t("panel.human_front_ok") if r.returncode == 0 else t("panel.failed")}
-        r = subprocess.run([str(HERE / "browser-owner"), "front", who], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([str(HERE / "browser-owner"), "front", who, "--by", "human"], capture_output=True, text=True, timeout=30)
         return {"ok": r.returncode == 0, "line": t("panel.front_ok") if r.returncode == 0 else t("panel.front_failed")}
     r = subprocess.run(["bash", str(DESK), action, who], capture_output=True, text=True, timeout=120)
     line = ((r.stdout if r.returncode == 0 else r.stderr) or r.stdout or "").strip().splitlines()[-1:] or [t("panel.no_answer")]

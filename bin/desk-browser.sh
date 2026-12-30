@@ -69,7 +69,7 @@ print("choose from list {" + ", ".join(q(x) for x in labels) + "} with prompt " 
     case "$ST" in
       started) msg desk.opened name="$(nm "$WHO")" ;;
       already-up)   # open, perhaps minimized or behind other windows: bring it to the front
-        if [ "$("$OWNER" front "$WHO" 2>/dev/null | field status)" = front ]; then msg desk.in_front name="$(nm "$WHO")"
+        if [ "$("$OWNER" front "$WHO" --by human 2>/dev/null | field status)" = front ]; then msg desk.in_front name="$(nm "$WHO")"
         else msg desk.already_open name="$(nm "$WHO")"; fi ;;
       *) fail msg desk.not_opened name="$(nm "$WHO")" status="$ST" why="$(echo "$OUT" | field why)" ;;
     esac ;;

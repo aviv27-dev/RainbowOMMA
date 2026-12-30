@@ -38,6 +38,9 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- A maximized window that was minimized comes back with `browser-owner front`, the Dock icon and the menu bar. On macOS
+  Chrome goes on calling it "maximized", so in pipe mode the answer was `front` and nothing opened. A window that stays
+  minimized is now `no-front`, with the reason. A click on the icon no longer makes the agent wait for you.
 - The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a

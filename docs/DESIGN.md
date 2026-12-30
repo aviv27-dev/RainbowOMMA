@@ -84,6 +84,12 @@
   agent's own CDP port (a standard-library WebSocket client, no package) every minimized window of its browser goes back
   to `normal`, and the tab already shown is activated, never another tab. No Automation grant is needed. Then the
   browser's root process is brought to the front. Local CDP calls never go through an `http_proxy`.
+  A window that is maximized and then minimized goes on saying `maximized` on macOS. Asking Chrome to maximize it tells
+  (`rainbow_presence.window_state`): it refuses for a minimized window and does nothing to an open maximized one; no macOS
+  permission. In pipe mode the broker does the work itself (`RainbowOMMA.front`, only over its own socket): its rule never
+  to raise a window over a person, and a hold, are for the agent's commands and not for a person asking to see the
+  browser. The click on the icon isn't a click in the browser: when every window was minimized, or another app was in
+  front, it doesn't count for a hold. A window still minimized afterwards is `no-front`, exit 1.
 - **A theme Chrome Sync replaced.** Signing in to Google inside an agent profile lets Chrome Sync swap the agent's theme
   for the account's (`extensions.theme.id` emptied). The theme counts as installed only while the profile carries it, so
   the next start puts it back. `heal` (the `com.rainbowomma.heal` launchd job: every 30 minutes and at login) does it

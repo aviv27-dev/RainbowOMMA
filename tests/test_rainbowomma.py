@@ -3639,7 +3639,7 @@ r_pk = subprocess.run(["bash", str(pk / "desk-browser.sh"), "pick"], capture_out
 calls_pk = pk_log.read_text().split("\n") if pk_log.exists() else []
 pscript = (tmp / "pick-script.txt").read_text() if (tmp / "pick-script.txt").exists() else ""
 check("desk-browser pick (#77): the running agent windows are offered by name (quotes kept safe); the chosen one comes to the front",
-      r_pk.returncode == 0 and "start charlie --by human" in calls_pk and "front charlie" in calls_pk
+      r_pk.returncode == 0 and "start charlie --by human" in calls_pk and "front charlie --by human" in calls_pk
       and 'choose from list {"Alpha \\"A\\"", "Charlie"}' in pscript and "Charlie" in r_pk.stdout, (r_pk.stdout, r_pk.stderr, calls_pk, pscript))
 pk_log.unlink(missing_ok=True)
 r_pc = subprocess.run(["bash", str(pk / "desk-browser.sh"), "pick"], capture_output=True, text=True, env=dict(penv, PICK_ANSWER="false"))
@@ -5025,6 +5025,82 @@ th_dr = load("rainbowomma-doctor.py"); th_dr._json = lambda tool, *x: {"agents":
 th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answer" in x["what"]]
 check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
       len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
+
+# ── #198: a maximized window that is minimized goes on saying "maximized" on macOS ──
+class MacChrome(KwChrome):
+    """windows as Chrome has them on macOS: {id: [minimized, maximized]}, tab id = str(window id)"""
+    def __init__(self, wins, stuck=False): super().__init__([]); self.wins, self.stuck, self.shown = wins, stuck, []
+    def says(self, w): return "maximized" if self.wins[w][1] else "minimized" if self.wins[w][0] else "normal"
+    def answer(self, me, p):
+        if me == "Target.attachToBrowserTarget": return {"sessionId": f"B{self.n}"}
+        if me == "Target.getTargets": return {"targetInfos": [{"type": "page", "targetId": str(w), "url": "https://a.example/"} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}]}
+        if me == "Browser.getWindowForTarget":
+            w = int(p["targetId"]) if p["targetId"].isdigit() else None
+            return {"windowId": w, "bounds": {"windowState": self.says(w)}} if w in self.wins else None
+        if me == "Target.activateTarget": self.shown.append(p["targetId"])
+        if me == "Browser.setWindowBounds":
+            w, to = self.wins[p["windowId"]], p["bounds"]["windowState"]
+            if to == "maximized":
+                if w[0]: return "To maximize a minimized or fullscreen window, restore it to normal state first."
+                w[1] = True
+            elif to == "normal" and not self.stuck: w[0] = w[1] = False
+        return {}
+    def __call__(self, m):
+        self.got.append(m); self.n += 1; r = self.answer(m["method"], m.get("params") or {})
+        self.b.from_browser({"id": m["id"], **({"result": r} if isinstance(r, dict) else {"error": {"code": -32000, "message": r or "no"}})})
+ws_ = cbm.rainbow_presence.window_state
+check("window state: maximized is asked again, by what Chrome says to maximizing it; anything else is taken as it is, and an odd answer isn't known",
+      [ws_("normal", None), ws_("minimized", None), ws_("fullscreen", None), ws_(None, None), ws_("maximized", lambda: None),
+       ws_("maximized", lambda: "To maximize a minimized or fullscreen window, restore it to normal state first."), ws_("maximized", lambda: "no answer")]
+      == ["normal", "minimized", "fullscreen", None, "maximized", "minimized", None])
+def mac_broker(wins, here=True, **k):
+    ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
+    cl = FakeClient(); cl.local = True; cl.root = None; return b, ch, cl
+def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
+cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60
+f_ = mac_front(b_, cl_, targetId="1", person=True); n_max = [m["params"] for m in ch_.got if m["method"] == "Browser.setWindowBounds" and m["params"]["windowId"] in (3, 4) and m["params"]["bounds"]["windowState"] != "maximized"]
+check("front, pipe mode: with a person at the Mac, a minimized window comes back, maximized if it was; the agent's tab is shown; open windows aren't touched",
+      f_ == {"id": 7, "result": {"restored": 2, "minimized": 0}} and ch_.wins == {1: [False, True], 2: [False, False], 3: [False, True], 4: [False, False]} and ch_.shown == ["1"] and not n_max, (f_, ch_.wins, ch_.shown))
+check("front, pipe mode: windows were open and this browser in front: the last click may have been in it, so it still counts", b_.quiet_since == q_ and cbm.rainbow_hold.get("alpha") is None)
+def after_front(wins, front, person=True):
+    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front); time.sleep(0)
+    b_, ch_, cl_ = mac_broker(wins); b_.quiet_since = t_ - 60; _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+    mac_front(b_, cl_, person=person); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, 4242); return bool(b_.held("Page.navigate")), b_, cl_, ch_
+a_icon = after_front({1: [True, True]}, 4242)[0]; a_other = after_front({1: [False, False]}, 77)[0]; a_open = after_front({1: [False, False]}, 4242)[0]; a_agent = after_front({1: [True, True]}, 4242, person=False)[0]
+check("front, pipe mode: the click on the icon doesn't hold the agent when every window was minimized or another app was in front; a click that may have been in the page does, also when an agent asked",
+      (a_icon, a_other, a_open, a_agent) == (False, False, True, True), (a_icon, a_other, a_open, a_agent))
+cbm.rainbow_hold.CLICK = lambda: (None, None); cbm.rainbow_hold.hold("alpha", "needs-permission", "may I"); b_, ch_, cl_ = mac_broker({1: [True, True]}); f_ = mac_front(b_, cl_, person=True)
+check("front, pipe mode: it works while the agent is held, and the hold stays", f_["result"]["restored"] == 1 and ch_.wins == {1: [False, True]} and cbm.rainbow_hold.get("alpha")["state"] == "needs-permission", (f_, ch_.wins))
+cbm.rainbow_hold.resume("alpha")
+with_wait = cbm.WINDOW_WAIT_S; cbm.WINDOW_WAIT_S = 0.2; real_wait = threading.Event().wait
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False]}, stuck=True); f_ = mac_front(b_, cl_, person=True); cbm.WINDOW_WAIT_S = with_wait
+check("front, pipe mode: a window that stays minimized is said, not counted as restored", f_["result"] == {"restored": 0, "minimized": 2}, f_)
+b_, ch_, cl_ = mac_broker({1: [True, True]}); cl_.local = False; b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
+check("front, pipe mode: only over the broker's own socket — over the network port it is just a word Chrome doesn't know", ch_.wins == {1: [True, True]} and ch_.got[-1]["method"] == "RainbowOMMA.front", ch_.got)
+class MacCdp:                                        # browser-owner's connection to it: through the broker, an old broker, or a port
+    def __init__(self, b, cl, own=True): self.b, self.cl, self.own, self.keep_rules = b, cl, own, []
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def call(self, method, params=None, session=None):
+        if method.startswith("RainbowOMMA.") and not self.own: raise OSError(f"cdp {method}: '{method}' wasn't found")
+        self.b.from_client(self.cl, {"id": 9, "method": method, "params": params or {}}); m = self.cl.got[-1]
+        if "error" in m: raise OSError(f"cdp {method}: {m['error'].get('message')}")
+        return m.get("result") or {}
+fo = load("browser-owner.py"); fo.set_front = lambda pid: True; fo.processes = lambda: [(100, 1, ALPHA)]; pa_ = {**ALPHA_A, "cdp": "pipe"}; cbm.rainbow_hold.CLICK = lambda: (None, None)
+def owner_front(wins, own=True, here=True, **k):
+    b_, ch_, cl_ = mac_broker(wins, here=here, **k); b_.held = lambda m: None; fo.cdp_for = lambda a, timeout=5.0: MacCdp(b_, cl_, own); return fo.do_front(pa_, "human"), ch_
+(o1, oc1), (o2, oc2), (o3, oc3) = owner_front({1: [True, True]}), owner_front({1: [True, True]}, own=False, here=False), (None, None)
+cbm.WINDOW_WAIT_S = 0.2; o3, oc3 = owner_front({1: [True, True]}, stuck=True); cbm.WINDOW_WAIT_S = with_wait
+check("browser-owner front: the maximized window is back (also with a broker from before this version); one that stays minimized is `no-front` with the reason, exit 1",
+      o1 == (0, {"status": "front", "pid": 100, "restored": 1}) and oc1.wins == {1: [False, True]} and o2[0] == 0 and o2[1]["restored"] == 1 and oc2.wins == {1: [False, True]}
+      and o3[0] == 1 and o3[1]["status"] == "no-front" and o3[1]["why"] == fo.t("bo.front_minimized", label=ALPHA_A["label"]), (o1, oc1.wins, o2, oc2.wins, o3))
+wm_ = []
+for wins_, own_ in (({1: [True, True]}, True), ({1: [True, True]}, False), ({1: [False, True]}, True), ({1: [False, True]}, False), ({1: [True, False]}, True), ({1: [False, False]}, True)):
+    b_, ch_, cl_ = mac_broker(wins_); b_.held = lambda m: None; wm_.append((fo.window_minimized(MacCdp(b_, cl_, own_), "1"), ch_.wins == wins_))
+check("window_minimized (the 30 minutes a minimized window stays down): a maximized one counts too, and looking changes nothing", wm_ == [(True, True), (True, True), (False, True), (False, True), (True, True), (False, True)], wm_)
+cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("the Dock, the menu bar and the panel say that a person asked for the window", '"$OWNER" front "$WHO" --by human' in (HERE / "desk-browser.sh").read_text() and '"front", who, "--by", "human"' in (HERE / "rainbow-panel.py").read_text())
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":
