@@ -54,6 +54,7 @@ try:
 except Exception:
     rainbow_keepwarm = None
 CLICK_CHECK_EVERY_S = 2.0
+WINDOW_WAIT_S = 2.0               # an answer about a window
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
 RUNS_CODE = ("Runtime.evaluate", "Runtime.callFunctionOn")
 CONTEXTS = ("Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared")
@@ -202,7 +203,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
-        self.hold_lock = threading.Lock()
+        self.hold_lock, self.folded = threading.Lock(), None
         self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
@@ -416,7 +417,8 @@ class Broker:
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
     def watch_hold(self, row):
-        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock).
+        """a hold a click made ends by itself: releaseAfterMinutes, when its person hasn't used this browser for so long
+        (rainbow_hold.Clock), and resumeOnMinimize, when they minimized it (rainbow_hold.Folded).
         row(): the agent's row as saved now"""
         if not rainbow_hold:
             return
@@ -425,18 +427,53 @@ class Broker:
         def settings():
             now = row() or {}
             same = all(now.get(k) == self.a.get(k) for k in ("name", "profile", "port", "cdp"))     # else it is about another browser
-            return {"minutes": now.get("releaseAfterMinutes"), "command": now.get("onResume")} if same else None
+            return {"minutes": now.get("releaseAfterMinutes"), "minimize": now.get("resumeOnMinimize"), "command": now.get("onResume")} if same else None
 
-        def released(command):
-            try:
-                import rainbow_receipts
-                rainbow_receipts.write("cdp-broker", "resume", name, "timeout", "released")
-            except Exception:
-                pass
-            if command:
-                rainbow_hold.send_later(name, command)
-        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else []), settings, released)
+        def released(by):
+            def after(command):
+                try:
+                    import rainbow_receipts
+                    rainbow_receipts.write("cdp-broker", "resume", name, by, "released")
+                except Exception:
+                    pass
+                if command:
+                    rainbow_hold.send_later(name, command)
+            return after
+        watch = rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else [])
+        clock = rainbow_hold.Clock(name, watch, settings, released("timeout"))
         threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
+        self.folded = rainbow_hold.Folded(name, settings, watch.over, released("minimized"))
+        threading.Thread(target=self.folded.run, args=(self.done, self.windows), daemon=True).start()
+
+    @contextlib.contextmanager
+    def windows(self):
+        """→ look(): {window id: "normal" | "maximized" | "fullscreen" | "minimized"} of every window with a tab in this Chrome, or
+        None when one can't be told. It asks only: no window changes or comes forward"""
+        with self.link() as ask:
+            def look():
+                tabs = ask and ask("Target.getTargets", {}, timeout=WINDOW_WAIT_S)
+                if not tabs:
+                    return None
+                out = {}
+                for t in tabs.get("targetInfos") or []:
+                    if t.get("type") == "page" and not t.get("subtype"):         # a prerendered page has a subtype, and no window
+                        w = ask("Browser.getWindowForTarget", {"targetId": t["targetId"]}, timeout=WINDOW_WAIT_S) or {}
+                        state = (w.get("bounds") or {}).get("windowState")
+                        if not state or w.get("windowId") is None:
+                            return None
+                        out[w["windowId"]] = state
+                return out
+            yield look
+
+    def still_minimized(self):
+        """its person let the agent go on by minimizing the browser, and it is minimized still: Chrome can stay the app in front
+        then, so a click in the menu bar looks like one in the browser"""
+        if not (self.folded and self.folded.away):
+            return False
+        with self.windows() as look:
+            wins = look()
+        self.folded.away = bool(wins) and set(wins.values()) == {"minimized"}
+        return self.folded.away
 
     def watch_tabs(self, check, every):
         """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
@@ -472,7 +509,7 @@ class Broker:
             if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
                 since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
                 try:
-                    if rainbow_hold.intervened([self.proc.pid], now - since):
+                    if rainbow_hold.intervened([self.proc.pid], now - since) and not self.still_minimized():
                         h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
                         try:
                             import rainbow_receipts

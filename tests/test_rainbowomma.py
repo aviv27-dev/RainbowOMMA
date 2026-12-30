@@ -5057,7 +5057,7 @@ try:
         b_ = cbm.Broker(dict(row_["now"]), tmp / "rel-b"); b_.proc = FakeProc()
         with rel_swap(rl, "send_later", lambda a_, c_: sent_.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: rec_.append(a_)), rel_swap(rl.Clock, "run", lambda s_, done: got_.append(s_)):
             b_.watch_hold(lambda: row_["now"]); [threading.Event().wait(0.05) for _ in range(40) if not got_]
-            got_[0].watch, m_.c = m_.watch, got_[0]; m_.go(300); row_["now"] = change(dict(row_["now"])); m_.go(320)
+            got_[0].watch, m_.c = m_.watch, got_[0]; m_.go(300); row_["now"] = change(dict(row_["now"])); m_.go(320); b_.done.set()
         held_ = rl.get("alpha"); ping_ = (rl._read("holds.json").get("_pings") or {}).get("alpha") or {}; rl.resume("alpha")
         return held_, sent_, rec_, ping_.get("how")
     r_same = rel_run(lambda r_: r_); r_new = rel_run(lambda r_: dict(r_, onResume=["/bin/new"])); r_gone = rel_run(lambda r_: dict(r_, onResume=None))
@@ -5087,6 +5087,106 @@ for v_ in (-1, 1441, "10", True, 2.5):
     rel_reg["agents"]["alpha"]["releaseAfterMinutes"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); rel_bad.append("releaseAfterMinutes" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
 check("timed release: only the person keeps a hold; the setting is a whole number of minutes, 0 to 1440",
       rel_no[0] == 2 and rel_no[1]["status"] == "refused" and rel_yes[1] == {"status": "kept"} and json.loads((rel_home / "state" / "holds.json").read_text())["alpha"]["keep"] is True and all(rel_bad), (rel_no, rel_yes, rel_bad))
+
+# ── resumeOnMinimize (#196): its person minimizes the browser they clicked in → the agent goes on ──
+os.environ["RAINBOW_HOME"] = str(tmp / "fold-home")
+class FoldMac:                                       # a Mac whose windows a person opens, minimizes and closes
+    def __init__(self, agent="alpha", state="intervened", wins=None, **saved):
+        self.now, self.awake, self.wins, self.out, self.used, self.looks = 1_800_000_000.0, 50.0, dict(wins or {1: "normal"}), [], 0, 0
+        self.saved = {"minimize": True, "command": None, **saved}; self.agent = agent
+        rl.time.time = lambda: self.now
+        rl.resume(agent); rl.hold(agent, state, "clicked", by="click"); self.new()
+    def new(self): self.f = rl.Folded(self.agent, lambda: self.saved, self.touch, self.out.append, clock=lambda: self.awake)
+    def touch(self): self.used += 1
+    def look(self): self.looks += 1; return None if self.wins is None else dict(self.wins)
+    def go(self, seconds, wins="same", sleep=0):
+        if wins != "same": self.wins = wins
+        for _ in range(seconds): self.now += 1 + sleep; self.awake += 1; self.f.tick(self.look)
+        return rl.get(self.agent)
+MIN, OPEN = {1: "minimized"}, {1: "normal"}
+try:
+    m_ = FoldMac(); rl.saw_session("alpha", "conv-1", "hermes", REL_ME, browser=True); rl.hold("alpha", "intervened", "clicked", by="click")
+    f1 = m_.go(5), m_.go(1, MIN), m_.go(9); f_used = m_.used; f2 = m_.go(1); fp = rl.ping("alpha"); ft = rl.claim("alpha", "hermes", REL_ME); m_.go(30)
+    check("minimize: ten seconds after the last open window is minimized the agent goes on, once; the menu bar is told meanwhile",
+          "resumeAt" not in f1[0] and f1[1].get("resumeAt") == 1_800_000_016.0 and f1[2] and f2 is None and len(m_.out) == 1 and f_used == 1, (f1, f2, m_.out, f_used))
+    check("minimize: the agent is told once that the window was minimized and nobody approved anything, never that its person pressed Continue",
+          fp["by"] == "minimized" and all(x_ in ft["text"] for x_ in ("minimized its window", "Leave the window minimized", "approved nothing", "Read the page again"))
+          and "pressed Continue" not in ft["text"] and "time passed" not in ft["text"] and rl.claim("alpha", "hermes", REL_ME) is None, (fp, ft))
+    m_ = FoldMac(); m_.go(3); m_.go(9, MIN); f_back = m_.go(1, OPEN); f_stay = m_.go(300); f_u = m_.used; m_.go(5, MIN); m_.go(5, OPEN); f_two = m_.go(10, MIN); f_end = m_.go(1)
+    check("minimize: opened again at the ninth second it waits on, and the idle clock starts over; minimized again, a whole ten seconds",
+          f_back and "resumeAt" not in f_back and f_stay and f_u == 2 and f_two and f_end is None, (f_back, f_stay, f_u, f_two, f_end))
+    keeps = {}
+    def fold_keeps(name, mac, *steps):
+        for s_ in steps: s_(mac) if callable(s_) else mac.go(*s_)
+        keeps[name] = rl.get(mac.agent); rl.resume(mac.agent)
+    fold_keeps("minimized before the hold", FoldMac(wins=MIN), (60,))
+    fold_keeps("one of two windows", FoldMac(wins={1: "normal", 2: "normal"}), (3,), (60, {1: "minimized", 2: "normal"}))
+    fold_keeps("the last open one closed, another minimized before", FoldMac(wins={1: "normal", 2: "minimized"}), (3,), (60, {2: "minimized"}))
+    fold_keeps("every window closed", FoldMac(), (3,), (60, {}))
+    fold_keeps("a second window opened meanwhile", FoldMac(), (3,), (5, MIN), (60, {1: "minimized", 2: "normal"}))
+    fold_keeps("a new minimized one appeared meanwhile", FoldMac(), (3,), (5, MIN), (60, {1: "minimized", 2: "minimized"}))
+    fold_keeps("windows can't be read", FoldMac(), (3,), (5, MIN), (1, None), (60, MIN))
+    fold_keeps("never readable", FoldMac(), (60, None))
+    fold_keeps("the Mac slept meanwhile", FoldMac(), (3,), (5, MIN), (1, MIN, 3600), (60,))
+    fold_keeps("the broker restarted meanwhile", FoldMac(), (3,), (5, MIN), FoldMac.new, (60,))
+    fold_keeps("keep holding", FoldMac(), (3,), (5, MIN), lambda m: rl.keep_holding("alpha"), (60,), (3, OPEN), (60, MIN))
+    fold_keeps("the setting is off", FoldMac(minimize=False), (3,), (60, MIN))
+    fold_keeps("turned off meanwhile", FoldMac(), (3,), (5, MIN), lambda m: m.saved.update(minimize=False), (60,))
+    fold_keeps("the row is another browser's now", FoldMac(), (3,), (5, MIN), lambda m: setattr(m, "saved", None), (60,))
+    for st_ in ("needs-permission", "stuck"): fold_keeps(st_, FoldMac(state=st_), (3,), (60, MIN))
+    fold_keeps("asked meanwhile", FoldMac(), (3,), (5, MIN), lambda m: rl.hold("alpha", "needs-permission", "may I"), (60,))
+    fold_keeps("a new hold meanwhile", FoldMac(), (3,), (9, MIN), lambda m: (rl.resume("alpha"), rl.hold("alpha", "intervened", "new", by="click")), (60,))
+    check("minimize: every other change, and everything that isn't sure, keeps the agent waiting", all(v_ and "resumeAt" not in v_ for v_ in keeps.values()) and len(keeps) == 18, {k_: v_ for k_, v_ in keeps.items() if not v_ or "resumeAt" in v_})
+    m_ = FoldMac(wins={1: "fullscreen", 2: "normal"}); m_.go(3); m_.go(5, {1: "minimized", 2: "normal"}); f_l1 = m_.go(10, {1: "minimized", 2: "minimized"}); f_l2 = m_.go(1)
+    check("minimize: with several windows, ten seconds from when the last one is", f_l1 and f_l2 is None, (f_l1, f_l2))
+    m_ = FoldMac(); m_.go(3); m_.go(9, MIN); rl.resume("alpha", person=True); m_.go(5); f_by = (rl.ping("alpha") or {}).get("by"); m_.new(); rl.hold("alpha", "intervened", "c", by="click"); m_.go(3, OPEN); m_.go(9, MIN)
+    f_t = rl.release("alpha", rl.current("alpha")["id"], m_.now); m_.go(5); f_by2 = rl.ping("alpha")["by"]
+    check("minimize: Continue, or the timed release, in the ten seconds is the only release", f_by is None and f_t and f_by2 == "timeout" and m_.out == [], (f_by, f_t, f_by2, m_.out))
+    def fold_idle(back):                             # the idle clock of the same broker, due at the eighth of the ten seconds
+        m_ = FoldMac(minutes=10); w_ = rl.Watch(lambda: [4242], clock=lambda: m_.awake); w_.argv = None; m_.touch = w_.over; m_.new(); t_out = []; c_ = rl.Clock("alpha", w_, lambda: m_.saved, t_out.append)
+        def run(n, wins):
+            for _ in range(n): w_.look(m_.now, m_.now - 1_800_000_000.0, 7); m_.go(1, wins); c_.tick() if rl.get("alpha") else None
+            return rl.get("alpha")
+        run(592, OPEN); a_ = run(9, MIN); got_ = [a_, run(1, OPEN), run(589, OPEN), len(t_out), len(m_.out), run(20, OPEN), len(t_out), len(m_.out)] if back else [a_, run(5, MIN), len(t_out), len(m_.out)]
+        return got_
+    f_i1, f_i2 = fold_idle(True), fold_idle(False)
+    check("minimize: the idle time running out in the ten seconds releases nothing; opened again, a whole term; not opened, one release, as minimized",
+          all(f_i1[:3]) and f_i1[3:5] == [0, 0] and f_i1[5] is None and f_i1[6:] == [1, 0] and f_i2[0] and f_i2[1] is None and f_i2[2:] == [0, 1], (f_i1, f_i2))
+    # the broker's own wiring, with a Chrome that answers for its windows
+    class FoldChrome(KwChrome):
+        def __init__(self, wins): super().__init__([]); self.wins = wins
+        def __call__(self, m):
+            self.got.append(m); self.n += 1; me = m["method"]
+            if me == "Target.getTargets": res = {"targetInfos": [{"type": "page", "targetId": str(w)} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}, {"type": "service_worker", "targetId": "s"}]}
+            elif me == "Browser.getWindowForTarget":
+                st = self.wins.get(int(m["params"]["targetId"])) if m["params"]["targetId"].isdigit() else None
+                res = {"windowId": int(m["params"]["targetId"]), "bounds": {"windowState": st}} if st else None
+            else: res = {"Target.attachToBrowserTarget": {"sessionId": f"B{self.n}"}}.get(me, {})
+            self.b.from_browser({"id": m["id"], **({"result": res} if res is not None else {"error": {"code": -1}})})
+    fc = FoldChrome({1: "normal", 2: "minimized"}); fb = cbm.Broker(dict(brow, name="alpha", resumeOnMinimize=True, releaseAfterMinutes=None, onResume=["/bin/new"]), tmp / "fold-b"); fc.b = fb; fb.to_browser = fc; fb.proc = FakeProc()
+    with fb.windows() as look_: w_two = look_(); fc.wins = {1: None}; w_none = look_(); fc.wins = {}; w_zero = look_()
+    check("minimize: the broker asks about every tab's window, not a prerendered page's; one that can't be told makes the whole look unknown",
+          w_two == {1: "normal", 2: "minimized"} and w_none is None and w_zero == {} and {m["method"] for m in fc.got} == {"Target.attachToBrowserTarget", "Target.getTargets", "Browser.getWindowForTarget", "Target.detachFromTarget"}
+          and not fb.pending and not fb.owner, (w_two, w_none, w_zero, fc.got[-3:]))
+    rl.time.time = rl_real_time; rl.resume("alpha"); rl.hold("alpha", "intervened", "c", by="click"); fc.wins = {1: "normal"}; f_sent, f_rec = [], []
+    with rel_swap(rl, "FOLD_EVERY_S", 0.02), rel_swap(rl, "FOLD_WAIT_S", 1.0), rel_swap(rl, "send_later", lambda a_, c_: f_sent.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: f_rec.append(a_)):
+        def f_until(ok): return next((v_ for _ in range(500) if (v_ := ok()) or threading.Event().wait(0.02)), None)
+        fb.watch_hold(lambda: fb.a); f_until(lambda: fb.folded and fb.folded.open); fc.wins = {1: "minimized"}; f_mid = f_until(lambda: (rl.get("alpha") or {}).get("resumeAt") and rl.get("alpha"))
+        f_until(lambda: f_sent); f_after = rl.get("alpha"); f_way = fb.folded.away
+        # Chrome is still the app in front: a click in the menu bar isn't one in the browser, until a window is open again
+        rl.CLICK = lambda: (0.0, fb.proc.pid); fb.quiet_since = time.time() - 60; fb.click_checked = 0.0; f_menu = fb.held("Runtime.evaluate")
+        fc.wins = {1: "normal"}; fb.quiet_since = time.time() - 60; fb.click_checked = 0.0; f_real = fb.held("Runtime.evaluate"); rl.CLICK = None; fb.done.set(); threading.Event().wait(0.1)
+    check("minimize: the broker releases it by itself, with the receipt and onResume's message", f_mid and f_mid.get("resumeAt") and f_after is None and f_sent == [("alpha", ["/bin/new"])] and ("cdp-broker", "resume", "alpha", "minimized", "released") in f_rec, (f_mid, f_after, f_sent, f_rec))
+    check("minimize: with the window still minimized a click in the menu bar doesn't hold the agent; one in an open window does", f_way and f_menu is None and f_real, (f_way, f_menu, f_real))
+    rl.resume("alpha")
+finally:
+    rl.time.time = rl_real_time; rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home
+fm1 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "releaseAt": 1.0, "resumeAt": 1.0}})
+fm2 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {}, {"alpha": {"status": "sent", "by": "minimized"}})
+del rel_reg["agents"]["alpha"]["releaseAfterMinutes"]; fold_bad = []
+for v_ in ("yes", 1, None): rel_reg["agents"]["alpha"]["resumeOnMinimize"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); fold_bad.append("resumeOnMinimize" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
+check("minimize: the menu bar says it and offers to keep holding; the setting is true or false",
+      hmb.t("mb.minimized_soon") in fm1 and hmb.t("mb.release_soon") not in fm1 and "param1=keep-holding" in fm1 and hmb.t("mb.by_timeout") in fm2 and all(fold_bad), (fm1, fold_bad))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":

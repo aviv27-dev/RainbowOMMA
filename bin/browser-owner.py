@@ -214,6 +214,9 @@ def registry(path=None):
         if rel is not None and (isinstance(rel, bool) or not isinstance(rel, int) or not 0 <= rel <= 1440):
             raise ValueError(f"{name}: releaseAfterMinutes is a whole number of minutes, up to 1440 (0: wait for Continue)")
         a["releaseAfterMinutes"] = rel or None
+        if not isinstance(r.get("resumeOnMinimize", False), bool):  # … or when the person minimizes the browser; off until set
+            raise ValueError(f"{name}: resumeOnMinimize is true or false")
+        a["resumeOnMinimize"] = r.get("resumeOnMinimize", False)
         if a["cdp"] == "pipe" and a.get("launcher"):
             raise ValueError(f"{name}: cdp pipe starts Chrome itself — it can't go with a launcher")
         pd = r.get("profileDirectory")                             # which profile inside its user-data-dir, when it has several
@@ -2463,7 +2466,7 @@ def main(argv=None):
             rainbow_receipts.write("browser-owner", "job-close", ag["name"], "job-start", "closed", tabs=len(out["closedFromLastJob"]))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
-    if a.cmd == "keep-holding":              # releaseAfterMinutes: the person wants this hold to wait for their Continue
+    if a.cmd == "keep-holding":              # releaseAfterMinutes, resumeOnMinimize: the person wants this hold to wait for their Continue
         if me or a.by.strip().lower() != "human":
             print(rainbow_next.dumps({"status": "refused", "why": t("bo.keep_human")}, ensure_ascii=False))
             return 2

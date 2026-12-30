@@ -370,6 +370,12 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   the look before or after it. A gap over 3 s starts the clock over. Every 10 s the broker compares, with the agent's row
   as saved then; a row about another browser releases nothing. A click after the last look is newer than the
   release, so it holds again. `resume … timeout` is the receipt; the ping of that release also marks keep-warm's extra time.
+- **Minimized by its person** (`resumeOnMinimize`, `rainbow_hold.Folded`). While a click holds its agent, the broker asks its
+  Chrome once a second, in a session of its own, for the window of each tab (`Browser.getWindowForTarget`): no macOS
+  permission, no window changes. An open window has to be seen first, then all minimized with none of the open ones
+  gone; that starts 10 s. An open or new window, a closed one, no answer, or over 3 s between looks ends the wait and
+  starts the idle clock over. The windows are looked at once more right before the release. Chrome can stay the app in
+  front with every window minimized, so until one is open again a click in the menu bar doesn't hold the agent.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
   `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium
