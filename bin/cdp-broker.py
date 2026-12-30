@@ -439,10 +439,11 @@ class Broker:
                 if command:
                     rainbow_hold.send_later(name, command)
             return after
-        watch = rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else [])
-        clock = rainbow_hold.Clock(name, watch, settings, released("timeout"))
+        def pids():
+            return [self.proc.pid] if self.proc else []
+        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(pids), settings, released("timeout"))
         threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
-        self.folded = rainbow_hold.Folded(name, settings, watch.over, released("minimized"))
+        self.folded = rainbow_hold.Folded(name, settings, rainbow_hold.Clicks(pids), released("minimized"))
         threading.Thread(target=self.folded.run, args=(self.done, self.windows), daemon=True).start()
 
     @contextlib.contextmanager
@@ -465,15 +466,10 @@ class Broker:
                 return out
             yield look
 
-    def still_minimized(self):
-        """its person let the agent go on by minimizing the browser, and it is minimized still: Chrome can stay the app in front
-        then, so a click in the menu bar looks like one in the browser"""
-        if not (self.folded and self.folded.away):
-            return False
-        with self.windows() as look:
-            wins = look()
-        self.folded.away = bool(wins) and set(wins.values()) == {"minimized"}
-        return self.folded.away
+    def click_elsewhere(self, since):
+        """after its person let the agent go on by minimizing the browser: they clicked in the Dock, to see the window again, or in the
+        menu bar, and not in the browser since then. When that isn't sure it is a click in the browser"""
+        return bool(self.folded and self.folded.away and self.folded.clicks.elsewhere(since))
 
     def watch_tabs(self, check, every):
         """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
@@ -509,7 +505,7 @@ class Broker:
             if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
                 since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
                 try:
-                    if rainbow_hold.intervened([self.proc.pid], now - since) and not self.still_minimized():
+                    if rainbow_hold.intervened([self.proc.pid], now - since) and not self.click_elsewhere(since):
                         h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
                         try:
                             import rainbow_receipts

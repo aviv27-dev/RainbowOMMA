@@ -79,8 +79,8 @@ def menu(agents, paused, receipts, screen=None, holds=None, pings=None):
                 lines.append(f"{clean(h['why'])[:80]} | color=#757575 size=12")
             lines.append(f"▶ {t('mb.resume_agent')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human")
                          )
-            if h.get("releaseAt") or h.get("resumeAt"):
-                lines.append(f"⏱ {clean(t('mb.minimized_soon' if h.get('resumeAt') else 'mb.release_soon'))} | color=#757575 size=12")
+            if (h.get("releaseAt") or h.get("minimize")) and not h.get("keep"):
+                lines.append(f"⏱ {clean(t('mb.release_soon' if h.get('releaseAt') else 'mb.minimize_goes_on'))} | color=#757575 size=12")
                 lines.append(f"⏸ {t('mb.keep_holding')}: {clean(a['label'])} | " + action("browser-owner", "keep-holding", a["agent"], "--by", "human"))
             elif h.get("keep"):
                 lines.append(f"{clean(t('mb.kept'))} | color=#757575 size=12")

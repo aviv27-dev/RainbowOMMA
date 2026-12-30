@@ -118,11 +118,11 @@ again. The page stays as you left it. The clock runs only while the agent's brow
 restarts or your input can't be read: the release can be late, never early. The setting is read as you save it.
 
 **Minimizing its browser can say "go on"** (pipe mode, off until you set it): `"resumeOnMinimize": true` in the agent's row.
-You clicked in its browser and then minimized it: 10 seconds later the agent goes on, with the same message, and the
-window stays minimized. Opening it again within the 10 seconds keeps the agent waiting. With several windows, the last
-open one counts. Closing a window doesn't free the agent, nor does hiding the app (Cmd-H), nor a window that was minimized
+You clicked in its browser and then minimized it: the agent goes on at once, with the same message, and the window stays
+minimized. Open it from the Dock to look, and the agent keeps working; click in it, and the agent stops again until you
+minimize it again. With several windows, the last open one counts. Closing a window doesn't free the agent, nor does hiding the app (Cmd-H), nor a window that was minimized
 before the click. `ask`, `stuck` and **Keep holding** wait for you here too. It works with or without `releaseAfterMinutes`.
-Minimizing in the middle of a sign-in frees the agent as well: leave the window open, or press **Keep holding**.
+Minimizing in the middle of a sign-in frees the agent as well: leave the window open.
 
 **Its sites can stay signed in meanwhile** (pipe mode). A site that signs out a quiet tab would do so during a long wait,
 because the agent's own script is refused too. List such sites in the agent's row, and restart its browser:
