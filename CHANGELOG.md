@@ -26,14 +26,24 @@ upgrade prints those in full.
 - **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
   row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
+  (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
+  in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
+  asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
+- **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
+  `~/.rainbowomma/versions` (the last five), and prints the command that goes back: `install.sh --rollback`. It also lists
+  the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
   panel without its server says since when it is old and offers Reopen; an action that failed says so. A window in the
   Dock no longer closes.
+- Opening the panel closes an older version's panel server only when it is this `RAINBOW_HOME`'s. One that can't be told is
+  left running, and the message says how to close it.
 - The panel didn't open when the Mac's name lookup was slow (its server waited for DNS as it started).
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now
@@ -47,6 +57,10 @@ upgrade prints those in full.
 - Pipe mode with Playwright: a refusal while the agent waited for you, or `bringToFront` while you were at the Mac, ended
   its process. The agent now reads why it must wait instead of "Execution context was destroyed", and the same page works
   again once you continue.
+- `browser-owner stop` answered "stopped" and left the browser open when its row had changed since it opened (port to pipe,
+  back, or another port). It closes that browser now. It says `stopped` only after a new look at the running processes:
+  `failed` when the browser is still there, `profile-busy` while a Chrome that isn't browser-owner's has the profile.
+- Closing an agent's browser asks who each process is again right before every signal, also before a forced one.
 - Pipe mode: a client that sent nothing for 30 seconds lost its connection. Only a client that stops reading is dropped now.
 
 ### Changed

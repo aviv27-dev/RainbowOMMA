@@ -415,6 +415,16 @@ class Broker:
                 pass
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
+    def watch_tabs(self, check, every):
+        """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
+        def rounds():
+            while not self.done.wait(every):
+                try:
+                    check()
+                except Exception:
+                    pass                                  # the next round asks again
+        threading.Thread(target=rounds, daemon=True).start()
+
     def person_here(self):
         """is a person at the Mac (rainbow_presence) — asked at most every 5 s"""
         now = time.time()
@@ -612,7 +622,7 @@ def chrome_argv(a):
             f"--window-name={a['label']}-CDP"]
 
 
-def run(a, shared):
+def run(a, shared, check=None, every=300.0):
     ensure_token(shared, a["name"])
     sp = socket_path(shared, a["name"])
     try:
@@ -632,6 +642,8 @@ def run(a, shared):
     b.start_chrome()
     b.load_tab_focus()
     b.keep_warm()
+    if check:
+        b.watch_tabs(check, every)
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
     threading.Thread(target=b.serve, args=(tcp, False), daemon=True).start()
     try:
@@ -668,7 +680,7 @@ def main(argv=None):
         print(json.dumps({"status": "refused", "why": f"{argv[0]} is not an agent with \"cdp\": \"pipe\" in browsers.json"}))
         return 2
     try:
-        return run(a, bo.SHARED)
+        return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S)
     except OSError as exc:
         print(json.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}))
         return 1

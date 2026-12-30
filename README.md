@@ -66,6 +66,10 @@ $EDITOR ~/bin/browsers.json                    # one row per agent: port, profil
 install/make-desktop-apps.sh                   # optional: colored open/close icons on the desktop
 ```
 
+An upgrade first saves the version it replaces, with your edits to the tools, in `~/.rainbowomma/versions` (the last five).
+`./install.sh --rollback` goes back to it; add `--dry-run` to see what would change. It never touches `browsers.json`, the
+Chrome profiles, keys or state, and prints the name that undoes it.
+
 `./uninstall.sh` takes out what `install.sh` put in (`--purge` also the registry and the state folder). It never touches
 the agents' Chrome profiles.
 

@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script
 import rainbow_receipts  # noqa: E402
 import rainbow_presence  # noqa: E402
 import rainbow_tabs  # noqa: E402
+import rainbow_tabhealth  # noqa: E402
 import rainbow_hold  # noqa: E402
 import rainbow_keepwarm  # noqa: E402
 from rainbow_i18n import direction, t  # noqa: E402
@@ -412,6 +413,31 @@ def profile_users(a, rows):
     return [pid for pid, _, cmd in rows if CHROME_ANY.search(cmd) and " --type=" not in cmd and a["dir_re"].search(cmd) and not a["port_re"].search(cmd)]
 
 
+CDP_PORT = re.compile(r"(?:^|\s)--remote-debugging-port=(\d+)(?:\s|$)")
+CDP_PIPE = re.compile(r"(?:^|\s)--remote-debugging-pipe(?:\s|$)")
+
+
+def old_mode(a, rows, st=None):
+    """this agent's own browser, still open the way its row said before: on a port after a move to pipe (or back), or on
+    another port. The agent's profile alone doesn't make it ours — something of ours must be on it too: the window name
+    browser-owner gives (all of it), the port its last start that worked opened Chrome on, or this agent's broker above it.
+    Anything else on the profile may be someone else's and is never closed. The row's own port proves nothing: in pipe
+    mode it is the broker's"""
+    cmds = {pid: cmd for pid, _, cmd in rows}
+    parent = {pid: ppid for pid, ppid, _ in rows}
+    ours = (load(a) if st is None else st).get("startedOnPort")
+    name = re.compile(r"\s--window-name=" + re.escape(f"{a['label']}-CDP") + r"(?=\s+--|\s*$)")   # ps has no quotes: up to the next flag
+    broker = re.compile(r"/cdp-broker\.py\s+" + re.escape(a["name"]) + r"(?:\s|$)")
+    out = []
+    for pid in profile_users(a, rows):
+        port = CDP_PORT.search(cmds[pid])
+        if port and (int(port[1]) == ours or name.search(cmds[pid])):
+            out.append(pid)
+        elif CDP_PIPE.search(cmds[pid]) and broker.search(cmds.get(parent[pid], "")):
+            out.append(pid)
+    return out
+
+
 def listener(a):
     """who LISTENS on the agent's port (lsof) — named when the port answers and it is not the agent's browser"""
     try:
@@ -430,6 +456,11 @@ def foreign_roots(a, rows):
 
 def tree_of(a, rows):
     roots = [pid for pid, _, cmd in rows if is_root(a, cmd)]
+    return roots, descendants(roots, rows)
+
+
+def descendants(roots, rows):
+    """these processes and everything under them"""
     tree = set(roots)
     changed = True
     while changed:
@@ -438,7 +469,7 @@ def tree_of(a, rows):
             if ppid in tree and pid not in tree:
                 tree.add(pid)
                 changed = True
-    return roots, tree
+    return tree
 
 
 def alive(pid):
@@ -449,16 +480,29 @@ def alive(pid):
         return False
 
 
-def terminate_tree(tree, grace=8.0):
+KILL_GRACE = 8.0
+
+
+def same_now(tree, rows):
+    """the processes of the tree that are still what they were in rows: a number whose command line changed, or that is
+    gone, is not one of them any more (macOS gives numbers out again)"""
+    was = {pid: cmd for pid, _, cmd in rows}
+    return [pid for pid, _, cmd in processes() if pid in tree and was.get(pid) == cmd]
+
+
+def terminate_tree(tree, rows, grace=None):
+    """TERM, and KILL for what is left → the ones that needed KILL. rows: the process table the tree was read from; who
+    each one is gets asked again right before either signal"""
+    tree = same_now(tree, rows)
     for pid in sorted(tree, reverse=True):
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
-    deadline = time.time() + grace
+    deadline = time.time() + (KILL_GRACE if grace is None else grace)
     while time.time() < deadline and any(alive(p) for p in tree):
         time.sleep(0.25)
-    left = [p for p in tree if alive(p)]
+    left = same_now(tree, rows) if any(alive(p) for p in tree) else []
     for pid in left:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -1376,11 +1420,32 @@ def view(a, st=None, rows=None):
     running = running_version(a) if status == "up" else None
     installed = installed_version(a) if status == "up" else None
     return {"agent": a["name"], "label": a["label"], "color": a["color"], "port": a["port"], "status": status, "up": status == "up",
-            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
+            "roots": roots, "processes": len(tree), "foreignRoots": foreign, "cdp": a.get("cdp", "port"), "profileBusy": busy, "oldMode": old_mode(a, rows, st), "offByHuman": bool(st.get("offByHuman")), "themePending": bool(st.get("themePending")),
             "idleMinutes": a.get("idleMinutes"), "idleSince": st.get("idleSince"),
             "offAt": st.get("offAt"), "lastExitType": last_exit_type(a), "lastStart": st.get("lastStart"),
             "lastStop": st.get("lastStop"), "managedBy": a.get("managedBy"),
-            "version": running, "installedVersion": installed, "updatePending": update_pending(running, installed)}
+            "version": running, "installedVersion": installed, "updatePending": update_pending(running, installed),
+            "tabHealth": rainbow_tabhealth.read(SHARED, a["name"], roots) if status == "up" else None}
+
+
+def check_tabs(a):
+    """one round of asking the agent's open tabs whether they answer (rainbow_tabhealth) → what `status` shows, or None when
+    its browser isn't up. cdp-broker makes these rounds in pipe mode; the scheduled jobs where nobody did lately"""
+    roots = tree_of(a, processes())[0]
+    if a.get("managedBy") or not roots or not healthy(a):
+        return None
+    with cdp_for(a) as c:
+        rainbow_tabhealth.check(c, SHARED, a["name"], roots)
+    return rainbow_tabhealth.read(SHARED, a["name"], roots, sites=True)
+
+
+def check_due_tabs(reg):
+    for name, a in reg.items():
+        try:
+            if rainbow_tabhealth.due(SHARED, name):
+                check_tabs(a)
+        except Exception as exc:                 # a look that failed says nothing, and never stops the job it rides on
+            log(a, f"tab check: {type(exc).__name__}")
 
 
 def reconcile(a, st, v):
@@ -1405,6 +1470,9 @@ def blocked(v, a=None):
 
 
 def profile_busy(v):
+    if v.get("oldMode") and set(v["oldMode"]) == set(v["profileBusy"]):       # the agent's own browser: its person can stop it
+        return 1, {"status": "profile-busy", "why": t("bo.old_mode", label=v["label"], pids=v["oldMode"]),
+                   "next": t("bo.old_mode_next", agent=v["agent"])}
     return 1, {"status": "profile-busy", "why": t("bo.profile_busy", label=v["label"], pids=v["profileBusy"])}
 
 
@@ -1441,9 +1509,14 @@ def do_start(a, by):
     tidied = tidy_tabs(a, "start") if ok and by != "human" else None    # the human opened it to look: nothing closes under them
     st["lastStart"] = {"at": now_iso(), "by": by, "ok": ok, "out": text[:200], "painted": len(painted), "focus": focus, "theme": theme,
                        **({"bookmarks": marks.get("status")} if marks else {})}
+    if ok:                                    # a start that failed says nothing about what is open; a pipe start's port is the broker's
+        st["startedOnPort"] = a.get("port") if a.get("cdp", "port") == "port" else None
     save(a, st)
     log(a, f"start by {by}: {'ok' if ok else 'FAILED'} {text[:200]}")
     return (0 if ok else 1), {"status": "started" if ok else "failed", "detail": text[:200], **({"tidy": tidied} if tidied else {})}
+
+
+STOP_CHECK_S = 3.0
 
 
 def do_stop(a, by, allow_reopen=False):
@@ -1454,11 +1527,29 @@ def do_stop(a, by, allow_reopen=False):
     rows = processes()
     roots, tree = tree_of(a, rows)
     st = load(a)
+    old = old_mode(a, rows, st)               # opened before its row changed (port to pipe, another port): still its browser
+    tree = set(tree) | descendants(old, rows)
     st.update({"offByHuman": not allow_reopen, "offAt": None if allow_reopen else now_iso(),
                "lastStop": {"at": now_iso(), "by": by, "pids": len(tree), **({"allowReopen": True} if allow_reopen else {})}})
     save(a, st)
-    left = terminate_tree(tree) if tree else []
-    log(a, f"stop by {by}: {len(tree)} processes, {len(left)} needed KILL")
+    left = terminate_tree(tree, rows) if tree else []
+    log(a, f"stop by {by}: {len(tree)} processes, {len(left)} needed KILL" + (f", {len(old)} opened in its previous mode" if old else ""))
+    res = {"processes": len(tree), "killed": len(left)}
+    deadline = time.time() + STOP_CHECK_S
+    while True:                               # "stopped" only when a new look says so; a killed process takes a moment to go
+        try:
+            now = processes()
+            running = sorted(set(same_now(tree, rows)) | set(tree_of(a, now)[0]) | set(old_mode(a, now, st)))
+        except (OSError, subprocess.SubprocessError) as exc:
+            return 1, {"status": "failed", "why": t("bo.stop_unknown", label=a["label"], err=type(exc).__name__), **res}
+        if not running or time.time() >= deadline:
+            break
+        time.sleep(0.25)
+    if running:
+        return 1, {"status": "failed", "why": t("bo.stop_running", label=a["label"], pids=running), **res}
+    other = profile_users(a, now)             # not ours to close, and not "stopped" either
+    if other:
+        return 1, {"status": "profile-busy", "why": t("bo.stop_busy", label=a["label"], pids=other), **res}
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left)}
 
 
@@ -1495,7 +1586,7 @@ def do_idle_stop(a, by):
     tidied = tidy_tabs(a, "idle-stop") if jobs is not None else None    # its CDP answered: tidy too
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "idle": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"idle-stop by {by}: {len(tree)} processes, {len(left)} needed KILL")
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left), "idle": True,
                **({"jobTabs": jobs} if jobs and jobs.get("closed") else {}), **({"tidy": tidied} if tidied else {})}
@@ -1527,7 +1618,7 @@ def do_finish(a, by):
     st = load(a)
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "finish": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"finish by {by}: the session is over — browser closed ({len(tree)} processes, {len(left)} needed KILL)")
     return 0, {"status": "stopped", "processes": len(tree), "killed": len(left)}
 
@@ -1585,7 +1676,7 @@ def do_update(a, by):
     _, tree = tree_of(a, rows)
     st["lastStop"] = {"at": now_iso(), "by": by, "pids": len(tree), "update": True}
     save(a, st)
-    left = terminate_tree(tree)
+    left = terminate_tree(tree, rows)
     log(a, f"update by {by}: {v['version']} → {v['installedVersion']} ({len(tree)} processes, {len(left)} needed KILL)")
     code, res = do_start(a, a["name"])          # back as the agent itself: in the background, focus given back, nothing of the human's changed
     after = running_version(a, timeout=5) if code == 0 else None
@@ -1740,11 +1831,12 @@ def do_recover(a, by):
         if healthy(a, timeout=5):
             return 0, {"status": "healthy", "why": t("bo.healthy_last")}
     if tree:
-        roots2, tree2 = tree_of(a, processes())
+        rows = processes()
+        roots2, tree2 = tree_of(a, rows)
         if roots2 != roots:
             return 1, {"status": "failed", "why": t("bo.tree_changed", before=roots, after=roots2)}
         tree = tree2
-    left = terminate_tree(tree) if tree else []
+    left = terminate_tree(tree, rows) if tree else []
     if tree:
         log(a, f"recover by {by}: closed a hung browser ({len(tree)} processes, {len(left)} KILL)")
         time.sleep(1)
@@ -1999,6 +2091,7 @@ def heal(reg):
     """keep every agent's colors: a CLOSED browser whose theme is gone (Chrome Sync, a settings reset) gets it back now
     (windowless install, under its lock); an OPEN one is never restarted from here — one notification, and its next start
     puts it back. A Chrome update is recorded, with one notification on whether every theme and Dock applet is in place."""
+    check_due_tabs(reg)
     idle = auto_idle(reg)                    # first: a browser it stops gets its colors back in this same run
     updates = auto_update(reg)               # then: a browser behind the Chrome on disk restarts on it, when it is safe
     jobs = job_leftovers(reg)                # and: a finished job's tabs nobody kept, once their grace ran out (#55)
@@ -2174,6 +2267,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
     counts = rainbow_tabs.summarize(results, cfg["cpuPercent"])
     out = {"status": "swept", "mode": "apply" if apply else "dry-run", "counts": counts, "agents": results}
     if scheduled:
+        check_due_tabs(reg)
         prev = rainbow_tabs.daily(SHARED, counts)
         if prev and any(prev[k] for k in ("reloaded", "closed", "wouldReload", "wouldClose")):
             line = (f"tabs on {prev['day']}: {prev['reloaded']} reloaded, {prev['closed']} closed"
@@ -2186,7 +2280,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
-                                    "tabs", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
+                                    "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
                                     "ask", "stuck", "resume", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
@@ -2241,6 +2335,21 @@ def main(argv=None):
         try:
             print(rainbow_next.dumps(tabs(reg, only, True if a.apply else None, a.scheduled), ensure_ascii=False))
             return 0
+        except Exception as exc:   # one JSON answer, always
+            print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
+            return 1
+    if a.cmd == "tab-check":
+        if me and me != (a.agent or "").strip().lower():
+            print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: `browser-owner tab-check {me}` asks your own tabs only"}))
+            return 2
+        ag = reg.get((a.agent or "").strip().lower())
+        if not ag:
+            print(rainbow_next.dumps({"status": "failed", "why": t("bo.unknown_agent", agent=repr(a.agent), names=", ".join(reg))}, ensure_ascii=False))
+            return 1
+        try:
+            got = check_tabs(ag)
+            print(rainbow_next.dumps({"status": "checked", "agent": ag["name"], **got} if got else {"status": "not-checked", "agent": ag["name"], "browser": view(ag)["status"]}, ensure_ascii=False))
+            return 0 if got else 1
         except Exception as exc:   # one JSON answer, always
             print(rainbow_next.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}, ensure_ascii=False))
             return 1
@@ -2313,6 +2422,8 @@ def main(argv=None):
     if a.cmd == "status":
         out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
                                                                                     if rainbow_hold.get(ag["name"]) else {}))
+        if out.get("tabHealth") and me in ("", ag["name"]):      # the sites: for the human and the agent itself; a peer sees counts
+            out["tabHealth"] = rainbow_tabhealth.read(SHARED, ag["name"], out["roots"], sites=True)
         if out.get("status") == "up" and ag.get("idleMinutes") and not ag.get("managedBy"):
             try:                                 # the idle clock heal goes by: when it last worked here, and what that was
                 at, what = activity(ag, load(ag))

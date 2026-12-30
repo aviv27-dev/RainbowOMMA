@@ -39,6 +39,7 @@
 | `bin/desk-browser.sh` | what the desktop icons run: `open\|close <agent>`, `open\|close human`, `close agents` |
 | `tools/cursor-themes/build_cursor_themes.py`, `cua.default.lottie` | one Cua cursor theme per agent in its color — §6 |
 | `adapters/hermes/cua-cursor-theme.patch`, `adapters/hermes/cursor-config.yaml` | Hermes Agent: select the agent's cursor theme per session — §6 |
+| `install/rollback.py` | saves the version an upgrade replaces in `$RAINBOW_HOME/versions` and puts it back (`install.sh --rollback`); checks every saved file before it writes anything |
 | `install/com.rainbowomma.heal.plist` | the launchd heal template (every 30 min, at login); `install.sh --with-heal` writes it with absolute paths |
 | `install/com.rainbowomma.agent-office-sweep.plist` | the launchd sweep template; `install.sh --with-sweep` writes it with absolute paths |
 | `.github/workflows/tests.yml`, `release.yml` | tests on macOS for every push and PR · a release from a `v*` tag or by hand from the Actions tab |
@@ -47,7 +48,10 @@
 ## 3. browser-owner — behavior that was measured, not guessed
 - **Identity.** An agent's browser = a root Chrome process with BOTH `--remote-debugging-port=<its port>` and
   `--user-data-dir=<its profile>` as whole argument values (`=92220` or `…-personal` are not it). Kills reach only that
-  root and its descendants, re-validated right before the signal.
+  root and its descendants, re-validated right before the signal. One exception: the human's `stop` also closes a Chrome
+  on this profile from before its row changed, when something of ours is on it too: the whole window
+  name browser-owner gives, the port its last start that worked opened Chrome on, or this agent's broker as its parent.
+  `stopped` means a new process table no longer has it.
 - **Status words.** `up` (its own root answers) · `blocked` (the port answers, not from its root — the listener is named
   via lsof) · `profile-busy` (its profile is open in a Chrome without its port) · `hung` · `down`.
 - **"The human closed it."** `stop --by human` remembers `offByHuman`; agent/keepalive starts are `refused` until the
@@ -360,6 +364,19 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   page and gets back one word and the HTTP status. It isn't activity, and no client is told of it — except one that
   listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
+- **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
+  `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
+  process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium
+  158 on Linux: a busy loop and an open alert, confirm or prompt are both silent; a frozen or discarded tab, one waiting
+  for its first byte and one paused in a debugger answer, and a discarded one isn't reloaded. Where Chrome
+  drops the discarded tab's process (Chrome 159 on a Mac), and for tabs a restart hasn't loaded yet, `targetCrashed` comes
+  too: they count as crashed only if `Page.getNavigationHistory` says the page wasn't restored or reloaded, or if the same
+  tab was seen with a process before. So a reloaded page that crashes before its first round isn't reported, and during a
+  hold (history is refused) neither is a tab first seen crashed. Silent counts after two
+  rounds in a row, at least a minute and at most 45 minutes apart, for the same tab of the same browser process. The
+  broker makes the rounds in pipe mode (as a local client of its own); `heal` and `tabs --scheduled` where nobody did in
+  the last 10 minutes. `list` gives counts only; `status AGENT` adds the sites
+  for the human and the agent itself. Only the host of an http(s) address is ever stored.
 - **Limits.** Same user, same powers: an agent running as you could read the token if the guard didn't stop it. Can't
   go with a `launcher`. Real Chrome hasn't been tried behind it yet.
 
