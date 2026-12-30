@@ -347,7 +347,8 @@ def activate_newest(cdp, before, pages, leaving=()):
 
 def job_end(cdp, shared, agent, grace=JOB_GRACE_S, now=None, activate=False):
     """→ the tabs that will close unless the agent keeps them (the question to the agent); nothing closes here. activate:
-    the job's newest tab that stays comes to the front (never while the human is at the Mac — the caller decides)."""
+    the job's newest tab that stays comes to the front (never while the human is at the Mac — the caller decides).
+    Tabs an earlier job left stay pending with their own deadline; one that is in use now doesn't."""
     now = time.time() if now is None else now
     d = load_state(jobs_path(shared, agent))
     if not d.get("start"):
@@ -355,11 +356,13 @@ def job_end(cdp, shared, agent, grace=JOB_GRACE_S, now=None, activate=False):
     pages = pages_of(cdp)
     cands = job_candidates(d.get("before") or [], pages, d.get("kept") or [])
     front = activate_newest(cdp, d.get("before") or [], pages, [p["id"] for p in cands]) if activate else None
-    d["pending"] = {p["id"]: {"title": p["title"], "site": host(p["url"]), "closeAfter": now + grace, "opener": p.get("opener")}
-                    for p in cands}
+    free = {p["id"] for p in pages if not p["attached"]}
+    earlier = {i: {**v, "earlier": True} for i, v in (d.get("pending") or {}).items() if i in free}
+    asked = {p["id"]: {"title": p["title"], "site": host(p["url"]), "closeAfter": now + grace, "opener": p.get("opener")} for p in cands}
+    d["pending"] = {**earlier, **asked}
     d["kept"] = []                                           # what was kept is asked about again next time
     save_state(jobs_path(shared, agent), d)
-    return 0, {"status": "ask" if cands else "nothing", "close": [{"id": i, "title": v["title"], "site": v["site"]} for i, v in d["pending"].items()],
+    return 0, {"status": "ask" if cands else "nothing", "close": [{"id": i, "title": v["title"], "site": v["site"]} for i, v in asked.items()],
                "graceSeconds": int(grace), **({"front": front} if front else {}),
                "keep": f"keep any you still need: browser-owner job-keep {agent} <id> … — the rest close: browser-owner job-close {agent}"
                        f" (or by themselves after {int(grace)} s)"}
@@ -384,7 +387,8 @@ def job_keep(shared, agent, ids):
 
 def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False):
     """close the pending tabs (after the agent's answer, or once their grace ran out); re-checked right before: a tab that
-    became attached, or that would be the last one, stays"""
+    became attached, or that would be the last one, stays. The answer is about the job that just ended: a tab an earlier one
+    left waits for its own deadline"""
     now = time.time() if now is None else now
     d = load_state(jobs_path(shared, agent))
     pending = d.get("pending") or {}
@@ -392,7 +396,7 @@ def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False):
         return {"status": "nothing", "closed": []}
     pages = pages_of(cdp)
     live = {p["id"]: p for p in pages}
-    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"] and (not only_expired or v.get("closeAfter", 0) <= now)]
+    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"] and (not (only_expired or v.get("earlier")) or v.get("closeAfter", 0) <= now)]
     closed = []
     for i in todo:
         if len(live) - len(closed) <= 1:
