@@ -33,6 +33,8 @@ upgrade prints those in full.
   (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
   in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
   asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
+  A tab Chrome unloaded to save memory, or hasn't loaded yet after a restart, is counted apart (`notLoaded`), and
+  `browser-owner status AGENT` names its site and says to reload it before working there.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
 - **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
