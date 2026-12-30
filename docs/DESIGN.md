@@ -84,6 +84,13 @@
   agent's own CDP port (a standard-library WebSocket client, no package) every minimized window of its browser goes back
   to `normal`, and the tab already shown is activated, never another tab. No Automation grant is needed. Then the
   browser's root process is brought to the front. Local CDP calls never go through an `http_proxy`.
+  A window that is maximized and then minimized goes on saying `maximized` on macOS. Asking Chrome to maximize it tells
+  (`rainbow_presence.window_state`): it refuses for a minimized window and does nothing to an open maximized one; no macOS
+  permission. While its person sizes such a window, Chrome is a moment behind and the question would undo that, so the
+  broker asks only about a window that rests: the same bounds in two looks, and for 10 s after they changed. In pipe mode the broker does the work itself (`RainbowOMMA.front`, only over its own socket): its rule never
+  to raise a window over a person, and a hold, are for the agent's commands and not for a person asking to see the
+  browser. The click on the icon isn't a click in the browser: when every window was minimized, or another app was in
+  front, it doesn't count for a hold. A window still minimized afterwards is `no-front`, exit 1.
 - **A theme Chrome Sync replaced.** Signing in to Google inside an agent profile lets Chrome Sync swap the agent's theme
   for the account's (`extensions.theme.id` emptied). The theme counts as installed only while the profile carries it, so
   the next start puts it back. `heal` (the `com.rainbowomma.heal` launchd job: every 30 minutes and at login) does it
@@ -371,8 +378,8 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   as saved then; a row about another browser releases nothing. A click after the last look is newer than the
   release, so it holds again. `resume … timeout` is the receipt; the ping of that release also marks keep-warm's extra time.
 - **Minimized by its person** (`resumeOnMinimize`, `rainbow_hold.Folded`). While a click holds its agent, the broker asks its
-  Chrome twice a second, in a session of its own, for the window of each tab (`Browser.getWindowForTarget`): no macOS
-  permission, no window changes. An open window has to be seen first; the look that finds all of them minimized, with none
+  Chrome twice a second, in a session of its own, for the window of each tab (`Browser.getWindowForTarget`, and for a
+  maximized one the question under "Front for the human"): no macOS permission, no window changes. An open window has to be seen first; the look that finds all of them minimized, with none
   of the open ones gone, releases. The hold and the row are read again after the look, just before the release. No answer,
   a look that took over 3 s, or as long between two, and one has to be seen open again.
   The agent is held only at its next command. When all windows are minimized by then, and none is gone since the last check
@@ -380,7 +387,8 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   After such a release Chrome can stay the app in front, or comes to the front by a click in the Dock, and either looks
   like a click in the browser. So until the next hold a helper process (`rainbow_hold.Clicks`) asks macOS at each
   mouse-down whose window is under the pointer. The Dock, the menu bar and menus don't hold the agent; a click in the
-  browser does, however soon: the helper's word is used at the next command, without the two seconds between other checks. A click it can't place, or no helper, counts as one in the browser.
+  browser does, however soon: the helper's word is used at the next command, without the two seconds between other
+  checks. A click it can't place, or no helper, counts as one in the browser.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
   `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium

@@ -1234,6 +1234,16 @@ def _cdp_browser_calls(port, calls, timeout=5.0):
         return [c.call(method, params) for method, params in calls]
 
 
+def real_state(c, window, says):
+    """rainbow_presence.window_state over this connection"""
+    def maximize():
+        try:
+            c.call("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "maximized"}})
+        except OSError as exc:
+            return str(exc)
+    return rainbow_presence.window_state(says, maximize)
+
+
 def restore_windows(a):
     """activating an app never un-minimizes its windows: through the agent's own CDP, every minimized window of its
     browser goes back to normal, and the tab already shown is activated (never another tab). → windows restored (0 also when
@@ -1248,9 +1258,11 @@ def restore_windows(a):
                     wins[r["windowId"]] = (r.get("bounds") or {}).get("windowState")
                 except Exception:
                     continue
-            todo = [w for w, state in wins.items() if state == "minimized"]
+            todo = [w for w, says in wins.items() if real_state(c, w, says) == "minimized"]
             for w in todo:
                 c.call("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
+                if wins[w] == "maximized":       # on macOS "normal" also takes that away
+                    c.call("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "maximized"}})
         shown = []
         if a.get("cdp") != "pipe":
             try:                                 # Chrome lists the most recently active page first: the one already shown
@@ -1356,19 +1368,44 @@ def minimized_hold(st, mini, now=None):
 def window_minimized(c, target_id):
     """the window that tab is in is minimized (Browser.getWindowForTarget) — False when it can't be told"""
     try:
-        return (c.call("Browser.getWindowForTarget", {"targetId": target_id}).get("bounds") or {}).get("windowState") == "minimized"
+        r = c.call("Browser.getWindowForTarget", {"targetId": target_id})
+        says = (r.get("bounds") or {}).get("windowState")
+        if says == "maximized":
+            try:                                              # in pipe mode the broker looks: a question isn't the agent working
+                says = c.call("RainbowOMMA.windowState", {"targetId": target_id}).get("state")
+            except OSError:
+                says = real_state(c, r.get("windowId"), says)
+        return says == "minimized"
     except Exception:
         return False
 
 
-def do_front(a):
-    """the agent's browser to the front for the human — a minimized window comes back first"""
+def front_by_broker(a, by):
+    """pipe mode: the broker brings the windows back and shows the tab the agent works in → its answer; None: ask Chrome (a port,
+    or a broker started before this version)"""
+    if a.get("cdp") != "pipe":
+        return None
+    try:
+        work = (load(a) if a.get("state") else {}).get("workTab")
+        with cdp_for(a, timeout=20) as c:
+            work = work if work and any(p["id"] == work for p in rainbow_tabs.pages_of(c)) else None
+            got = c.call("RainbowOMMA.front", {**({"targetId": work} if work else {}), "person": by == "human"})
+        return {**got, "tab": work}
+    except Exception:
+        return None
+
+
+def do_front(a, by="agent"):
+    """the agent's browser to the front for the human — a minimized window comes back first. A window that stays minimized is a
+    failure, even though its app is in front"""
     roots = tree_of(a, processes())[0]
     if not roots:
         return 1, {"status": "down", "why": t("bo.front_down", label=a["label"])}
-    restored = restore_windows(a)
-    work = show_work_tab(a)
+    got = front_by_broker(a, by)
+    restored, work = (got.get("restored", 0), got["tab"]) if got else (restore_windows(a), show_work_tab(a))
     ok = set_front(roots[0])
+    if got and got.get("minimized"):
+        return 1, {"status": "no-front", "pid": roots[0], "restored": restored, "why": t("bo.front_minimized", label=a["label"])}
     return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored,
                               **({"tab": work} if work else {})}
 
@@ -2514,7 +2551,7 @@ def main(argv=None):
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
     if a.cmd == "front":                     # the human's request; changes nothing the owner keeps, so no lock
-        code, out = do_front(ag)
+        code, out = do_front(ag, a.by)
         rainbow_receipts.write("browser-owner", "front", ag["name"], "human", out.get("status"), restored=out.get("restored"))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code

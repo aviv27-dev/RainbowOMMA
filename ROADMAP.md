@@ -24,7 +24,7 @@ This is a proposed six-week cycle starting from aa62be7. Dates and versions depe
 | P1 | 0.9 · weeks 5–6 | Codex | [#144 Extract browser registry and lifecycle decisions incrementally](https://github.com/aviv27-dev/RainbowOMMA/issues/144) |
 | P1 | 0.9 · weeks 5–6 | Codex | [#145 Publish an adapter verification matrix](https://github.com/aviv27-dev/RainbowOMMA/issues/145) |
 | P1 | 0.9 · weeks 5–6 | Claude Cloud | [#146 Measure local resource use and wait times per agent](https://github.com/aviv27-dev/RainbowOMMA/issues/146) |
-| P2 | 1.0 candidate | Codex | [#147 Design role-based permission previews](https://github.com/aviv27-dev/RainbowOMMA/issues/147) |
+| P2 | 1.0 candidate | Codex | [#147 Design role-based permission previews](https://github.com/aviv27-dev/RainbowOMMA/issues/147) · [Offline example](docs/PERMISSION-PREVIEW.md) |
 | P2 | 1.0 candidate | Codex | [#148 Evaluate fair queues for shared resources](https://github.com/aviv27-dev/RainbowOMMA/issues/148) |
 | P2 | 1.1 candidate | Claude Cloud | [#149 Prototype a human-approved handoff between two agents](https://github.com/aviv27-dev/RainbowOMMA/issues/149) |
 | P3 | Future | Codex | [#150 Assess demand for remote and multi-Mac management](https://github.com/aviv27-dev/RainbowOMMA/issues/150) |
