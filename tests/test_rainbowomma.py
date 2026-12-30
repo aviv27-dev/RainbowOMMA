@@ -5083,6 +5083,13 @@ def after_front(wins, front, person=True):
 a_icon = after_front({1: [True, True]}, 4242)[0]; a_other = after_front({1: [False, False]}, 77)[0]; a_open = after_front({1: [False, False]}, 4242)[0]; a_agent = after_front({1: [True, True]}, 4242, person=False)[0]
 check("front, pipe mode: the click on the icon doesn't hold the agent when every window was minimized or another app was in front; a click that may have been in the page does, also when an agent asked",
       (a_icon, a_other, a_open, a_agent) == (False, False, True, True), (a_icon, a_other, a_open, a_agent))
+def broken_file(): raise ValueError("browsers.json")
+broken_ = []
+for front_ in (4242, 77):
+    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front_); _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+    b_, ch_, cl_ = mac_broker({1: [False, False]}); b_.quiet_since = t_ - 60; b_.folded = cbm.rainbow_hold.Folded("alpha", broken_file, None, None)
+    broken_.append((bool(b_.held("Page.navigate")), b_.quiet_since >= t_))
+check("a click in the browser holds the agent from its first command on, and a check that found none counts, also when browsers.json can't be read", broken_ == [(True, False), (False, True)], broken_)
 cbm.rainbow_hold.CLICK = lambda: (None, None); cbm.rainbow_hold.hold("alpha", "needs-permission", "may I"); b_, ch_, cl_ = mac_broker({1: [True, True]}); f_ = mac_front(b_, cl_, person=True)
 check("front, pipe mode: it works while the agent is held, and the hold stays", f_["result"]["restored"] == 1 and ch_.wins == {1: [False, True]} and cbm.rainbow_hold.get("alpha")["state"] == "needs-permission", (f_, ch_.wins))
 cbm.rainbow_hold.resume("alpha")

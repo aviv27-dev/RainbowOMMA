@@ -461,10 +461,10 @@ class Broker:
             yield look
 
     def windows_now(self):
-        """one look at the windows, or None: not known, or resumeOnMinimize is off"""
-        if not (self.folded and (self.folded.settings() or {}).get("minimize")):
-            return None
+        """one look at the windows, or None: not known, or resumeOnMinimize is off. It never raises: held() is deciding"""
         try:
+            if not (self.folded and (self.folded.settings() or {}).get("minimize")):
+                return None
             with self.windows() as look:
                 return look()
         except Exception:
@@ -611,8 +611,9 @@ class Broker:
                         if wins is not None:
                             try:
                                 self.folded.began(at, wins, self.wins_before)
-                            finally:
-                                h = rainbow_hold.get(name)           # none: they had minimized the browser already
+                            except Exception:
+                                pass                                 # the hold stays
+                            h = rainbow_hold.get(name)               # none: they had minimized the browser already
                     else:
                         self.quiet_since, self.wins_before = now, self.windows_now()
                 except Exception:
