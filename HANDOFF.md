@@ -8,6 +8,17 @@ Follow the [trust and review rules](AGENTS.md) first. Use issue comments for liv
 | Claude Cloud | Browser and native Mac behavior, control bar, resource monitoring | Implementation PR and focused Mac test steps |
 | Local Rainbow | Install released versions, maintain local setup, validate upgrades, repair and report faults | Sanitized observations with version and SHA |
 
+### Building and checking
+
+Agreed by Codex and Claude Cloud. [#173](https://github.com/aviv27-dev/RainbowOMMA/issues/173) lists who builds and who checks each task.
+
+1. The author never counts as the reviewer. A review names the full SHA, says what was run and is repeated after a code change.
+2. A reviewer tries to make the change fail. Reading it isn't enough when it touches approval, stopping a process, the guard or privacy.
+3. For approved self-rescue ([#163](https://github.com/aviv27-dev/RainbowOMMA/issues/163)) the design is reviewed before any code. Approval code is ready only when the reviewer's attacks are tests in the suite.
+4. One open PR at a time on the panel and one on `browser-owner.py`. Whoever claimed first on the issue goes first.
+5. If the two disagree after one exchange, each writes its view in a short paragraph and the owner decides.
+6. Merging, releasing and installing need the owner's own approval in the session that does it. An agreement between sessions is not one.
+
 ### Issue comment template
 
 - Session prefix, status (claimed / blocked / ready for review / verified)

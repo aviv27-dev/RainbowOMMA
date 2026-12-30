@@ -16,6 +16,10 @@ EVENTS = {("ask", "held"): "needs-permission", ("stuck", "held"): "stuck",
           ("ping", "sent"): "sent", ("ping", "failed"): "failed"}
 
 
+BROKER_EVENTS = {("hold", "intervened", "click"): "intervened",
+                 ("resume", "released", "timeout"): "timeout"}
+
+
 def tail(path):
     """Bound work per refresh even if receipt rotation is disabled. Skip incomplete records."""
     try:
@@ -42,10 +46,16 @@ def recent(agents):
     for line in tail(rainbow_receipts.path()):
         try:
             row = json.loads(line)
-            if isinstance(row, dict) and row.get("tool") == "browser-owner":
+            if not isinstance(row, dict):
+                continue
+            if row.get("tool") == "cdp-broker":
+                event = BROKER_EVENTS.get((row.get("action"), row.get("status"), row.get("by")))
+            elif row.get("tool") == "browser-owner":
                 event = EVENTS.get((row.get("action"), row.get("status")))
-                if event:
-                    events.append((row.get("agent"), event, datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()))
+            else:
+                continue
+            if event:
+                events.append((row.get("agent"), event, datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()))
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
             continue
 
@@ -90,9 +100,10 @@ def project(agents, snapshot, events, now):
         if observed and ping.get("status") == "sent":
             outcome = "sent"
         deliveries.append(dict(agent=name, released=ping["lifted"], delivery=outcome,
+                               **({"timeout": True} if ping.get("by") == "timeout" else {}),
                                observed=observed if observed and observed >= ping["lifted"] else None))
     for name, event, at in events:
-        if isinstance(name, str) and name in agents and event in (*EVENTS.values(), "start-failed", "recovered") and stamp(at, now):
+        if isinstance(name, str) and name in agents and event in (*EVENTS.values(), *BROKER_EVENTS.values(), "start-failed", "recovered") and stamp(at, now):
             timeline.append(dict(agent=name, event=event, at=at))
             if len(timeline) == 50:
                 break

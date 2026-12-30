@@ -8,6 +8,9 @@ upgrade prints those in full.
 ## [Unreleased]
 
 ### Added
+- Read-only intervention queue with waiting agents, delivery outcomes and filtered activity.
+  `/api/queue` distinguishes click holds (`intervened`) and timed releases (`timeout` event
+  and optional delivery flag). A failed refresh clears stale rows even while filtering.
 - The panel, rebuilt as a Mac window with a sidebar. **Overview:** every browser, those waiting for you first, with the
   last activity or the reason, and what became of the last Continue. **Compare settings:** agents by settings in one
   table, edited in place; only the differences; one change for several agents, or a setting copied from one to others,
@@ -26,10 +29,18 @@ upgrade prints those in full.
 - **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
   row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
+  (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
+  in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
+  asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
+- **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
+  `~/.rainbowomma/versions` (the last five), and prints the command that goes back: `install.sh --rollback`. It also lists
+  the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
   panel without its server says since when it is old and offers Reopen; an action that failed says so. A window in the

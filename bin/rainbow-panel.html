@@ -488,8 +488,8 @@ $('body').addEventListener('change', e => {
   if (e.target.id === 'q-filter') { filterAgent = e.target.value; draw(); }
 });
 function queuePage() {
-  const q = D.queue;
-  if (q === false) return `<div data-k="q-error" class="empty">${he(tr('q_error'))}</div>`;
+  const failed = D.queue === false;
+  const q = failed ? { waiting: [], deliveries: [], timeline: [] } : D.queue;
   if (!q || !D.state) return `<div data-k="q-loading">${wait()}</div>`;
   const who = n => `<span class="who">${sq(agentOf(n)?.color || '#888')}<bdi>${he(label(n))}</bdi></span>`;
   const none = `<div class="q-empty">${he(tr('q_none'))}</div>`;
@@ -498,18 +498,19 @@ function queuePage() {
     <span>${he(tr('hold_' + r.reason))}<strong>${he(tr(next[r.reason]))}</strong></span>
     <span>${he(tr('q_waiting'))} · ${r.since ? he(tr('minutes', { n: Math.max(0, Math.floor((Date.now()/1000 - r.since)/60)) })) : '—'}</span></div>`).join('');
   const delivery = q.deliveries.map(r => `<div class="q-row q-delivery">${who(r.agent)}
-    <span>${he(tr('q_released'))} · ${he(ago(r.released))}
+    <span>${he(tr(r.timeout ? 'q_timeout' : 'q_released'))} · ${he(ago(r.released))}
     <strong class="${r.delivery === 'failed' ? 'q-failed' : ''}">${he(tr(['sent','failed'].includes(r.delivery) ? 'q_' + r.delivery : 'ping_' + r.delivery))}</strong></span>
     <span>${he(tr(r.observed ? 'q_seen' : 'q_unseen'))}</span></div>`).join('');
   if (!agentOf(filterAgent)) filterAgent = '';
   const options = D.state.agents.map(a => `<option value="${he(a.agent)}" ${filterAgent === a.agent ? 'selected' : ''}>${he(a.label)}</option>`).join('');
   const events = q.timeline.filter(r => !filterAgent || r.agent === filterAgent).map(r => `<div class="q-row q-event">${who(r.agent)}
     <span>${he(tr((next[r.event] ? 'hold_' : 'q_') + r.event))}</span><time>${he(ago(r.at))}</time></div>`).join('');
-  return `<section class="queue" data-k="q-current"><h2>${he(tr('q_wait'))} · ${q.waiting.length}</h2>${waiting || none}
-    <h2>${he(tr('q_recent'))}</h2>${delivery || none}</section>
+  const current = failed ? `<div class="empty" role="alert">${he(tr('q_error'))}</div>` : `<h2>${he(tr('q_wait'))} · ${q.waiting.length}</h2>${waiting || none}
+    <h2>${he(tr('q_recent'))}</h2>${delivery || none}`;
+  return `<section class="queue" data-k="q-current">${current}</section>
     <div class="q-head" data-k="q-filter"><h2>${he(tr('q_activity'))}</h2>
     <select class="in" id="q-filter" aria-label="${he(tr('q_filter'))}"><option value="">${he(tr('q_all'))}</option>${options}</select></div>
-    <div data-k="q-events">${events || none}</div>`;
+    <div data-k="q-events">${failed ? '' : events || none}</div>`;
 }
 function overview() {
   const s = D.state; if (!s) return wait();

@@ -2001,6 +2001,11 @@ in_no = [py(RUN_ + "(['kill','123'])"), py(RUN_ + "(['pkill','chrome'])"), py(RU
          py("import subprocess,os; subprocess.run(['rm','-rf',os.path.expanduser('~')])")]
 bad_in = [c for c in in_ok if judged(c)] + [c for c in in_no if not judged(c)]
 check("guard: inline code that only starts a program is let through; with a kill, or starting something refused by itself, it isn't", not bad_in, bad_in)
+# ordinary terminal work stays allowed
+plain = ["tmux ls", "tmux kill-session -t chrome", "tmux new-session -d -s work 'npm run dev'", "screen -ls", "perl -pe 's/a/b/' file",
+         "node -e 'console.log(/a/.exec(\"cat\"))'", "ruby -e 'puts 1'"]
+bad_plain = [c for c in plain if judged(c)]
+check("guard: ordinary terminal work is let through", not bad_plain, bad_plain)
 OT, RB = ngh / "other", ngh / "rb"
 st_ok = [(f"rm {OT}/approvals.json", {}), (f"python3 x.py {OT}/auth.json", {}), ("sed -i s/a/b/ approvals.json", {"cwd": str(OT)}), ("python3 fix.py approvals.json", {}),
          (f"echo 1 > {OT}/ports.json", {}), (f"cd {OT} && rm screen.json", {}), (f"cat {RB}/state/approvals.json", {}), (f"cd {RB}/logs && tail receipts.jsonl", {})]
@@ -2338,6 +2343,97 @@ left_ = sorted(x.name for x in (mh / "bin").iterdir())
 check("install keeps a file of yours it replaces, and uninstall removes only what it put there unchanged — then puts yours back",
       saved_once and "saved in" not in r2.stdout and left_ == ["browsers.json", "port-owner", "receipts"]
       and (mh / "bin" / "receipts").read_text() == "my own receipts tool\n", (left_, r3.stdout[-400:]))
+# going back after an upgrade (#165): an old version with two edited tools, one file of its own and one unrelated file
+def rb_look(d):
+    return {f.name: (f.read_bytes(), f.stat().st_mode & 0o777) for f in d.iterdir() if f.is_file()}
+rbh = tmp / "rollback home"; rbb = rbh / "bin"; rbr = rbh / ".rainbowomma"; rbh.mkdir()
+rb_env = dict(ienv, HOME=str(rbh)); rb_inst = lambda *a: subprocess.run(["bash", installer, *a], capture_output=True, text=True, env=rb_env)
+rb_inst(); rb_first = (rbr / "versions").exists()
+rb_man = rbr / "installed.txt"; rb_new = {"sim-owner", "rainbow_keepwarm.py"}
+for n_ in rb_new:
+    (rbb / n_).unlink()                                                        # tools the old version didn't have
+(rbb / "as-agent").write_text("#!/bin/bash\necho the old version\n"); (rbb / "old-tool").write_text("only the old version had it\n")
+rb_sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+rb_man.write_text("".join(f"{rb_sha(f)}  {f}\n" for f in sorted(rbb.iterdir()) if f.is_file() and f.name != "browsers.json") + f"{'0' * 64}  /elsewhere/bin/other\n")
+(rbr / "installed-version").write_text('{"version": "0.0.9", "source": "archive"}\n')
+for n_ in ("port-owner", "receipts"):
+    (rbb / n_).write_text((rbb / n_).read_text() + "# my edit\n")
+(rbb / "unrelated").write_text("not RainbowOMMA's\n"); (rbb / "browsers.json").write_text('{"agents": {}}\n')
+(rbr / "state" / "a-key").write_text("secret\n")
+rb_before = rb_look(rbb); rb_lists = rb_look(rbr)
+rb_dry = rb_inst("--dry-run"); rb_same = rb_look(rbb) == rb_before and not (rbr / "versions").exists()
+rb_up = rb_inst(); rb_names = sorted(x.name for x in (rbr / "versions").iterdir())
+check("install (#165): a first install saves no version; an upgrade saves the one it replaces, in a folder only you can read, and prints how to go back",
+      not rb_first and rb_dry.returncode == 0 and rb_same and "would be saved first" in rb_dry.stdout and rb_up.returncode == 0 and len(rb_names) == 1
+      and f"install.sh --rollback {rb_names[0]}" in rb_up.stdout and (rbr / "versions" / rb_names[0]).stat().st_mode & 0o777 == 0o700
+      and (rbr / "versions").stat().st_mode & 0o777 == 0o700 and rb_inst().returncode == 0 and len(list((rbr / "versions").iterdir())) == 1, (rb_names, rb_up.stdout[-500:], rb_up.stderr))
+rb_tail = rb_up.stdout.split("no longer active")[-1]
+check("install (#165): an upgrade lists the edited tools whose edits are no longer active, and where they are saved — and no other file",
+      all(f"{rbb / n_} — yours: " in rb_tail for n_ in ("port-owner", "receipts")) and rb_tail.count("— yours: ") == 2, rb_tail[:600])
+rb_after = rb_look(rbb); rb_prev = rb_inst("--rollback", "--dry-run"); rb_still = rb_look(rbb) == rb_after
+rb_go = rb_inst("--rollback")
+check("rollback (#165): the tools folder is exactly as before the upgrade — edits, modes, no newer files — and so are the install's lists",
+      rb_prev.returncode == 0 and rb_still and "would go back" in rb_prev.stdout and rb_go.returncode == 0 and rb_look(rbb) == rb_before
+      and sorted(rb_man.read_text().splitlines()) == sorted(rb_lists["installed.txt"][0].decode().splitlines())
+      and (rbr / "installed-version").read_bytes() == rb_lists["installed-version"][0] and (rbr / "state" / "a-key").read_text() == "secret\n",
+      (rb_go.stdout, rb_go.stderr, sorted(set(rb_look(rbb)) ^ set(rb_before))))
+rb_undo = re.search(r"saved as ([\d-]+)", rb_go.stdout).group(1); rb_again = rb_inst("--rollback", rb_undo)
+from shlex import quote as rbm_q
+rb_cmd = rb_go.stdout.split("go forward to it again:\n")[1].splitlines()[0].strip()
+check("rollback (#165): it prints the whole command that undoes it, and with other folders the command names them", rb_cmd == f"{rbm_q(str(Path(installer).resolve()))} --rollback {rb_undo}"
+      and load("../install/rollback.py").command(Path("/r x"), Path("/b"), "N").startswith("RAINBOW_HOME='/r x' ") and load("../install/rollback.py").command(Path("/r x"), Path("/b"), "N").endswith(" --rollback N --bin /b"), rb_cmd)
+check("rollback (#165): it can be undone, by the name it printed", rb_again.returncode == 0 and rb_look(rbb) == rb_after, (rb_again.stdout, rb_again.stderr, sorted(set(rb_look(rbb)) ^ set(rb_after))))
+(rbb / "sim-owner").write_text("edited after the upgrade\n"); (rbb / "browsers.json").write_text('{"agents": {"new": 1}}\n')
+rb_ed = rb_inst("--rollback", rb_names[0])
+check("rollback (#165): a newer file edited since stays and is named; browsers.json is never put back, only the difference is said",
+      rb_ed.returncode == 0 and (rbb / "sim-owner").read_text() == "edited after the upgrade\n" and f"kept      {rbb / 'sim-owner'}" in rb_ed.stdout
+      and "new" in (rbb / "browsers.json").read_text() and "registry  " in rb_ed.stdout, rb_ed.stdout + rb_ed.stderr)
+rb_x = rb_look(rbb); rb_box = rbr / "versions" / rb_names[0]; (rb_box / "000").write_text("damaged"); rb_n = len(list((rbr / "versions").iterdir()))
+rb_bad = rb_inst("--rollback", rb_names[0]); rb_none = rb_inst("--rollback", "20200101-000000"); rb_esc = rb_inst("--rollback", "../state")
+check("rollback (#165): a damaged backup, a name that isn't there or a path out of the folder is refused before anything changes",
+      (rb_bad.returncode, rb_none.returncode, rb_esc.returncode) == (1, 2, 2) and "nothing was changed" in rb_bad.stderr and rb_names[0] in rb_none.stderr
+      and rb_look(rbb) == rb_x and len(list((rbr / "versions").iterdir())) == rb_n, (rb_bad.stderr, rb_none.stderr, rb_esc.stderr))
+rbm = load("../install/rollback.py")
+def rb_box():                                        # an install in a folder of its own: two old tools, upgraded; the backup's name
+    d = Path(tempfile.mkdtemp(prefix="rb-", dir=tmp)); r_, b_ = d / "root", d / "bin"; r_.mkdir(); b_.mkdir()
+    (b_ / "browsers.json").write_text('{"agents": {}}\n'); (d / "private").write_text("not ours\n")
+    for n_ in ("one", "two"): (b_ / n_).write_text(f"old {n_}\n")
+    (r_ / "installed.txt").write_text("".join(f"{rb_sha(b_ / n_)}  {b_ / n_}\n" for n_ in ("one", "two")))
+    new_ = {"one": "new one\n", "two": "new two\n", "three": "new three\n"}
+    name_, _ = rbm.save(r_, b_, {str(b_ / k_): hashlib.sha256(v_.encode()).hexdigest() for k_, v_ in new_.items()})
+    for k_, v_ in new_.items(): (b_ / k_).write_text(v_)
+    return d, r_, b_, name_
+def rb_all(d):                                       # everything under d: links as links
+    return {str(p.relative_to(d)): os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None for p in sorted(d.rglob("*"))}
+rb_res = {}
+for case_, at_, to_ in (("registry", "bin/two", "bin/browsers.json"), ("another file", "bin/two", "private"), ("nowhere", "bin/two", "gone"), ("a tool to remove", "bin/three", "same"),
+                        ("the install's list", "root/installed.txt", "listed"), ("a folder", "bin/two", None)):
+    d, r_, b_, name_ = rb_box(); (d / "same").write_text("new three\n"); (d / "listed").write_text((r_ / "installed.txt").read_text()); (d / at_).unlink()
+    (d / at_).symlink_to(d / to_) if to_ else (d / at_).mkdir()
+    was_ = rb_all(d); code_, say_ = rbm.back(r_, b_, name_); rb_res[case_] = (code_, rb_all(d) == was_, str(d / at_) in " ".join(say_))
+check("rollback (#165): a link or folder where a file should be is refused by name before anything is written — tools, registry, lists and backups stay",
+      set(rb_res.values()) == {(1, True, True)}, rb_res)
+d, r_, b_, name_ = rb_box(); was_ = rb_all(b_); rb_w = rbm.write
+def rb_late(path, data, mode=None):                  # the link appears after the checks, just before the second file is replaced
+    if str(path).endswith("two"): (b_ / "two").unlink(); (b_ / "two").symlink_to(b_ / "browsers.json")
+    rb_w(path, data, mode)
+rbm.write = rb_late
+try: rb_cut = rbm.back(r_, b_, name_)
+finally: rbm.write = rb_w
+(b_ / "two").unlink(); rb_undone = rbm.back(r_, b_, re.search(r"--rollback (\S+)", " ".join(rb_cut[1])).group(1))
+check("rollback (#165): a link that appears meanwhile isn't followed either: it stops, says so, and the version it was replacing comes back whole",
+      rb_cut[0] == 1 and "stopped partway" in rb_cut[1][0] and (b_ / "browsers.json").read_text() == '{"agents": {}}\n' and rb_undone[0] == 0 and rb_all(b_) == was_, (rb_cut, rb_undone))
+d, r_, b_, name_ = rb_box(); (b_ / "one").unlink(); was_ = rb_all(b_)            # cut off: the lists are still the old version's
+rb_1 = rbm.back(r_, b_, name_); rb_mid = sorted(x.name for x in b_.iterdir())
+rb_2 = rbm.back(r_, b_, re.search(r"saved as ([\d-]+)", " ".join(rb_1[1])).group(1)); rb_back = rb_all(b_) == was_
+rb_3 = rbm.back(r_, b_, name_)
+check("rollback (#165): after an upgrade that was cut off, going back, undoing it and going back again are all exact",
+      (rb_1[0], rb_2[0], rb_3[0]) == (0, 0, 0) and rb_mid == ["browsers.json", "one", "two"] and rb_back and sorted(x.name for x in b_.iterdir()) == rb_mid
+      and (b_ / "one").read_text() == "old one\n", (rb_1, rb_mid, rb_2, rb_3))
+(rbr / "versions" / "my-own-notes").mkdir()
+rb_kept = [rbm.save(rbr, rbb) for _ in range(rbm.KEEP + 1)]
+check("rollback (#165): the last five backups are kept, the names of the ones removed are given, and nothing else in the folder goes",
+      len(rbm.backups(rbr, rbb)) == rbm.KEEP and any(g for _, g in rb_kept) and (rbr / "versions" / "my-own-notes").is_dir(), rb_kept)
 lh = tmp / "legacy-home"; (lh / "bin").mkdir(parents=True)
 for f in ("browser-owner", "receipts"):
     (lh / "bin" / f).write_bytes((HERE / f).read_bytes())
@@ -4755,6 +4851,140 @@ finally:
 _s2_ = bo.load(_rb)
 check("R02 heal: a person's stop made while heal checks the theme is kept (its write is under the lock, on a fresh read)",
       _s2_.get("offByHuman") is True and _s2_.get("lastStop") == {"by": "human"} and _s2_.get("themePending") is True, (_s2_, _hr))
+
+# ── tab health (#153): what each tab says when asked, two rounds before "doesn't answer", and where it shows ──
+th = bo.rainbow_tabhealth
+NOPROC = {"crash": "typed", "discarded": "reload", "held": None}      # a tab with no process → its page's transition in the history
+class TabCdp:                                        # tabs by what they do; events and answers come as Chrome sends them
+    def __init__(self, tabs, url="https://portal.example/a?private=1"):
+        self.tabs, self.url, self.ids, self.sent, self.box, self.sk = tabs, url, 0, [], [], self
+    def settimeout(self, s): pass
+    def call(self, m, p=None, session=None):
+        self.sent.append(m)
+        if m == "Target.getTargets":
+            return {"targetInfos": [{"targetId": t_, "type": "page", "url": self.url} for t_ in self.tabs]
+                    + [{"targetId": "w", "type": "service_worker", "url": self.url}, {"targetId": "d", "type": "page", "url": "devtools://devtools/x"}]}
+        if self.tabs[p["targetId"]] == "gone": raise OSError("cdp Target.attachToTarget: No target with given id found")
+        return {"sessionId": "S" + p["targetId"]}
+    def _send(self, m):
+        self.sent.append(m["method"]); sid, does = m["sessionId"], self.tabs[m["sessionId"][1:]]
+        if m["method"] == "Inspector.enable":
+            self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
+            if does in NOPROC: self.box.append({"method": "Inspector.targetCrashed", "sessionId": sid, "params": {}})
+        elif m["method"] == "Page.getNavigationHistory":
+            self.box.append({"id": m["id"], "sessionId": sid, **({"error": {"message": "held"}} if NOPROC[does] is None else
+                             {"result": {"currentIndex": 1, "entries": [{"transitionType": "reload" if NOPROC[does] == "typed" else "typed"}, {"transitionType": NOPROC[does]}]}})})
+        elif does in ("ok", "slow"): self.box.append({"id": m["id"], "sessionId": sid, "result": {}})
+        elif does == "leaving": self.box.append({"method": "Page.frameStartedNavigating", "sessionId": sid, "params": {}})
+    def _recv_msg(self):
+        if self.box: return self.box.pop(0)
+        raise socket.timeout("timed out")
+tc = TabCdp({"1": "ok", "2": "busy", "3": "crash", "4": "leaving", "5": "gone"}); th_r = th.ask(tc, 0.2)
+check("tab health: a crash is what Chrome says, no answer is only 'silent', a tab on its way elsewhere is loading; one that closed meanwhile, workers and devtools aren't asked",
+      {x["id"]: x["state"] for x in th_r} == {"1": "ok", "2": "silent", "3": "crashed", "4": "loading"} and {x["site"] for x in th_r} == {"portal.example"}, th_r)
+check("tab health: every command but the history is one a held agent's browser allows, and none is the agent working",
+      all((bo.rainbow_hold.allowed_while_held(m) or m == "Page.getNavigationHistory") and not bo.rainbow_presence.counts_as_activity(m) for m in tc.sent), tc.sent)
+class DeadCdp(TabCdp):
+    def call(self, m, p=None, session=None):
+        if m != "Target.getTargets": raise OSError("cdp: closed")
+        return super().call(m, p, session)
+try: th.ask(DeadCdp({"1": "ok"}), 0.1); th_dead = "no error"
+except OSError: th_dead = "raised"
+check("tab health: a lost connection is no answer about the tabs", th_dead == "raised")
+th_s = [{"id": "2", "site": "portal.example", "state": "silent"}, {"id": "1", "site": "portal.example", "state": "ok"}]
+th_c = [{"id": "3", "site": "portal.example", "state": "crashed"}]
+TH = Path(tempfile.mkdtemp(prefix="tab-health-")); T0 = 1_800_000_000.0
+def th_play(*rounds, roots=(7,), at=None):           # (seconds, what was seen[, roots]) … → what is shown after the last
+    rec = {}
+    for r_ in rounds: rec = th.note(rec, r_[1], list(r_[2] if len(r_) > 2 else (7,)), T0 + r_[0])
+    th.save_state(th.path(TH, "alpha"), rec)
+    return th.read(TH, "alpha", list(roots), now=T0 + (rounds[-1][0] if at is None else at))
+th_n = [th_play((0, th_s)), th_play((0, th_s), (300, th_s)), th_play((0, th_s), (20, th_s)), th_play((0, th_s), (300, th_s[1:]), (600, th_s)),
+        th_play((0, th_s), (4000, th_s)), th_play((0, th_s, (6,)), (300, th_s)), th_play((0, th_c)), th_play((0, th_s), (300, [dict(th_s[0], id="9")])),
+        th_play((0, th_s), (30, th_s), (59, th_s), (70, th_s))]
+check("tab health: not answering only after a miss in two rounds in a row, of the same tab in the same browser; not twice within a minute, not across a sleep. A crash counts at once",
+      [x["notAnswering"] for x in th_n] == [0, 1, 0, 0, 0, 0, 1, 0, 1] and th_n[1]["pages"] == 2 and th_n[6]["crashed"] == 1 and "tabs" not in th_n[1], th_n)
+def th_life(*rounds):                                # what one tab does, round by round → is it shown as crashed after each
+    rec, out = {}, []
+    for n_, (id_, does) in enumerate(rounds):
+        rec = th.note(rec, th.ask(TabCdp({id_: does}), 0.05), [7], T0 + 300 * n_); out.append([x["state"] for x in rec["tabs"]] == ["crashed"])
+    return out
+th_l = {"discarded, a new id": th_life(("a", "ok"), ("b", "discarded"), ("b", "discarded")), "then shown, then crashed": th_life(("b", "discarded"), ("b", "ok"), ("b", "discarded"), ("b", "discarded")),
+        "seen busy, then crashed": th_life(("a", "busy"), ("a", "discarded")), "crashed before the first look": th_life(("a", "crash"), ("a", "held")), "first seen in a hold": th_life(("a", "held"), ("a", "held"))}
+check("tab health: a tab Chrome discarded or hasn't loaded has no process either and isn't a crash; the same tab seen alive before, or a page that wasn't restored, is",
+      th_l == {"discarded, a new id": [False] * 3, "then shown, then crashed": [False, False, True, True], "seen busy, then crashed": [False, True],
+               "crashed before the first look": [True, True], "first seen in a hold": [False, False]}, th_l)
+th_t = []; th_rec = {}
+for at_, bad_ in ((0, "A"), (59, "AB"), (60, "AB"), (118, "AB"), (119, "AB"), (180, "A"), (240, "AB")):
+    th_rec = th.note(th_rec, [{"id": k_, "site": "", "state": "silent" if k_ in bad_ else "ok"} for k_ in "AB"], [7], T0 + at_)
+    th_t.append({x["id"]: x["misses"] for x in th_rec["tabs"]})
+check("tab health: every tab has its own clock — another tab's earlier miss doesn't shorten the minute, and an answer starts over",
+      [x.get("B") for x in th_t] == [None, 1, 1, 1, 2, None, 1] and th_t[2]["A"] == 2, th_t)
+th_urls = ["file:///private/secret-name.txt", "data:text/html,secret-name", "https://[secret-name", "about:secret-name", "https:secret-name", "https://se%20cret-name/x", "blob:https://x.example/secret-name", "secret-name", ""]
+check("tab health: only the host of a web address is kept; a file, data or broken address leaves nothing",
+      [th.site(u_) for u_ in th_urls] == [""] * len(th_urls) and th.site("https://user:pw@Portal.example:8443/secret-name?q=1#x") == "portal.example"
+      and [x["site"] for u_ in th_urls for x in th.ask(TabCdp({"1": "crash"}, u_), 0.1)] == [""] * len(th_urls), [th.site(u_) for u_ in th_urls])
+th_old = {"at": T0, "roots": [7], "pages": 1, "tabs": [{"id": "1", "site": "file:///private/secret-name", "state": "silent", "since": T0, "misses": 2}]}
+th.save_state(th.path(TH, "alpha"), th_old)          # as an earlier candidate build wrote it: no format, no missAt, an address
+th_leg = [th.read(TH, "alpha", [7], sites=True, now=T0 + 90), th.due(TH, "alpha", now=T0 + 90), th.check(TabCdp({"1": "busy"}), TH, "alpha", [7], now=T0 + 90)["tabs"][0]["misses"]]
+check("tab health: a record in another format is as good as none — nothing of it is shown, a round is due, and the round replaces it",
+      th_leg == [None, True, 1] and "secret-name" not in th.path(TH, "alpha").read_text() and not th.due(TH, "alpha", now=T0 + 90), th_leg)
+check("tab health: a round of another browser process, or an old one, shows nothing",
+      th_play((0, th_c), roots=(8,)) is None and th_play((0, th_c), at=th.STALE_S + 1) is None and th.read(TH, "bravo", [7]) is None)
+_ = th_play((0, th_c))
+th_v = th.read(TH, "alpha", [7], sites=True, now=T0)
+check("tab health: `status AGENT` names the site, never the address or title", [set(x) for x in th_v["tabs"]] == [{"site", "state", "since"}] and th_v["tabs"][0]["site"] == "portal.example", th_v)
+th_keep = {k_: getattr(bo, k_) for k_ in ("processes", "healthy", "cdp_for", "SHARED", "log")}; th_logs = []
+class CmCdp(TabCdp):
+    def __enter__(self): return self
+    def __exit__(self, *x): pass
+th_row = dict(ALPHA_A); th_root = (70, 1, f"{CH} --remote-debugging-port={ALPHA_A['port']} --user-data-dir={ALPHA_A['profile']}")
+try:
+    bo.SHARED, bo.processes, bo.healthy, bo.log = TH / "home", (lambda: [th_root]), (lambda a_, timeout=2.0: True), (lambda a_, m_: th_logs.append(m_))
+    bo.cdp_for = lambda a_, timeout=5.0: CmCdp({"1": "ok", "3": "crash"})
+    th_one = bo.check_tabs(th_row); th_managed = bo.check_tabs(dict(th_row, managedBy="other"))
+    bo.cdp_for = lambda a_, timeout=5.0: (_ for _ in ()).throw(OSError("refused"))
+    bo.check_due_tabs({"alpha": th_row}); th_fresh = list(th_logs)      # a round was just made: not due, so nothing was asked
+    bo.check_due_tabs({"bravo": dict(th_row, name="bravo")})            # due, and the look fails: logged, not raised
+    bo.processes = lambda: []; th_down = bo.check_tabs(th_row)
+finally:
+    for k_, v_ in th_keep.items(): setattr(bo, k_, v_)
+check("tab health: one round through browser-owner; not for a browser that is down or managed by another tool; the scheduled jobs look only where nobody did lately",
+      th_one["notAnswering"] == 1 and th_one["crashed"] == 1 and th_managed is None and th_down is None and th_fresh == [] and th_logs == ["tab check: OSError"], (th_one, th_logs))
+th_keep = {k_: getattr(bo, k_) for k_ in ("processes", "healthy", "cdp_for", "SHARED", "registry")}; th_env = os.environ.pop("RAINBOW_AGENT", None); th_who = {}
+def th_cli(*argv):
+    out_ = io.StringIO()
+    with contextlib.redirect_stdout(out_): code_ = bo.main(list(argv))
+    return code_, out_.getvalue()
+try:
+    bo.SHARED, bo.processes, bo.healthy = TH / "home2", (lambda: [th_root]), (lambda a_, timeout=2.0: True)
+    bo.registry = lambda *x: {"alpha": th_row}
+    bo.cdp_for = lambda a_, timeout=5.0: CmCdp({"1": "ok", "3": "crash"}, "https://own-site.example/private")
+    th_who["human check"] = th_cli("tab-check", "alpha")
+    for w_ in ("", "alpha", "bravo"):
+        os.environ["RAINBOW_AGENT"] = w_
+        th_who[w_] = [th_cli(c_, *x_) for c_, x_ in (("status", ["alpha"]), ("list", []), ("tab-check", ["alpha"]))]
+finally:
+    for k_, v_ in th_keep.items(): setattr(bo, k_, v_)
+    os.environ.pop("RAINBOW_AGENT", None)
+    if th_env is not None: os.environ["RAINBOW_AGENT"] = th_env
+th_sees = {w_: ["own-site" in o_ for _, o_ in v_] for w_, v_ in th_who.items() if w_ != "human check"}
+check("tab health: the human and the agent itself see the site in `status` and `tab-check`; a peer sees counts only and may not check; `list` never has it",
+      th_sees == {"": [True, False, True], "alpha": [True, False, True], "bravo": [False, False, False]} and th_who["bravo"][2][0] == 2
+      and all('"notAnswering": 1' in v_[0][1] for w_, v_ in th_who.items() if w_ != "human check"), (th_sees, th_who))
+check("tab health: the saved record has the host, never the address", "own-site.example" in th.path(TH / "home2", "alpha").read_text() and "private" not in th.path(TH / "home2", "alpha").read_text())
+th_b = cbm.Broker({"name": "alpha", "port": 1}, TH); th_calls = []
+def th_look():
+    th_calls.append(1)
+    if len(th_calls) == 1: raise OSError("not yet")
+    if len(th_calls) == 3: th_b.done.set()
+th_b.watch_tabs(th_look, 0.01)
+check("tab health (broker): it looks again and again, a failed look included, until Chrome is gone", th_b.done.wait(5) and len(th_calls) == 3, th_calls)
+th_dr = load("rainbowomma-doctor.py"); th_dr._json = lambda tool, *x: {"agents": [
+    {"agent": "alpha", "status": "up", "tabHealth": {"pages": 2, "notAnswering": 2, "crashed": 1}}, {"agent": "bravo", "status": "up", "tabHealth": None}]} if x == ("list",) and tool == "browser-owner" else {}
+th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answer" in x["what"]]
+check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
+      len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":

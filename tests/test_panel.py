@@ -229,6 +229,16 @@ qbody = req("GET", "/api/queue")[1]
 check("queue: observed activity never turns a failed delivery into success",
       qbody["deliveries"] == [dict(agent="alpha", delivery="failed", released=now_q - 80, observed=now_q - 5)]
       and secret_q not in json.dumps(qbody) and json.loads(qh.read_text()) == data_q)
+with qr.open("a") as stream:
+    for action, status, by in (("hold", "intervened", "click"), ("resume", "released", "timeout"), ("ping", "sent", "click")):
+        print(json.dumps(dict(tool="cdp-broker", at="2026-01-03T10:20:00+0000", agent="alpha",
+                              action=action, status=status, by=by, why=secret_q)), file=stream)
+data_q["_pings"]["alpha"]["by"] = "timeout"
+qh.write_text(json.dumps(data_q))
+qbody = req("GET", "/api/queue")[1]
+check("queue: broker click and automatic release have distinct events and no free text",
+      sorted(e["event"] for e in qbody["timeline"]) == ["failed", "intervened", "start-failed", "timeout"]
+      and qbody["deliveries"][0]["timeout"] and secret_q not in json.dumps(qbody), qbody)
 qh.write_text("broken")
 check("queue: unreadable state is not an empty queue or a raw error",
       req("GET", "/api/queue") == (500, {"error": "queue-unavailable"}))
@@ -282,6 +292,8 @@ check("menu bar: a newline or | in a label or a reason never becomes a menu item
       all(ln.count("|") <= 1 for ln in lines) and "/tmp/evil" not in "".join(ln.split("|")[1] for ln in lines if "|" in ln), txt)
 txt2 = mb.menu(ag[:1], False, [], None, {})
 check("menu bar: no one waiting → no 'waiting' section", mb.t("mb.h_waiting") not in txt2 and mb.t("mb.h_browsers") in txt2, txt2)
+txt3 = mb.menu([dict(ag[0], tabHealth={"pages": 2, "notAnswering": 2, "crashed": 1}), dict(ag[1], tabHealth={"pages": 3, "notAnswering": 0, "crashed": 0})], False, [], None, {})
+check("menu bar: a browser whose tabs don't answer says how many", txt3.count("tabs don't answer") == 1 and "Alpha — up · ⚠ 2 of 2 tabs don't answer |" in txt3, txt3)
 for lg in ("en", "he"):
     os.environ["RAINBOW_LANG"] = lg
     check(f"menu bar: the section titles exist in {lg}", all(mb.t(k) != k for k in ("mb.h_waiting", "mb.h_browsers", "mb.h_you", "mb.panel")))
