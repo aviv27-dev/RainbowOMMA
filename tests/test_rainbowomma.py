@@ -5055,7 +5055,7 @@ check("window state: maximized is asked again, by what Chrome says to maximizing
       == ["normal", "minimized", "fullscreen", None, "maximized", "minimized", None])
 def mac_broker(wins, here=True, **k):
     ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
-    cl = FakeClient(); cl.local = True; cl.root = None; return b, ch, cl
+    cl = FakeClient(); vars(cl).update(local=True, root=None); return b, ch, cl
 def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
 cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
 b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60
@@ -5076,7 +5076,7 @@ cbm.rainbow_hold.resume("alpha")
 with_wait = cbm.WINDOW_WAIT_S; cbm.WINDOW_WAIT_S = 0.2; real_wait = threading.Event().wait
 b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False]}, stuck=True); f_ = mac_front(b_, cl_, person=True); cbm.WINDOW_WAIT_S = with_wait
 check("front, pipe mode: a window that stays minimized is said, not counted as restored", f_["result"] == {"restored": 0, "minimized": 2}, f_)
-b_, ch_, cl_ = mac_broker({1: [True, True]}); cl_.local = False; b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
+b_, ch_, cl_ = mac_broker({1: [True, True]}); vars(cl_).update(local=False); b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
 check("front, pipe mode: only over the broker's own socket — over the network port it is just a word Chrome doesn't know", ch_.wins == {1: [True, True]} and ch_.got[-1]["method"] == "RainbowOMMA.front", ch_.got)
 class MacCdp:                                        # browser-owner's connection to it: through the broker, an old broker, or a port
     def __init__(self, b, cl, own=True): self.b, self.cl, self.own, self.keep_rules = b, cl, own, []
