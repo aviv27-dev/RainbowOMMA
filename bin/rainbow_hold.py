@@ -414,7 +414,7 @@ class Clicks(Watch):
 
     def __init__(self, pids, clock=time.monotonic, argv=None):
         super().__init__(pids, clock, argv or (["osascript", "-l", "JavaScript", "-e", CLICKED] if sys.platform == "darwin" else None))
-        self.real = 0.0                           # the last mouse-down in the browser, or one nobody knows where
+        self.real = self.sure = 0.0               # the last mouse-down in the browser, or one nobody knows where; the last surely in it
 
     def look(self, at, click, owner):
         """at, click: epoch. owner: the pid whose window was clicked; 0 a menu; -1 not known"""
@@ -425,6 +425,8 @@ class Clicks(Watch):
             self.seen, self.at = self.clock(), at
             if owner == -1 or owner in set(self.pids()):
                 self.real = max(self.real, click)
+            if owner in set(self.pids()):
+                self.sure = max(self.sure, click)
 
     def elsewhere(self, since):
         """for sure: no mouse-down from `since` until now was in the browser. It waits for a look made after it was asked: a click
@@ -498,10 +500,11 @@ class Folded:
         if self.id != hold_id or not 0 <= at - self.at <= FOLD_GAP_S:
             self.open = None
         self.id, self.at = hold_id, at
-        wins = look()
-        if wins is None:
+        wins, now_got = look(), self.wanted()     # a look can take seconds: what is saved now counts, and only for this very hold
+        if wins is None or time.time() - at > FOLD_GAP_S or not now_got or (now_got[0].get("id") or now_got[0].get("since")) != hold_id:
             self.id = self.open = None
             return False
+        now_set = now_got[1]
         up = {w for w, state in wins.items() if state != "minimized"}
         if not up and self.open and self.open <= set(wins):   # each that was open is still there: minimized, not closed
             self.go_on(hold_id, at, now_set.get("command"))
@@ -520,7 +523,7 @@ class Folded:
         All minimized and none gone since → they had clicked, minimized it and were done: the hold ends here, and the message to
         read the page again goes out as after any such release"""
         got = self.wanted()
-        if not got or wins is None:
+        if not got or wins is None or time.time() - at > FOLD_GAP_S:
             return
         h, now_set = got
         hold_id, up = h.get("id") or h.get("since"), {w for w, state in wins.items() if state != "minimized"}

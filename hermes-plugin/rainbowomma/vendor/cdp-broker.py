@@ -512,10 +512,11 @@ class Broker:
         with self.hold_lock:                      # one decision at a time: a second client waits for the check in flight
             h = rainbow_hold.get(name)            # (the pipe's own lock is never held across it)
             now = time.time()
-            if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
-                since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
+            since = 0.0 if h else max(self.quiet_since, rainbow_hold.resumed_at(name))     # a click before Continue never counts again
+            seen = not h and self.folded and self.folded.away and self.folded.clicks.sure > since   # its helper saw it: no wait for the next check
+            if not h and self.proc and (seen or now - self.click_checked >= CLICK_CHECK_EVERY_S):
                 try:
-                    if rainbow_hold.intervened([self.proc.pid], now - since) and not self.click_elsewhere(since):
+                    if seen or rainbow_hold.intervened([self.proc.pid], now - since) and not self.click_elsewhere(since):
                         h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
                         try:
                             import rainbow_receipts

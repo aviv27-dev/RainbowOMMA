@@ -2,7 +2,7 @@
 """RainbowOMMA tests — fake process table, fake osascript, fake Chrome; never a real browser or app.
 Run: python3 tests/test_rainbowomma.py
 """
-import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata, unittest
+import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, types, unicodedata, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "bin"
@@ -5102,6 +5102,7 @@ check("timed release: only the person keeps a hold; the setting is a whole numbe
 # ── resumeOnMinimize (#196): its person minimizes the browser they clicked in → the agent goes on ──
 os.environ["RAINBOW_HOME"] = str(tmp / "fold-home")
 class NoClicks:                                      # the helper process, counted
+    sure = 0.0
     def __init__(self): self.on = False
     def start(self): self.on = True
     def stop(self): self.on = False
@@ -5144,7 +5145,22 @@ try:
     for st_ in ("needs-permission", "stuck"): fold_keeps(st_, FoldMac(state=st_), (3,), (60, MIN))
     fold_keeps("asked meanwhile", FoldMac(), (3,), lambda m: rl.hold("alpha", "needs-permission", "may I"), (60, MIN))
     fold_keeps("a new hold just then", FoldMac(), (3,), lambda m: (rl.resume("alpha"), rl.hold("alpha", "intervened", "new", by="click")), (60, MIN))
-    check("minimize: every other change, and everything that isn't sure, keeps the agent waiting", all(keeps.values()) and len(keeps) == 16, {k_: v_ for k_, v_ in keeps.items() if not v_})
+    def during(change, secs=0.0):                    # the look takes a while; something changes meanwhile, and the window comes back minimized
+        def go(m):
+            def slow(): m.now += secs; change(m); return dict(MIN)
+            m.now += 0.5; m.f.tick(slow); m.late = list(m.out)
+        return go
+    for n_, c_ in (("turned off during the look", lambda m: m.saved.update(minimize=False, command=None)), ("another browser's row during the look", lambda m: setattr(m, "saved", None)),
+                   ("asked during the look", lambda m: rl.hold("alpha", "needs-permission", "may I")), ("keep holding during the look", lambda m: rl.keep_holding("alpha")),
+                   ("another hold during the look", lambda m: (rl.resume("alpha"), rl.hold("alpha", "intervened", "new", by="click")))): fold_keeps(n_, FoldMac(command=["/bin/old"]), (3,), during(c_))
+    fold_keeps("a look that took too long", FoldMac(), (3,), during(lambda m: None, 3.5), (60, MIN))
+    f_cmds = []
+    for new_ in (["/bin/new"], None):
+        m_ = FoldMac(command=["/bin/old"]); m_.go(3); during(lambda m: m.saved.update(command=new_), 1.0)(m_); f_cmds.append((rl.get("alpha"), m_.out))
+    check("minimize: a sender replaced or removed during the look: the one saved at the release is used, or none", f_cmds == [(None, [["/bin/new"]]), (None, [None])], f_cmds)
+    m_ = FoldMac(); h_ = rl.get("alpha"); m_.now += 4; m_.f.began(m_.now - 3.5, MIN, OPEN); f_slow = rl.get("alpha"); m_.f.began(m_.now, MIN, OPEN)
+    check("minimize: before the next command too, a look that took too long holds", f_slow and rl.get("alpha") is None, f_slow)
+    check("minimize: every other change, and everything that isn't sure, keeps the agent waiting", all(keeps.values()) and len(keeps) == 22, {k_: v_ for k_, v_ in keeps.items() if not v_})
     check("minimize: the menu bar's hint goes with the setting", "minimize" not in keeps["turned off meanwhile"] and "minimize" not in keeps["the setting is off"])
     m_ = FoldMac(wins={1: "fullscreen", 2: "normal"}); m_.go(3); f_l1 = m_.go(5, {1: "minimized", 2: "normal"}); f_l2 = m_.go(1, {1: "minimized", 2: "minimized"})
     check("minimize: with several windows, the last open one", f_l1 and f_l2 is None, (f_l1, f_l2))
@@ -5165,6 +5181,19 @@ try:
     rl.time.time = lambda: 66.5; c_got.append(cl_.elsewhere(65.0)); cl_.look(67.0, 70.0, 99); c_got.append(cl_.elsewhere(65.0)); c_now[0] += 10; c_got.append(cl_.elsewhere(65.0)); cl_.look(68.0, float("nan"), 0); c_got.append(cl_.elsewhere(65.0))
     check("minimize: a click counts as elsewhere only when it is known to be: the Dock and menus are; one in the page before a menu, an unplaced one, no look since and a silent helper aren't",
           c_got == [False, True, True, True, False, False, True, False, True, False, True, False, False], c_got)
+    # the first click in the browser after the Dock's, with the usual two seconds between checks left as they are
+    rl.time.time = rl_real_time; rl.resume("alpha"); tb = cbm.Broker(dict(brow, name="alpha"), tmp / "fold-t"); tb.proc = FakeProc(); T0 = time.time() + 1000; t_now, t_click, t_n = [T0], [0.0], []
+    tc = rl.Clicks(lambda: [tb.proc.pid]); tb.folded = types.SimpleNamespace(away=True, clicks=tc, settings=lambda: {}); t_pid = tb.proc.pid
+    def t_looked(): t_n.append(1); return t_now[0] - t_click[0], t_pid
+    def t_mouse(at, owner): t_click[0] = at; tc.look(t_now[0], at, owner)
+    with rel_swap(rl.time, "time", lambda: t_now[0]), rel_swap(rl, "CLICK", t_looked):
+        tb.quiet_since = T0 - 5; t_mouse(T0 - 0.1, 99); t_r = [bool(tb.held("Runtime.evaluate"))]
+        t_now[0] += 0.1; t_mouse(t_now[0] - 0.02, 0); t_r.append(bool(tb.held("Runtime.evaluate"))); t_checks = len(t_n)
+        t_now[0] += 0.1; t_mouse(t_now[0] - 0.05, t_pid); t_r += [bool(tb.held("Runtime.evaluate")), bool(rl.get("alpha"))]
+        rl.resume("alpha", person=True); t_now[0] += 0.1; t_r.append(bool(tb.held("Runtime.evaluate")))
+    check("minimize: the first click in the browser holds the very next command, 200 ms after one that followed the Dock; the Dock, a menu and a click before Continue don't, nor do they cost a check",
+          t_r == [False, False, True, True, False] and t_checks == 1, (t_r, t_checks))
+    rl.resume("alpha")
     # the broker's own wiring, with a Chrome that answers for its windows
     class FoldChrome(KwChrome):
         def __init__(self, wins): super().__init__([]); self.wins = wins
