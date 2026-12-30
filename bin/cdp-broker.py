@@ -415,13 +415,19 @@ class Broker:
                 pass
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
-    def watch_hold(self, minutes):
-        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock)"""
+    def watch_hold(self, row):
+        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock).
+        row(): the agent's row as saved now"""
         if not rainbow_hold:
             return
-        name, command = self.a["name"], self.a.get("onResume")
+        name = self.a["name"]
 
-        def released(_hold):
+        def settings():
+            now = row() or {}
+            same = all(now.get(k) == self.a.get(k) for k in ("name", "profile", "port", "cdp"))     # else it is about another browser
+            return {"minutes": now.get("releaseAfterMinutes"), "command": now.get("onResume")} if same else None
+
+        def released(command):
             try:
                 import rainbow_receipts
                 rainbow_receipts.write("cdp-broker", "resume", name, "timeout", "released")
@@ -429,7 +435,7 @@ class Broker:
                 pass
             if command:
                 rainbow_hold.send_later(name, command)
-        clock = rainbow_hold.Clock(name, lambda: [self.proc.pid] if self.proc else [], minutes, released, command=bool(command))
+        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else []), settings, released)
         threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
 
     def watch_tabs(self, check, every):
@@ -639,7 +645,7 @@ def chrome_argv(a):
             f"--window-name={a['label']}-CDP"]
 
 
-def run(a, shared, check=None, every=300.0, minutes=None):
+def run(a, shared, check=None, every=300.0, row=None):
     ensure_token(shared, a["name"])
     sp = socket_path(shared, a["name"])
     try:
@@ -659,8 +665,8 @@ def run(a, shared, check=None, every=300.0, minutes=None):
     b.start_chrome()
     b.load_tab_focus()
     b.keep_warm()
-    if minutes:
-        b.watch_hold(minutes)
+    if row:
+        b.watch_hold(row)
     if check:
         b.watch_tabs(check, every)
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
@@ -700,7 +706,7 @@ def main(argv=None):
         return 2
     try:
         return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S,
-                   lambda: (bo.registry().get(a["name"]) or {}).get("releaseAfterMinutes"))       # as saved now, not at the start
+                   lambda: bo.registry().get(a["name"]))       # as saved now, not at the start
     except OSError as exc:
         print(json.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}))
         return 1

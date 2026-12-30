@@ -44,6 +44,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -58,7 +59,19 @@ PING_SHOWN_S = 900              # how long the last ping is worth showing
 CLOCK_TICK_S = 10.0             # releaseAfterMinutes: how often the person's input is looked at while a click holds the agent
 RELEASE_WARN_S = 60.0           # the menu bar says so this long before
 AFTER_RELEASE_S = 30 * 60.0     # released by the clock: keepWarm goes on until the agent works again, this long at most
-INPUT = None                    # tests replace it: () -> (seconds since the last mouse or key input or None, frontmost app's pid or None)
+LOOK_EVERY_S = 0.5              # how often the last input and the app in front are looked at
+LOOK_GAP_S = 3.0                # looks further apart than this: what happened between them isn't known
+# buttons, moves and drags, a key down, modifiers, scrolling. The run loop has to turn, or the app in front stays the first one seen
+LOOK = """ObjC.import('CoreGraphics'); ObjC.import('AppKit'); ObjC.import('unistd');
+const parent = $.getppid(), out = $.NSFileHandle.fileHandleWithStandardOutput;
+while ($.getppid() === parent) {
+  const at = Date.now() / 1000;
+  const s = Math.min(...[1, 2, 3, 4, 5, 6, 7, 10, 12, 22, 25, 27].map(t => $.CGEventSourceSecondsSinceLastEventType(0, t)));
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+  const line = at + ' ' + s + ' ' + $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier + '\\n';
+  out.writeData($(line).dataUsingEncoding($.NSUTF8StringEncoding));
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(%s));
+}""" % (LOOK_EVERY_S - 0.05)
 
 
 def root():
@@ -252,16 +265,75 @@ def keep_holding(agent):
     return _mark(agent, None, keep)
 
 
-class Clock:
-    """releaseAfterMinutes, run by the agent's own cdp-broker. It counts the time it watched itself, without the Mac's sleep and
-    from nothing after a restart: a release can be late, never early. Input counts while that browser is in front; a remote
-    session that is only open, and work in other apps, don't. What can't be read starts the clock over.
-    minutes(): the setting now, or None · released(hold): what is done after a release · command: the agent has an onResume"""
+class Watch:
+    """when the person last used the agent's browser. One helper process looks twice a second at the last mouse or keyboard input and
+    the app in front — never at which key, or a window's title. An input belongs to that browser when it was in front at the look
+    before it or the look after it, so one made just before switching away, or during a short visit, counts. Work in another app
+    isn't an input there, and an open remote session is none at all. A gap between looks starts it over: nobody saw what happened"""
 
-    def __init__(self, agent, pids, minutes, released, command=False, tick=CLOCK_TICK_S, clock=time.monotonic):
-        self.agent, self.pids, self.minutes, self.released, self.command = agent, pids, minutes, released, command
-        self.tick_s, self.clock = tick, clock
-        self.id, self.quiet, self.last = None, 0.0, 0.0
+    def __init__(self, pids, clock=time.monotonic, argv=None):
+        self.pids, self.clock, self.argv = pids, clock, argv or (["osascript", "-l", "JavaScript", "-e", LOOK] if sys.platform == "darwin" else None)
+        self.mu, self.proc = threading.Lock(), None
+        self.used = self.seen = self.at = self.front = None
+
+    def look(self, at, secs, front):
+        """one look: at (epoch) the last input was secs ago, and front the app in front"""
+        with self.mu:
+            now = self.clock()
+            if not (secs >= 0 and front > 0):                     # NaN isn't either
+                self.used = self.seen = None
+                return
+            if self.seen is None or now - self.seen > LOOK_GAP_S:
+                self.used = now
+            elif {front, self.front} & set(self.pids()) and now - secs > self.seen - LOOK_EVERY_S:
+                self.used = max(self.used, now - secs)
+            self.seen, self.at, self.front = now, at, front
+
+    def over(self):
+        with self.mu:
+            self.used = self.clock() if self.seen is not None else None
+
+    def read(self):
+        """(for how long nobody used that browser, when that was last looked at) or None: not known"""
+        with self.mu:
+            now = self.clock()
+            return None if self.used is None or now - self.seen > LOOK_GAP_S else (now - self.used, self.at)
+
+    def start(self):
+        if self.argv and (self.proc is None or self.proc.poll() is not None):
+            with self.mu:
+                self.used = self.seen = None
+            self.proc = subprocess.Popen(self.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            threading.Thread(target=self._follow, args=(self.proc,), daemon=True).start()
+
+    def _follow(self, proc):
+        for line in proc.stdout:
+            if proc is not self.proc:
+                break
+            try:
+                at, secs, front = line.split()
+                self.look(float(at), float(secs), int(front))
+            except ValueError:
+                self.look(0.0, -1.0, 0)
+        proc.stdout.close()
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        with self.mu:
+            self.used = self.seen = None
+        if proc:
+            proc.terminate()
+            proc.wait()
+
+
+class Clock:
+    """releaseAfterMinutes, run by the agent's own cdp-broker. The time counts from nothing after a restart, and without the Mac's
+    sleep: a release can be late, never early.
+    settings(): {"minutes", "command"} as saved now, or None when they can't be told for this very browser: then nothing is released ·
+    released(command): what is done after a release"""
+
+    def __init__(self, agent, watch, settings, released, tick=CLOCK_TICK_S):
+        self.agent, self.watch, self.settings, self.released, self.tick_s, self.id = agent, watch, settings, released, tick, None
 
     def run(self, done):
         while not done.wait(self.tick_s):
@@ -269,34 +341,40 @@ class Clock:
                 self.tick()
             except Exception:                     # a full disk, a broken browsers.json: the hold stays, and the clock starts over
                 self.id = None
+        self.watch.stop()
 
     def tick(self):
         h = _read("holds.json").get(self.agent)
-        if not _held(h) or h["state"] != "intervened" or h.get("keep"):
+        ours = _held(h) and h["state"] == "intervened" and not h.get("keep")
+        now_set = (self.settings() or {}) if ours else {}
+        if not now_set.get("minutes"):
             self.id = None
+            self.watch.stop()
+            if ours:
+                self.warn(h, None)
             return
-        hold_id, looked, now, limit = h.get("id") or h.get("since"), time.time(), self.clock(), self.minutes()
-        secs, front = input_and_front() if limit else (None, None)
-        if secs is None or front is None:
-            self.id = None
-            self.warn(h, hold_id, None)
+        hold_id = h.get("id") or h.get("since")
+        self.watch.start()
+        if self.id != hold_id:
+            self.id = hold_id
+            self.watch.over()
+        got = self.watch.read()
+        if not got:
+            self.warn(h, None)
             return
-        self.quiet = self.quiet + min(max(0.0, now - self.last), 2 * self.tick_s) if self.id == hold_id else 0.0
-        self.id, self.last = hold_id, now
-        if front in set(self.pids()):
-            self.quiet = min(self.quiet, max(0.0, secs))
-        left = limit * 60 - self.quiet
-        if left <= 0:
-            self.id = None
-            got = release(self.agent, hold_id, looked, command=self.command)
-            if got:
-                self.released(got)
+        left = now_set["minutes"] * 60 - got[0]
+        if left > 0:
+            self.warn(h, got[1] + left if left <= RELEASE_WARN_S else None)
             return
-        self.warn(h, hold_id, looked + left if left <= RELEASE_WARN_S else None)
+        self.id, command = None, now_set.get("command")
+        if release(self.agent, hold_id, got[1], command=bool(command)):
+            self.watch.stop()
+            self.released(command)
 
-    def warn(self, h, hold_id, at):
+    def warn(self, h, at):
         if bool(h.get("releaseAt")) != bool(at):
-            _mark(self.agent, hold_id, lambda x: x.update(releaseAt=at) if at and not x.get("keep") else x.pop("releaseAt", None))
+            _mark(self.agent, h.get("id") or h.get("since"),
+                  lambda x: x.update(releaseAt=at) if at and not x.get("keep") else x.pop("releaseAt", None))
 
 
 # ── the ping: telling the agent its person pressed Continue ──
@@ -512,24 +590,6 @@ def click_and_front():
     try:
         out = subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, text=True, timeout=5).stdout.split()
         return float(out[0]), int(out[1])
-    except Exception:
-        return None, None
-
-
-def input_and_front():
-    """(seconds since the last mouse or keyboard input, moving and scrolling too — never CDP's —, the frontmost app's pid); (None,
-    None) when it can't be read"""
-    if INPUT:
-        return INPUT()
-    if sys.platform != "darwin":
-        return None, None
-    js = ("ObjC.import('CoreGraphics'); ObjC.import('AppKit');"         # buttons, moves and drags, key down, modifiers, scroll
-          "const s = Math.min(...[1, 2, 3, 4, 5, 6, 7, 10, 12, 22, 25, 27].map(t => $.CGEventSourceSecondsSinceLastEventType(0, t)));"
-          "s + ' ' + $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier")
-    try:
-        out = subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, text=True, timeout=5).stdout.split()
-        secs, front = float(out[0]), int(out[1])
-        return (secs, front) if secs >= 0 else (None, None)               # NaN isn't either
     except Exception:
         return None, None
 

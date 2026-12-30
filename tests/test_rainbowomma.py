@@ -4974,21 +4974,24 @@ check("doctor status: a browser whose tabs don't answer needs attention, and wha
 # ── releaseAfterMinutes (#194): a click hold its person forgot ends by itself — late if anything, never early ──
 rh_home = os.environ["RAINBOW_HOME"]; os.environ["RAINBOW_HOME"] = str(tmp / "release-home")
 rl = cbm.rainbow_hold; REL_ME = os.getpid(); rl_real_time = rl.time.time
-class RelMac:                                        # a Mac: its clock, who is in front, the last input, the setting
-    def __init__(self, agent, minutes=10, command=False):
-        self.now, self.awake, self.front, self.input_at, self.minutes, self.readable, self.out = 1_800_000_000.0, 50.0, 1, 0.0, minutes, True, []
+class RelMac:                                        # a Mac: its clock, who is in front, the last input, the saved row
+    def __init__(self, agent, minutes=10, command=None):
+        self.now, self.awake, self.front, self.input_at, self.readable, self.out = 1_800_000_000.0, 50.0, 1, 0.0, True, []
+        self.saved = {"minutes": minutes, "command": command}
         rl.time.time = lambda: self.now
-        rl.INPUT = lambda: (self.now - self.input_at, self.front) if self.readable else (None, None)
         rl.CLICK = lambda: (self.now - self.input_at, self.front)
-        self.agent = agent; self.new_clock(command)
-    def new_clock(self, command=False):
-        self.c = rl.Clock(self.agent, lambda: [4242], lambda: self.minutes, self.out.append, command=command, clock=lambda: self.awake)
-    def go(self, seconds, typing=False, front=None):
+        self.agent = agent; self.new_clock()
+    def new_clock(self):
+        self.watch = rl.Watch(lambda: [4242], clock=lambda: self.awake, argv=[]); self.watch.argv = None; self.look()
+        self.c = rl.Clock(self.agent, self.watch, lambda: self.saved, self.out.append); self.next = self.awake + 10
+    def look(self): self.watch.look(self.now, self.now - self.input_at if self.readable else float("nan"), self.front)
+    def go(self, seconds, typing=False, front=None, step=2):
         if front is not None: self.front = front
-        for _ in range(int(seconds // 10)):
-            self.now += 10; self.awake += 10
-            if typing: self.input_at = self.now - 1
-            self.c.tick()
+        for _ in range(int(seconds / step)):
+            self.now += step; self.awake += step
+            if typing: self.input_at = self.now - step / 4
+            self.look()
+            if self.awake >= self.next: self.next += 10; self.c.tick()
         return rl.get(self.agent)
 @contextlib.contextmanager
 def rel_swap(obj, name, new):
@@ -4999,7 +5002,7 @@ def rel(agent, state="intervened", **kw):
     m_ = RelMac(agent, **kw); m_.front, m_.input_at = 4242, m_.now; rl.hold(agent, state, "clicked", by="click"); return m_
 try:
     m_ = rel("alpha"); rl.saw_session("alpha", "conv-1", "hermes", REL_ME, browser=True); rl.hold("alpha", "intervened", "clicked", by="click")
-    r1 = m_.go(530), m_.go(30), m_.go(30); r2 = m_.go(30); rp = rl.ping("alpha"); rt_ = rl.claim("alpha", "hermes", REL_ME)
+    r1 = m_.go(530), m_.go(40), m_.go(30); r2 = m_.go(20); rp = rl.ping("alpha"); rt_ = rl.claim("alpha", "hermes", REL_ME)
     check("timed release: a click hold with no input ends after the set time, once; the menu bar's minute comes first",
           "releaseAt" not in r1[0] and r1[1].get("releaseAt") and r1[2] and r2 is None and len(m_.out) == 1, (r1, r2, m_.out))
     check("timed release: the agent is told once that time passed and nobody approved anything, never that its person pressed Continue",
@@ -5010,25 +5013,35 @@ try:
     m_ = rel("bravo"); far = m_.go(300, typing=True, front=7), m_.go(310, typing=True)
     check("timed release: input in another app — a remote session's too — doesn't extend it", far[0] and far[1] is None, far)
     m_ = rel("bravo"); typed = m_.go(3000, typing=True); m_.go(580); back = m_.go(10, typing=True); soon = m_.go(590); gone = m_.go(30)
+    def step_out(mac, *steps):                       # (seconds, front, an input at the end of the step) … at half-second looks, then only the other app
+        for secs_, front_, input_ in steps:
+            mac.go(secs_, front=front_, step=0.5)
+            if input_: mac.input_at = mac.now + 0.1
+        held_ = mac.go(560, typing=True, front=7); return held_, mac.go(70, typing=True, front=7)
+    left_ = step_out(rel("bravo"), (590, 4242, False), (8.5, 4242, True)); visit_ = step_out(rel("bravo"), (591, 7, False), (1, 4242, True), (0.5, 7, False)); came_ = step_out(rel("bravo"), (595, 7, True), (0.5, 4242, False))
+    check("timed release: typing and leaving at once, a visit between two ticks, and a click that brings the browser to the front start the term again; work elsewhere after it doesn't",
+          all(a_ and b_ is None for a_, b_ in (left_, visit_, came_)), (left_, visit_, came_))
     check("timed release: typing in that browser, without a click, keeps it, also in the last minute; then a whole term again",
           typed and "releaseAt" not in typed and back and "releaseAt" not in back and soon and gone is None, (typed, back, soon, gone))
     never = {}
-    for st_ in ("needs-permission", "stuck"): never[st_] = rel("charlie", st_).go(90000); rl.resume("charlie")
-    never["off"] = rel("charlie", minutes=None).go(90000); rl.resume("charlie")
-    m_ = rel("charlie"); m_.readable = False; never["input can't be read"] = m_.go(90000); rl.resume("charlie")
+    for st_ in ("needs-permission", "stuck"): never[st_] = rel("charlie", st_).go(9000); rl.resume("charlie")
+    never["off"] = rel("charlie", minutes=None).go(9000); rl.resume("charlie")
+    m_ = rel("charlie"); m_.readable = False; never["input can't be read"] = m_.go(9000); rl.resume("charlie")
     m_ = rel("charlie"); m_.go(590); rl.hold("charlie", "stuck", "asked meanwhile"); never["asked meanwhile"] = m_.go(3000); rl.resume("charlie")
     check("timed release: needs-permission, stuck, no setting and unreadable input always wait for Continue", all(v_ and "releaseAt" not in v_ for v_ in never.values()), never)
     m_ = rel("charlie"); m_.go(560); kept = rl.keep_holding("charlie"); rl.hold("charlie", "intervened", "again", by="click"); k_long = m_.go(9000)
     rl.resume("charlie"); k_none = rl.keep_holding("charlie"); rl.hold("charlie", "intervened", "new", by="click"); k_new = rl.get("charlie"); rl.resume("charlie")
     check("timed release: 'keep holding' stays until Continue, and ends with that hold", kept and k_long.get("keep") and "releaseAt" not in k_long and not k_none and "keep" not in k_new, (kept, k_long, k_new))
-    m_ = rel("charlie"); m_.go(590); m_.new_clock(); again_ = m_.go(590); m_.now += 8 * 3600; slept = m_.go(10); m_.go(30)
+    m_ = rel("charlie"); m_.go(590); m_.new_clock(); again_ = m_.go(590); m_.now += 8 * 3600; slept = m_.go(6); m_.go(30)
     check("timed release: a restart of the broker starts the clock over, and the Mac's sleep doesn't count", again_ and slept and rl.get("charlie") is None, (again_, slept))
     m_ = rel("charlie"); m_.go(590); hid = rl.current("charlie")["id"]
     rl.resume("charlie"); rl.hold("charlie", "intervened", "a new click", by="click"); stale = rl.release("charlie", hid, m_.now); st_get = rl.get("charlie")
     check("timed release: a clock that ran for an earlier hold doesn't end the new one", stale is None and st_get["why"] == "a new click", (stale, st_get))
     rl.resume("charlie"); ma = rel("charlie"); rl.hold("delta", "intervened", "d", by="click")
-    other = rl.Clock("delta", lambda: [5555], lambda: 10, lambda h_: None, clock=lambda: ma.awake)
-    for _ in range(63): ma.go(10, typing=True); other.tick()
+    ow_ = rl.Watch(lambda: [5555], clock=lambda: ma.awake); ow_.argv = None; other = rl.Clock("delta", ow_, lambda: {"minutes": 10}, lambda c_: None)
+    for n_ in range(320):
+        ma.go(2, typing=True); ow_.look(ma.now, ma.now - ma.input_at, ma.front)
+        if n_ % 5 == 0: other.tick()
     check("timed release: two held agents, each with its own clock", rl.get("charlie") and rl.get("delta") is None)
     rl.resume("charlie")
     # keepWarm after it: until the agent's first browser command, half an hour at most; after Continue, not at all
@@ -5039,13 +5052,26 @@ try:
           w_after["id"] == was_id and w_late and w_end is None and w_two and w_works is None and w_cont is None, (w_after, w_late, w_end, w_two, w_works, w_cont))
     m_ = rel("alpha"); m_.go(620); rkc = KwChrome(kw_t); rkb, rkk, _ = kw_setup(rkc); rkk.tick(m_.now); rl.went_on("alpha"); rkk.tick(m_.now + 3000)
     check("timed release: one keepWarm request in the pause, none once the agent works", len(rkc.ran()) == 1, rkc.got)
-    m_ = rel("alpha"); sent_ = []; rec_ = []; rb_ = cbm.Broker(dict(brow, onResume=["/bin/true"]), tmp / "rel-b"); rb_.proc = FakeProc()
-    with rel_swap(rl, "send_later", lambda a_, c_: sent_.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: rec_.append(a_)), rel_swap(rl.Clock, "run", lambda s_, done: rec_.append(s_)):
-        rb_.watch_hold(lambda: 10); [threading.Event().wait(0.05) for _ in range(40) if not rec_]; clk_ = rec_.pop(); clk_.clock = lambda: m_.awake; clk_.pids = lambda: [4242]; m_.c = clk_; m_.go(620)
-    check("timed release: the receipt says timeout, and onResume gets the message", rec_ == [("cdp-broker", "resume", "alpha", "timeout", "released")] and sent_ == [("alpha", ["/bin/true"])]
-          and rl.get("alpha") is None, (rec_, sent_))
+    def rel_run(change):                             # the broker's own wiring; the saved row changes while the agent is held
+        m_ = rel("alpha"); sent_, rec_, got_ = [], [], []; row_ = {"now": dict(brow, name="alpha", releaseAfterMinutes=10, onResume=["/bin/old"])}
+        b_ = cbm.Broker(dict(row_["now"]), tmp / "rel-b"); b_.proc = FakeProc()
+        with rel_swap(rl, "send_later", lambda a_, c_: sent_.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: rec_.append(a_)), rel_swap(rl.Clock, "run", lambda s_, done: got_.append(s_)):
+            b_.watch_hold(lambda: row_["now"]); [threading.Event().wait(0.05) for _ in range(40) if not got_]
+            got_[0].watch, m_.c = m_.watch, got_[0]; m_.go(300); row_["now"] = change(dict(row_["now"])); m_.go(320)
+        held_ = rl.get("alpha"); ping_ = (rl._read("holds.json").get("_pings") or {}).get("alpha") or {}; rl.resume("alpha")
+        return held_, sent_, rec_, ping_.get("how")
+    r_same = rel_run(lambda r_: r_); r_new = rel_run(lambda r_: dict(r_, onResume=["/bin/new"])); r_gone = rel_run(lambda r_: dict(r_, onResume=None))
+    check("timed release: the receipt says timeout, and the onResume saved now gets the message — a replaced or removed one doesn't",
+          r_same == (None, [("alpha", ["/bin/old"])], [("cdp-broker", "resume", "alpha", "timeout", "released")], "command") and r_new[1] == [("alpha", ["/bin/new"])]
+          and r_gone[0] is None and r_gone[1] == [] and r_gone[3] == "hermes", (r_same, r_new, r_gone))
+    r_other = [rel_run(c_) for c_ in (lambda r_: dict(r_, profile="/another"), lambda r_: dict(r_, port=9299), lambda r_: None, lambda r_: dict(r_, releaseAfterMinutes=None))]
+    check("timed release: a row that is gone, turned off, or about another browser by now releases nothing and sends nothing", all(x_[0] and not x_[1] and not x_[2] for x_ in r_other), r_other)
+    rl.time.time = rl_real_time                      # the helper process itself, with a stand-in for osascript
+    hw_ = rl.Watch(lambda: [4242], argv=[sys.executable, "-u", "-c", "import time\nprint(1.5, 0.2, 4242); print('oops')\nfor n in range(600): print(2.5, 0.2, 4242); time.sleep(0.05)"])
+    hw_.start(); hp_ = hw_.proc; hw_.start(); h_same = hw_.proc is hp_; [threading.Event().wait(0.05) for _ in range(100) if not hw_.read()]; h_read = hw_.read(); hw_.stop()
+    check("timed release: one helper process reads the input; it ends when nothing is to be watched", h_same and h_read and h_read[1] == 2.5 and hp_.poll() is not None and hw_.read() is None, (h_read, hp_.poll()))
 finally:
-    rl.time.time = rl_real_time; rl.INPUT = rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home
+    rl.time.time = rl_real_time; rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home
 rm1 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "releaseAt": 1.0}})
 rm2 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "keep": True}})
 rm3 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {}, {"alpha": {"status": "sent", "by": "timeout"}})
