@@ -5186,7 +5186,7 @@ try:
     PID_ = fb.proc.pid; mouse[1] = PID_; rl.CLICK = lambda: (time.time() - mouse[0], PID_)
     helper = "import json, sys, time\nwhile 1:\n try: c, o = json.load(open(sys.argv[1])); print(time.time(), c, o, flush=True)\n except ValueError: pass\n time.sleep(0.02)"
     mfile = tmp / "mouse.json"
-    def f_click(pid, ago=0.0): mouse[:] = [time.time() - ago, pid]; t_ = tmp / "mouse.tmp"; t_.write_text(json.dumps(mouse)); os.replace(t_, mfile)
+    def f_click(pid, ago=0.0): threading.Event().wait(0.05); mouse[:] = [time.time() - ago, pid]; t_ = tmp / "mouse.tmp"; t_.write_text(json.dumps(mouse)); os.replace(t_, mfile)
     def f_until(ok): return next((v_ for _ in range(500) if (v_ := ok()) or threading.Event().wait(0.02)), None)
     def f_cmd(): fb.click_checked = 0.0; return bool(fb.held("Runtime.evaluate"))
     def f_min(): f_until(lambda: fb.folded.open and rl.get("alpha")); fc.wins = {1: "minimized"}; return bool(f_until(lambda: not rl.get("alpha") and fb.folded.away))
@@ -5209,7 +5209,7 @@ try:
         def cmd(): b_.click_checked = 0.0; return bool(b_.held("Runtime.evaluate"))
         rl.saw_session("alpha", "conv-1", "hook", REL_ME, browser=True); real_pid = b_.proc.pid; rl.CLICK = lambda: (time.time() - mouse[0], real_pid)
         fc.wins = first; b_.watch_hold(lambda: b_.a); f_until(lambda: b_.folded); quiet = cmd() if first else None
-        mouse[0] = time.time(); fc.wins = then
+        threading.Event().wait(0.3); mouse[0] = time.time(); fc.wins = then       # a click counts as new when it is later than a check takes
         if state: rl.hold("alpha", state, "asked")
         f_early[name] = (quiet, cmd(), cmd(), len(f_sent), [x_[3:] for x_ in f_rec]); return b_
     with rel_swap(rl, "FOLD_EVERY_S", 0.02), rel_swap(rl, "send_later", lambda a_, c_: f_sent.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: f_rec.append(a_)), rel_swap(rl, "Clicks", lambda pids: NoClicks()):
