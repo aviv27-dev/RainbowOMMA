@@ -5201,6 +5201,30 @@ try:
     check("minimize: the whole round — held by a click, released, not held by the Dock, held by a click right after it, released, not held by a menu, held; after Continue the usual rule",
           r_ == [True, True, False, False, False, True, True, False, False, True, True], r_)
     check("minimize: one receipt and one message for each release; the helper ends when it isn't needed", f_sent == [("alpha", ["/bin/new"])] * 2 and f_rec.count(("cdp-broker", "resume", "alpha", "minimized", "released")) == 2 and f_off, (f_sent, f_rec, f_off))
+    # clicked and minimized before the agent's next command: that command goes through, and the agent is told
+    f_early = {}
+    def f_before(name, first, then, state=None, on=True):
+        rl.resume("alpha"); f_sent.clear(); f_rec.clear(); mouse[0] = 0.0
+        b_ = cbm.Broker(dict(brow, name="alpha", resumeOnMinimize=on, releaseAfterMinutes=None, onResume=["/bin/new"]), tmp / "fold-e"); fc.b = b_; b_.to_browser = fc; b_.proc = FakeProc()
+        def cmd(): b_.click_checked = 0.0; return bool(b_.held("Runtime.evaluate"))
+        rl.saw_session("alpha", "conv-1", "hook", REL_ME, browser=True); real_pid = b_.proc.pid; rl.CLICK = lambda: (time.time() - mouse[0], real_pid)
+        fc.wins = first; b_.watch_hold(lambda: b_.a); f_until(lambda: b_.folded); quiet = cmd() if first else None
+        mouse[0] = time.time(); fc.wins = then
+        if state: rl.hold("alpha", state, "asked")
+        f_early[name] = (quiet, cmd(), cmd(), len(f_sent), [x_[3:] for x_ in f_rec]); return b_
+    with rel_swap(rl, "FOLD_EVERY_S", 0.02), rel_swap(rl, "send_later", lambda a_, c_: f_sent.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: f_rec.append(a_)), rel_swap(rl, "Clicks", lambda pids: NoClicks()):
+        for args_ in (("minimized", OPEN, MIN), ("looked at, clicked and minimized again", MIN, MIN), ("a second window open", {1: "normal", 2: "normal"}, {1: "minimized", 2: "normal"}), ("closed, another minimized", {1: "normal", 2: "minimized"}, {2: "minimized"}),
+                      ("closed", OPEN, {}), ("unknown", OPEN, {1: None}), ("never looked before", None, MIN), ("asked", OPEN, MIN, "needs-permission"), ("stuck", OPEN, MIN, "stuck"), ("off", OPEN, MIN, None, False)): f_before(*args_).done.set(); threading.Event().wait(0.06)
+        ask_ = cbm.Broker.windows_now
+        def asks(self): rl.get("alpha") and rl.hold("alpha", "needs-permission", "may I"); return ask_(self)
+        with rel_swap(cbm.Broker, "windows_now", asks): f_before("asked while it looked", OPEN, MIN).done.set()
+        def broken(self): raise OSError("gone")
+        with rel_swap(cbm.Broker, "windows", broken): f_before("the look fails", OPEN, MIN).done.set()
+        b_ = f_before("open", OPEN, OPEN); fc.wins = MIN; f_quick = f_until(lambda: not rl.get("alpha")); b_.done.set()          # minimized right after the hold began, before the first look of its own
+    f_go = (False, False, False, 1, [("click", "intervened"), ("minimized", "released")])
+    check("minimize: clicked and minimized before the next command, that command isn't refused, and the agent gets the one message", f_early.pop("minimized") == f_go and f_early.pop("looked at, clicked and minimized again") == f_go, f_early)
+    check("minimize: before the next command too — another window open, one closed, unknown, a failed look, ask (also just then), stuck and the setting off hold it", all(v_[1] and v_[2] and v_[3] == 0 for v_ in f_early.values()) and len(f_early) == 11, f_early)
+    check("minimize: minimized right after the hold began, it is released", f_quick is True, f_quick)
     rl.resume("alpha")
 finally:
     rl.time.time = rl_real_time; rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home

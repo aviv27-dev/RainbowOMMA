@@ -432,9 +432,9 @@ class Clicks(Watch):
         asked = time.time()
         for _ in range(30):
             with self.mu:
-                if self.seen is None or self.clock() - self.seen > LOOK_GAP_S:
+                if self.seen is not None and self.clock() - self.seen > LOOK_GAP_S:
                     return False
-                if self.at >= asked:
+                if self.seen is not None and self.at >= asked:       # none yet: the helper is starting
                     return self.real <= since
             threading.Event().wait(0.05)
         return False
@@ -442,13 +442,14 @@ class Clicks(Watch):
 
 class Folded:
     """resumeOnMinimize, run by the agent's own cdp-broker: its person clicked in its browser and then minimized the last open window
-    → the agent goes on. Only a change seen during this very hold counts: a window that was minimized before, was closed, or couldn't
-    be told doesn't, nor does one after a gap between looks.
+    → the agent goes on, also when both came before the command that would have been refused (began). A window that was closed or
+    couldn't be told doesn't count, nor does a change after a gap between looks.
     settings(): {"minimize", "command"} as saved now, or None · clicks: a Clicks · released(command): what is done after a release"""
 
     def __init__(self, agent, settings, clicks, released):
         self.agent, self.settings, self.clicks, self.released = agent, settings, clicks, released
         self.id = self.at = self.open = None
+        self.seed = None                          # (hold, when, its open windows): what was seen when the hold began
         self.away = False                         # the last release was this one, and nothing held the agent since
 
     def run(self, done, windows):
@@ -490,6 +491,10 @@ class Folded:
             return False
         h, now_set = got
         hold_id, at = h.get("id") or h.get("since"), time.time()
+        if self.seed and self.seed[0] == hold_id:
+            if self.id != hold_id or not self.open:
+                self.id, self.at, self.open = self.seed
+            self.seed = None
         if self.id != hold_id or not 0 <= at - self.at <= FOLD_GAP_S:
             self.open = None
         self.id, self.at = hold_id, at
@@ -499,14 +504,30 @@ class Folded:
             return False
         up = {w for w, state in wins.items() if state != "minimized"}
         if not up and self.open and self.open <= set(wins):   # each that was open is still there: minimized, not closed
-            command = now_set.get("command")
-            if release(self.agent, hold_id, at, command=bool(command), by="minimized"):
-                self.away = True
-                self.released(command)
+            self.go_on(hold_id, at, now_set.get("command"))
             self.id = self.open = None
             return False
         self.open = up
         return True
+
+    def go_on(self, hold_id, at, command):
+        if release(self.agent, hold_id, at, command=bool(command), by="minimized"):
+            self.away = True
+            self.released(command)
+
+    def began(self, at, wins, before):
+        """a click just held the agent. wins: the windows then, looked at from `at` on; before: at the last look before that click.
+        All minimized and none gone since → they had clicked, minimized it and were done: the hold ends here, and the message to
+        read the page again goes out as after any such release"""
+        got = self.wanted()
+        if not got or wins is None:
+            return
+        h, now_set = got
+        hold_id, up = h.get("id") or h.get("since"), {w for w, state in wins.items() if state != "minimized"}
+        if wins and not up and before is not None and set(before) <= set(wins):
+            self.go_on(hold_id, at, now_set.get("command"))
+        elif up:
+            self.seed = (hold_id, at, up)
 
 
 # ── the ping: telling the agent its person pressed Continue ──

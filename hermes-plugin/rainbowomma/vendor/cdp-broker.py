@@ -203,7 +203,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
-        self.hold_lock, self.folded = threading.Lock(), None
+        self.hold_lock, self.folded, self.wins_before = threading.Lock(), None, None    # wins_before: at the last check that found no click
         self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
@@ -466,6 +466,16 @@ class Broker:
                 return out
             yield look
 
+    def windows_now(self):
+        """one look at the windows, or None: not known, or resumeOnMinimize is off"""
+        if not (self.folded and (self.folded.settings() or {}).get("minimize")):
+            return None
+        try:
+            with self.windows() as look:
+                return look()
+        except Exception:
+            return None
+
     def click_elsewhere(self, since):
         """after its person let the agent go on by minimizing the browser: they clicked in the Dock, to see the window again, or in the
         menu bar, and not in the browser since then. When that isn't sure it is a click in the browser"""
@@ -512,8 +522,14 @@ class Broker:
                             rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
                         except Exception:
                             pass
+                        at, wins = time.time(), self.windows_now()   # after the hold: an `ask` meanwhile replaces it, and stays
+                        if wins is not None:
+                            try:
+                                self.folded.began(at, wins, self.wins_before)
+                            finally:
+                                h = rainbow_hold.get(name)           # none: they had minimized the browser already
                     else:
-                        self.quiet_since = now
+                        self.quiet_since, self.wins_before = now, self.windows_now()
                 except Exception:
                     h = None
                 self.click_checked = time.time()

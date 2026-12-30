@@ -374,6 +374,8 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   Chrome twice a second, in a session of its own, for the window of each tab (`Browser.getWindowForTarget`): no macOS
   permission, no window changes. An open window has to be seen first; the look that finds all of them minimized, with none
   of the open ones gone, releases. No answer, or over 3 s between looks, and one has to be seen open again.
+  The agent is held only at its next command. When all windows are minimized by then, and none is gone since the last check
+  that found no click, the hold and its release come together: two receipts, the message, and the command goes through.
   After such a release Chrome can stay the app in front, or comes to the front by a click in the Dock, and either looks
   like a click in the browser. So until the next hold a helper process (`rainbow_hold.Clicks`) asks macOS at each
   mouse-down whose window is under the pointer. The Dock, the menu bar and menus don't hold the agent; a click in the
