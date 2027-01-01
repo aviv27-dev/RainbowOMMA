@@ -114,21 +114,23 @@ ours() {   # a file this installer wrote before AND left as it was (its recorded
 was_ours() { [ -f "$MANIFEST" ] && awk -v p="$1" 'substr($0, index($0, "  ") + 2) == p { f = 1 } END { exit !f }' "$MANIFEST"; }
 EDITS=""                            # tools you had edited: the new version is in their place
 F_NEW=0; F_UPD=0; F_MINE=0; F_SAME=0
-place() {   # place SRC DEST — a file of yours already at DEST (not one this installer put there) is saved first
+place() {   # place SRC DEST — a file of yours already at DEST (not one this installer put there) is saved first. A link there
+            # is yours too: it is saved as a link and replaced, so what it leads to is never written
   local src="$1" dest="$2"
-  if [ ! -e "$dest" ]; then F_NEW=$((F_NEW + 1))
-  elif cmp -s "$src" "$dest"; then F_SAME=$((F_SAME + 1))
-  elif ours "$dest"; then F_UPD=$((F_UPD + 1))
+  if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then F_NEW=$((F_NEW + 1))
+  elif [ ! -L "$dest" ] && cmp -s "$src" "$dest"; then F_SAME=$((F_SAME + 1))
+  elif [ ! -L "$dest" ] && ours "$dest"; then F_UPD=$((F_UPD + 1))
   else
     F_MINE=$((F_MINE + 1))
     if was_ours "$dest"; then EDITS="${EDITS}  $dest${DRY_NOT:+ — yours: $BACKUP_DIR/$(basename "$dest")}"$'\n'; fi
     if [ "$DRY" = 1 ]; then note "your own $(basename "$dest") is there — it would be saved first"; else
-      mkdir -p "$BACKUP_DIR" && cp -p "$dest" "$BACKUP_DIR/$(basename "$dest")"
+      mkdir -p "$BACKUP_DIR" && cp -pP "$dest" "$BACKUP_DIR/$(basename "$dest")"
       printf '%s\t%s\n' "$dest" "$BACKUP_DIR/$(basename "$dest")" >> "$BACKUPS"
       note "your own $(basename "$dest") was there — saved in $BACKUP_DIR (uninstall.sh puts it back)"
     fi
   fi
   [ "$DRY" != 1 ] || return 0
+  [ ! -L "$dest" ] || rm -f "$dest"
   cp -p "$src" "$dest"
   printf '%s  %s\n' "$(sum "$dest")" "$dest" >> "$NEW_ENTRIES"
 }
@@ -160,7 +162,8 @@ FILES="$F_NEW new · $F_UPD updated · $F_MINE replaced, yours saved first · $F
 end "$WORD" "$FILES"
 
 begin "the agent registry $BIN/browsers.json"
-if [ -e "$BIN/browsers.json" ]; then
+if [ -e "$BIN/browsers.json" ] || [ -L "$BIN/browsers.json" ]; then
+  [ -e "$BIN/browsers.json" ] || note "it is a link to a file that isn't there: $(readlink "$BIN/browsers.json") — the tools need that file"
   SETTINGS="browsers.json: yours, kept as it is"
   [ -z "$CHANNEL" ] || note "--agent-chrome: add \"chrome\": \"$CHANNEL\" to each agent in it yourself (an existing registry is never rewritten)"
   REG_WORD=kept
