@@ -46,6 +46,8 @@ upgrade prints those in full.
 - Opening the panel closes an older version's panel server only when it is this `RAINBOW_HOME`'s. One that can't be told is
   left running, and the message says how to close it.
 - The panel didn't open when the Mac's name lookup was slow (its server waited for DNS as it started).
+- Tabs a finished job left open were forgotten when the next job ended within their minute, and stayed open. They now
+  close at their own time.
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now
   refused when it kills, and what it starts is judged like a command of its own; those names are refused only in

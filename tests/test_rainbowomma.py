@@ -3041,6 +3041,19 @@ with jb.cdp_for(ja3) as c:
     late_ = rt.job_close(c, jshared, "charlie", now=1061.0, only_expired=True)
 check("job tabs (#43): with no answer, the scheduled sweep closes them only once their grace ran out",
       early["closed"] == [] and late_["closed"] == ["late"], (early, late_))
+def two_jobs(who, second=(), used=False):
+    """job one leaves B pending until 1060; job two starts at 1010 and ends at 1020 → (what it asks about, closed by its answer, closed at 1059, at 1061, open)"""
+    f_ = FakeTabsCDP({"A": ("https://docs.example/", 0.0, False)})
+    with jb.cdp_for({"name": who, "port": f_.port}) as c:
+        rt.job_start(c, jshared, who, now=990.0); f_.pages["B"] = ("https://b.example/", 0.0, False)
+        rt.job_end(c, jshared, who, grace=60, now=1000.0); rt.job_start(c, jshared, who, now=1010.0)
+        f_.pages.update({i: ("https://%s.example/" % i.lower(), 0.0, False) for i in second}); f_.pages["B"] = ("https://b.example/", 0.0, used)
+        ask_ = [x["id"] for x in rt.job_end(c, jshared, who, grace=60, now=1020.0)[1]["close"]]
+        said_ = rt.job_close(c, jshared, who, now=1021.0)["closed"]; f_.pages["B"] = f_.pages["B"][:2] + (False,)
+        return (ask_, said_, *[rt.job_close(c, jshared, who, now=n, only_expired=True)["closed"] for n in (1059.0, 1061.0)], sorted(f_.pages))
+two_ = [two_jobs("alpha"), two_jobs("bravo", ["C"]), two_jobs("charlie", used=True)]
+check("job tabs (#191): the end of a second job doesn't forget what the first one left: it closes at its own time, the second is asked only about its own; a tab in use again stays",
+      two_ == [([], [], [], ["B"], ["A"]), (["C"], ["C"], [], ["B"], ["A"]), ([], [], [], [], ["A", "B"])], two_)
 check("job tabs (#43): an agent ends and keeps only its own job's tabs", as_agent("browser-owner job-end bravo", "alpha") == 2
       and as_agent("browser-owner job-keep bravo x", "alpha") == 2)
 with jb.cdp_for({"name": "x", "port": fj3.port}) as c:
