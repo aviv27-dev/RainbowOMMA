@@ -174,27 +174,35 @@ def sweep_agent(a, cfg, apply, view, shared, cdp_class, now=None, sleep=time.sle
     st = load_state(sp)
     with cdp_class(a, timeout=10) as cdp:
         tabs, pages, gpu = sample(cdp, cfg["sampleSeconds"], sleep)
+        for t in tabs:                                   # before anything is decided: while the measurement is attached every tab
+            if t["session"]:                             # reads as in use, and another client can't be told from it
+                try:
+                    cdp.call("Target.detachFromTarget", {"sessionId": t["session"]})
+                except OSError:
+                    pass
         planned, recs = plan(tabs, st.get("tabs") or {}, cfg, now, pages)
         for t in planned:
             t["done"] = False
             if not apply or t["action"] not in ("reload", "close"):
                 continue
             try:
-                if t["action"] == "reload":
-                    cdp.call("Page.reload", {"ignoreCache": False}, t["session"])
-                    recs[t["id"]].update(reloaded=True, reloadedAt=now, hotSince=None)
+                why = in_the_way(cdp, t["id"], t["url"], last=t["action"] == "close")
+                if why:
+                    t["action"] = "skip-last-tab" if why == "last" else "skip-in-use"
+                elif t["action"] == "reload":
+                    sid = cdp.call("Target.attachToTarget", {"targetId": t["id"], "flatten": True})["sessionId"]
+                    try:
+                        cdp.call("Page.reload", {"ignoreCache": False}, sid)
+                        t["done"] = True
+                        recs[t["id"]].update(reloaded=True, reloadedAt=now, hotSince=None)
+                    finally:
+                        cdp.call("Target.detachFromTarget", {"sessionId": sid})
                 else:
                     cdp.call("Target.closeTarget", {"targetId": t["id"]})
                     recs.pop(t["id"], None)
-                t["done"] = True
-            except OSError as exc:
+                    t["done"] = True
+            except (OSError, ValueError, KeyError) as exc:
                 t["error"] = str(exc)[:120]
-        for t in tabs:
-            if t["session"]:
-                try:
-                    cdp.call("Target.detachFromTarget", {"sessionId": t["session"]})
-                except OSError:
-                    pass
     st["tabs"] = recs                                    # tabs that are gone drop out with it
     save_state(sp, st)
     st["gpuHotSince"] = (st.get("gpuHotSince") or now) if gpu is not None and gpu >= cfg["gpuPercent"] else None
@@ -299,6 +307,36 @@ def pages_of(cdp):
     return pages
 
 
+def in_the_way(cdp, tab, url=None, last=True, attached_too=False):
+    """a new look at one tab, right before it is closed or reloaded → None: go on; else why not: "held" (its person has the
+    browser), "gone", "in-use" (a client is attached, or keepTabs keeps it), "moved" (not at `url` any more: somebody uses it)
+    or "last". attached_too: a session's end — only a kept tab is in use. An error is the caller's: no answer, no action.
+    Between this look and the command that follows it a client can still come in: a moment, not a whole round of closing"""
+    held = getattr(cdp, "held", None)                       # browser-owner's cdp_for
+    if held and held():
+        return "held"
+    pages = pages_of(cdp)
+    p = next((x for x in pages if x["id"] == tab), None)
+    if not p:
+        return "gone"
+    if p.get("keep") if attached_too else p["attached"]:
+        return "in-use"
+    if url is not None and p["url"] != url:
+        return "moved"
+    return "last" if last and len(pages) <= 1 else None
+
+
+def close_tab(cdp, tab, url=None, attached_too=False):
+    """close it if nothing is in the way (in_the_way) → did it"""
+    try:
+        if in_the_way(cdp, tab, url, attached_too=attached_too):
+            return False
+        cdp.call("Target.closeTarget", {"targetId": tab})
+        return True
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def job_candidates(before, pages, kept=()):
     """the tabs a job opened that may close (no I/O): opened since job-start, no other client attached, not kept by the
     agent, and not opened by a tab that stays open — and never the browser's last tab"""
@@ -358,7 +396,8 @@ def job_end(cdp, shared, agent, grace=JOB_GRACE_S, now=None, activate=False):
     front = activate_newest(cdp, d.get("before") or [], pages, [p["id"] for p in cands]) if activate else None
     free = {p["id"] for p in pages if not p["attached"]}
     earlier = {i: {**v, "earlier": True} for i, v in (d.get("pending") or {}).items() if i in free}
-    asked = {p["id"]: {"title": p["title"], "site": host(p["url"]), "closeAfter": now + grace, "opener": p.get("opener")} for p in cands}
+    asked = {p["id"]: {"title": p["title"], "site": host(p["url"]), "closeAfter": now + grace, "opener": p.get("opener"), "url": p["url"]}
+             for p in cands}
     d["pending"] = {**earlier, **asked}
     d["kept"] = []                                           # what was kept is asked about again next time
     save_state(jobs_path(shared, agent), d)
@@ -386,9 +425,9 @@ def job_keep(shared, agent, ids):
 
 
 def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False):
-    """close the pending tabs (after the agent's answer, or once their grace ran out); re-checked right before: a tab that
-    became attached, or that would be the last one, stays. The answer is about the job that just ended: a tab an earlier one
-    left waits for its own deadline"""
+    """close the pending tabs (after the agent's answer, or once their grace ran out); each is looked at again right before
+    (in_the_way). The answer is about the job that just ended: a tab an earlier one left waits for its own deadline. A tab
+    whose time ran out at another address than at the job's end is used for something else: it is off the list, and stays"""
     now = time.time() if now is None else now
     d = load_state(jobs_path(shared, agent))
     pending = d.get("pending") or {}
@@ -396,18 +435,12 @@ def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False):
         return {"status": "nothing", "closed": []}
     pages = pages_of(cdp)
     live = {p["id"]: p for p in pages}
-    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"] and (not (only_expired or v.get("earlier")) or v.get("closeAfter", 0) <= now)]
-    closed = []
-    for i in todo:
-        if len(live) - len(closed) <= 1:
-            break
-        try:
-            cdp.call("Target.closeTarget", {"targetId": i})
-            closed.append(i)
-        except OSError:
-            pass
+    by_time = {i for i, v in pending.items() if only_expired or v.get("earlier")}
+    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"] and (i not in by_time or v.get("closeAfter", 0) <= now)]
+    moved = [i for i in todo if i in by_time and pending[i].get("url", live[i]["url"]) != live[i]["url"]]
+    closed = [i for i in todo if i not in moved and close_tab(cdp, i, live[i]["url"])]
     for i in list(pending):
-        if i in closed or i not in live:
+        if i in closed or i in moved or i not in live:
             pending.pop(i)
     d["pending"] = pending
     save_state(jobs_path(shared, agent), d)
@@ -458,29 +491,27 @@ def tidy_plan(pages, max_tabs=MAX_TABS, drop_urls=()):
     return close
 
 
-def close_tabs(cdp, ids, attached_too=False):
-    """close these tabs through CDP — re-checked right before: a tab that got a client, or would be the last one, stays.
-    attached_too (a session's end, `finish`): a client still attached is that session's own leftover connection, so only a
-    kept tab (keepTabs, stayUp) stays."""
-    live = {p["id"]: p for p in pages_of(cdp)}
-    closed = []
-    for i in ids:
-        if i not in live or (live[i].get("keep") if attached_too else live[i]["attached"]) or len(live) - len(closed) <= 1:
-            continue
-        try:
-            cdp.call("Target.closeTarget", {"targetId": i})
-            closed.append(i)
-        except OSError:
-            pass
-    return closed
+def close_tabs(cdp, ids, attached_too=False, urls=None):
+    """close these tabs through CDP — each looked at again right before (in_the_way). urls: {tab id: its address when this was
+    decided}. attached_too (a session's end, `finish`): a client still attached is that session's own leftover connection, so
+    only a kept tab (keepTabs, stayUp) stays."""
+    return [i for i in ids if close_tab(cdp, i, (urls or {}).get(i), attached_too)]
 
 
 def tidy(cdp, shared, agent, max_tabs=MAX_TABS, apply=False):
     """the tidy pass on one agent's browser; apply=False (tabSweep's dry run) only reports. The addresses a finished job
     left (`lastJobUrls`, kept by idle-stop) are closed too — so a relaunch brings back the session without them."""
     d = load_state(jobs_path(shared, agent))
-    plan_ = tidy_plan(pages_of(cdp), max_tabs, d.get("lastJobUrls") or ())
-    closed = close_tabs(cdp, [c["id"] for c in plan_]) if apply and plan_ else []
+    drop = d.get("lastJobUrls") or ()
+    plan_ = tidy_plan(pages_of(cdp), max_tabs, drop)
+    closed = []
+    for c in plan_ if apply else ():                         # a new plan before each: its twin may be gone, or it is the one in use now
+        try:
+            still = {(x["id"], x["url"]) for x in tidy_plan(pages_of(cdp), max_tabs, drop)}
+        except (OSError, ValueError, KeyError):
+            break
+        if (c["id"], c["url"]) in still and close_tab(cdp, c["id"], c["url"]):
+            closed.append(c["id"])
     if apply and d.get("lastJobUrls"):
         d.pop("lastJobUrls")
         save_state(jobs_path(shared, agent), d)
@@ -499,7 +530,7 @@ def idle_close(cdp, shared, agent):
     if not ids:
         return {"status": "nothing", "closed": []}
     urls = {p["id"]: p["url"] for p in pages}
-    closed = close_tabs(cdp, ids)
+    closed = close_tabs(cdp, ids, urls=urls)
     d.update({"pending": {}, "start": None, "before": [], "kept": [], "lastJobUrls": sorted({urls[i] for i in closed if i in urls})})
     save_state(jobs_path(shared, agent), d)
     return {"status": "closed", "closed": closed}

@@ -306,6 +306,13 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   it is closed (`Target.closeTarget`). A navigation starts its clock over; cooling down for `hotMinutes` re-arms the
   reload. Never: the browser's last tab, a tab another client is attached to (an agent driving it), an agent with
   `"tabSweep": false`, in `tabSweep.exclude` or `managedBy`. No process is signalled.
+- **One more look.** Every path that closes a tab, and the sweep's reload, asks Chrome again right before each one
+  (`in_the_way()`): it is still there, no client is attached, `keepTabs` doesn't keep it, its address is the one the
+  decision was about, it isn't the last tab, and the agent isn't waiting for its person. No answer means no action. The
+  tidy pass also plans again before each tab. At `finish` a leftover client doesn't count, only `keepTabs` and `stayUp`.
+  The sweep detaches its own measurement first, so it neither counts as a client nor hides one. Chrome has no "close
+  unless attached": a client that comes in between that look and the command right after it isn't seen. Text a person
+  typed into a tab with no client isn't seen either.
 - **State and reports.** `$RAINBOW_HOME/state/tabs-AGENT.json` (first seen, URL since, hot since, reloaded), the
   agent's lock while it runs; each action a log line, each done one a receipt (the site's host only); a notification
   for every close; with `--scheduled` (the launchd job), the day's totals, and one summary notification the next day.

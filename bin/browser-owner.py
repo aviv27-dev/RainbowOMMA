@@ -1218,6 +1218,7 @@ def cdp_for(a, timeout=5.0):
     """a CDP connection to the agent's own browser: its port, or in pipe mode the broker's socket"""
     c = Cdp(None, timeout, unix=str(SHARED / "cdp" / a["name"] / "cdp.sock")) if a.get("cdp") == "pipe" else Cdp(a["port"], timeout)
     c.keep_rules = a.get("keepTabs") or []        # keepTabs: those tabs read as in use — nothing closes or reloads them
+    c.held = lambda: rainbow_hold.get(a["name"])  # its person has the browser: no housekeeping under them (rainbow_tabs.in_the_way)
     return c
 
 
