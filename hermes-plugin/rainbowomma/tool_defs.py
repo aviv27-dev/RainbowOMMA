@@ -31,6 +31,15 @@ def _d(t, text):
     return {**t, "description": text}
 
 
+TASK = _d(STR, "an id of your own for this task, when you have several at once")
+ACTION = _d(INT, "the action number rainbow_job_end gave")
+
+
+def _task(a, *names):
+    """--task=…, --parent=…, --action=… for those given (with "=": a value is never read as an option)"""
+    return [f"--{n}={a[n]}" for n in names if a.get(n) not in (None, "")]
+
+
 # (name, description, parameters, script, argv(me, args), options)
 TOOLS = [
     # ---- your own browser ----------------------------------------------------------------------------------------
@@ -47,22 +56,27 @@ TOOLS = [
     ("rainbow_open_url",
      "Open an address (a page, a sign-in, an OAuth link) in YOUR browser. Use it instead of `open <url>`, which would "
      "open the human's browser.",
-     _obj({"url": _d(STR, "http(s) address")}, ["url"]), "browser-owner.py",
-     lambda me, a: ["open", me, _s(a["url"]), "--by", me], {}),
+     _obj({"url": _d(STR, "http(s) address"), "task": TASK}, ["url"]), "browser-owner.py",
+     lambda me, a: ["open", me, _s(a["url"]), "--by", me, *_task(a, "task")], {"session": True}),
     ("rainbow_job_start",
      "A job begins: remember which tabs your browser has now, so the tabs this job opens can be closed when it ends.",
-     _obj(), "browser-owner.py", lambda me, a: ["job-start", me], {}),
+     _obj({"task": TASK, "parent": _d(STR, "a sub-agent: the task it works for; its tabs go there when it ends")}), "browser-owner.py",
+     lambda me, a: ["job-start", me, *_task(a, "task", "parent")], {"session": True}),
     ("rainbow_job_end",
      "The job is done: lists the tabs it opened that will close. Keep the ones you still need with rainbow_keep_tabs, "
      "then call rainbow_close_job_tabs (they also close by themselves after a minute).",
-     _obj(), "browser-owner.py", lambda me, a: ["job-end", me], {}),
+     _obj({"task": TASK}), "browser-owner.py", lambda me, a: ["job-end", me, *_task(a, "task")], {"session": True}),
     ("rainbow_keep_tabs",
      "Keep these tabs open after the job (ids from rainbow_job_end); tabs they opened stay too.",
-     _obj({"ids": {"type": "array", "items": STR}}, ["ids"]), "browser-owner.py",
-     lambda me, a: ["job-keep", me, *[_s(x) for x in a["ids"]]], {}),
+     _obj({"ids": {"type": "array", "items": STR}, "task": TASK, "action": ACTION}, ["ids"]), "browser-owner.py",
+     lambda me, a: ["job-keep", me, *[_s(x) for x in a["ids"]], *_task(a, "task", "action")], {"session": True}),
     ("rainbow_close_job_tabs",
      "Close the finished job's tabs that were not kept (never the last tab, never one another client is driving).",
-     _obj(), "browser-owner.py", lambda me, a: ["job-close", me], {}),
+     _obj({"task": TASK, "action": ACTION}), "browser-owner.py", lambda me, a: ["job-close", me, *_task(a, "task", "action")], {"session": True}),
+    ("rainbow_my_tabs",
+     "Every tab of your browser, one by one: its title and site, which task opened it (or unknown), whether it is in use, "
+     "stays, or is about to close.",
+     _obj(), "browser-owner.py", lambda me, a: ["my-tabs", me], {}),
     ("rainbow_tidy_tabs",
      "Tab housekeeping in your own browser: reload tabs that burn CPU and close old idle ones. Without apply it only "
      "reports what it would do.",
@@ -179,7 +193,7 @@ CLI_TO_TOOL = {
     "browser-owner status": "rainbow_browser_status", "browser-owner open": "rainbow_open_url",
     "browser-owner job-start": "rainbow_job_start", "browser-owner job-end": "rainbow_job_end",
     "browser-owner job-keep": "rainbow_keep_tabs", "browser-owner job-close": "rainbow_close_job_tabs",
-    "browser-owner tabs": "rainbow_tidy_tabs", "browser-owner list": "rainbow_status",
+    "browser-owner my-tabs": "rainbow_my_tabs", "browser-owner tabs": "rainbow_tidy_tabs", "browser-owner list": "rainbow_status",
     "port-owner lease": "rainbow_lease_port", "port-owner release": "rainbow_release_port",
     "port-owner who": "rainbow_who_port", "port-owner list": "rainbow_status",
     "proc-owner whose": "rainbow_whose_process", "proc-owner kill": "rainbow_stop_process",

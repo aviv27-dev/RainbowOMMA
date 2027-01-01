@@ -21,11 +21,16 @@ with one notification when it stays above gpuPercent for hotMinutes.
 """
 from __future__ import annotations
 
+import fcntl
 import fnmatch
 import json
 import os
+import re
+import shlex
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 DEFAULTS = {"mode": "dry-run", "cpuPercent": 10.0, "hotMinutes": 30.0, "minAgeHours": 6.0, "idleMinutes": 120.0,
@@ -350,16 +355,145 @@ def job_candidates(before, pages, kept=()):
     return cands
 
 
-def job_start(cdp, shared, agent, now=None):
+# ── tasks (#203): the same job record, one per task or conversation, in "tasks" next to the job without an id ──
+TASK_ID = re.compile(r"^[^\s\x00-\x1f\x7f-][^\x00-\x1f\x7f]{0,199}$")
+TASK_MAX_S = 24 * 3600              # a task nobody ended stops counting after this
+LOCK_WAIT_S = 15.0
+
+
+def task_key(task=None, session=None):
+    """the record's name: "task:…", "session:…" (a conversation), or None — the agent's one job without an id, as always"""
+    for what, v in (("task", task), ("session", session)):
+        if v is not None and not TASK_ID.match(str(v)):
+            raise ValueError(f"--{what}: an id of 1 to 200 characters, on one line, that doesn't begin with a dash or a space")
+    return f"task:{task}" if task else f"session:{session}" if session else None
+
+
+@contextmanager
+def jobs_lock(shared, agent):
+    """one reader-and-writer of the agent's job records at a time: two conversations may end at the same moment"""
+    p = jobs_path(shared, agent).with_suffix(".lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a") as lk:
+        until = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > until:
+                    raise OSError("the agent's job records are busy") from None
+                threading.Event().wait(0.05)
+        yield
+
+
+def browser_run(cdp):
+    """an id of this run of the browser: its default context's, the same on every connection and new at every start; an older
+    Chrome says it only on its pages. None when it can't be told"""
+    try:
+        run = cdp.call("Target.getBrowserContexts").get("defaultBrowserContextId")
+        if run:
+            return run
+        seen = {t.get("browserContextId") for t in cdp.call("Target.getTargets").get("targetInfos", []) if t.get("type") == "page"}
+        return seen.pop() if len(seen) == 1 else None
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def tasks_of(d):
+    t = d.get("tasks")
+    return {k: v for k, v in t.items() if isinstance(v, dict)} if isinstance(t, dict) else {}
+
+
+def drop_old_tasks(d, run, now):
+    """records that say nothing any more: of an earlier run of the browser (its tab ids are gone; what came back stays, its
+    opener unknown), or older than TASK_MAX_S. Their tabs are left alone. run None: can't be told — none is dropped for it"""
+    d["tasks"] = {k: r for k, r in tasks_of(d).items() if now - float(r.get("start") or 0) < TASK_MAX_S and (run is None or r.get("run") == run)}
+
+
+def may_have_opened(rec, tab):
+    """could this task have opened that tab? "mine": it did, for certain (open --task, or handed over by a sub-agent)"""
+    return tab in (rec.get("mine") or []) or tab not in (rec.get("before") or [])
+
+
+def ancestors(tasks, key):
+    """the task's parents, and the conversations they all belong to"""
+    out, k = set(), key
+    while k in tasks:
+        r = tasks[k]
+        if r.get("session"):
+            out.add(f"session:{r['session']}")
+        k = f"task:{r['parent']}" if r.get("parent") else None
+        if k in out:
+            break
+        out.add(k)
+    return out - {key, None}
+
+
+def others_tabs(d, key, pages):
+    """the tabs another task may have opened, was asked about, or keeps: this one's end doesn't touch them (no I/O)"""
+    tasks = tasks_of(d)
+    up, own = ancestors(tasks, key), set((tasks.get(key) or {}).get("mine") or [])
+    out = set()
+    for k, r in tasks.items():
+        if k == key:
+            continue
+        out |= set(r.get("pending") or {}) | set(r.get("kept") or [])
+        if k not in up:
+            out |= set(r.get("mine") or []) | set(r.get("known") or [])
+            if not r.get("ended"):
+                out |= {p["id"] for p in pages if p["id"] not in own and may_have_opened(r, p["id"])}
+    return out
+
+
+def _record(d, key):
+    return d if key is None else tasks_of(d).get(key)
+
+
+def _next_action(d, rec):
+    d["actions"] = int(d.get("actions") or 0) + 1
+    rec["action"] = d["actions"]
+
+
+def _stale(rec, action):
+    """an answer about an earlier action of this task: counted, and nothing else changes"""
+    if action is None or rec is None or int(action) == int(rec.get("action") or 0):
+        return None
+    rec["lateAnswers"] = int(rec.get("lateAnswers") or 0) + 1
+    return {"status": "stale", "why": f"this answers action {int(action)}; the task is at action {int(rec.get('action') or 0)} now. Nothing changed"}
+
+
+def job_start(cdp, shared, agent, now=None, key=None, session=None, parent=None):
     """a job begins. Tabs a finished job left pending whose grace ran out close first (#55: a new session must not forget
-    them); the ones still in their grace stay pending."""
-    old = load_state(jobs_path(shared, agent))
-    closed = job_close(cdp, shared, agent, now=now, only_expired=True)["closed"] if old.get("pending") else []
-    still = load_state(jobs_path(shared, agent)).get("pending") or {}
-    d = {"start": time.time() if now is None else now, "before": [p["id"] for p in pages_of(cdp)], "pending": {}, "kept": []}
-    d["pending"] = still
-    save_state(jobs_path(shared, agent), d)
-    return {"status": "started", "tabs": len(d["before"]), **({"closedFromLastJob": closed} if closed else {})}
+    them); the ones still in their grace stay pending. key (task_key): that task's own record; a task begun already goes on, a conversation's job begins again like the one without an id"""
+    now = time.time() if now is None else now
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        if key and parent and key == f"task:{parent}":
+            return {"status": "refused", "why": "a task can't be its own parent"}
+        run = browser_run(cdp) if key or tasks_of(d) else None
+        if key and run is None:
+            return {"status": "failed", "why": "can't tell this run of the browser from another: the task isn't recorded"}
+        drop_old_tasks(d, run, now)
+        closed = _expired(cdp, d, now, run)
+        old = _record(d, key)
+        if key and key.startswith("task:") and old and not old.get("ended"):
+            save_state(jobs_path(shared, agent), d)
+            return {"status": "started", "already": True, "action": old.get("action"), "tabs": len(old.get("before") or [])}
+        before = [p["id"] for p in pages_of(cdp)]
+        rec = {"start": now, "before": before, "pending": (old or {}).get("pending") or {}, "kept": []}
+        if key is None:
+            d = {**rec, **{k: d[k] for k in ("tasks", "actions") if d.get(k)}}
+            rec = d
+        else:
+            rec.update(run=run, **({"session": session} if session and key != f"session:{session}" else {}), **({"parent": parent} if parent else {}))
+            known = sorted({*((old or {}).get("mine") or []), *((old or {}).get("known") or [])})
+            if known:
+                rec["known"] = known                             # its earlier tabs: still said to be its own, no part of this job
+            d["tasks"][key] = rec
+        _next_action(d, rec)
+        save_state(jobs_path(shared, agent), d)
+        return {"status": "started", "tabs": len(before), "action": rec["action"], **({"closedFromLastJob": closed} if closed else {})}
 
 
 def newest_job_tab(before, pages, leaving=()):
@@ -383,69 +517,226 @@ def activate_newest(cdp, before, pages, leaving=()):
         return None
 
 
-def job_end(cdp, shared, agent, grace=JOB_GRACE_S, now=None, activate=False):
-    """→ the tabs that will close unless the agent keeps them (the question to the agent); nothing closes here. activate:
-    the job's newest tab that stays comes to the front (never while the human is at the Mac — the caller decides).
-    Tabs an earlier job left stay pending with their own deadline; one that is in use now doesn't."""
-    now = time.time() if now is None else now
-    d = load_state(jobs_path(shared, agent))
-    if not d.get("start"):
-        return 2, {"status": "refused", "why": f"no job was started — run `browser-owner job-start {agent}` when a job begins"}
+def _end(cdp, d, key, grace, now, activate=False):
+    """end one record: what it may close is put on its pending list → (asked {tab: …}, front, tabs left to others)"""
+    rec = _record(d, key)
     pages = pages_of(cdp)
-    cands = job_candidates(d.get("before") or [], pages, d.get("kept") or [])
-    front = activate_newest(cdp, d.get("before") or [], pages, [p["id"] for p in cands]) if activate else None
+    before = [i for i in rec.get("before") or [] if i not in (rec.get("mine") or [])]
+    theirs = others_tabs(d, key, pages) if tasks_of(d) else set()
+    shared_ = [p["id"] for p in pages if p["id"] in theirs and p["id"] not in before]
+    cands = job_candidates(before, pages, [*(rec.get("kept") or []), *theirs])
+    front = activate_newest(cdp, before, pages, [p["id"] for p in cands]) if activate else None
     free = {p["id"] for p in pages if not p["attached"]}
-    earlier = {i: {**v, "earlier": True} for i, v in (d.get("pending") or {}).items() if i in free}
+    earlier = {i: {**v, "earlier": True} for i, v in (rec.get("pending") or {}).items() if i in free}
     asked = {p["id"]: {"title": p["title"], "site": host(p["url"]), "closeAfter": now + grace, "opener": p.get("opener"), "url": p["url"]}
              for p in cands}
-    d["pending"] = {**earlier, **asked}
-    d["kept"] = []                                           # what was kept is asked about again next time
-    save_state(jobs_path(shared, agent), d)
-    return 0, {"status": "ask" if cands else "nothing", "close": [{"id": i, "title": v["title"], "site": v["site"]} for i, v in asked.items()],
-               "graceSeconds": int(grace), **({"front": front} if front else {}),
-               "keep": f"keep any you still need: browser-owner job-keep {agent} <id> … — the rest close: browser-owner job-close {agent}"
-                       f" (or by themselves after {int(grace)} s)"}
+    # opened while a job without an id was running: it may be that one's. Only an answer closes it, never the time
+    unsure = {i for i in asked if key and d.get("start") and not d.get("ended") and i not in (rec.get("mine") or []) and i not in (d.get("before") or [])}
+    for i in unsure:
+        asked[i]["answerOnly"] = True
+    rec["pending"] = {**earlier, **asked}
+    rec["kept"] = []                                         # what was kept is asked about again next time
+    rec["ended"] = now
+    _next_action(d, rec)
+    return asked, front, shared_
 
 
-def job_keep(shared, agent, ids):
-    """keep these tabs — and the tabs they opened (a popup of a page the agent still needs stays with it)"""
-    d = load_state(jobs_path(shared, agent))
-    pending = d.get("pending") or {}
-    kept = [i for i in ids if i in pending]
-    grew = True
-    while grew:
-        more = [i for i, v in pending.items() if i not in kept and v.get("opener") in kept]
-        kept += more
-        grew = bool(more)
-    for i in kept:
-        pending.pop(i, None)
-    d["kept"] = sorted(set(d.get("kept") or []) | set(kept))
-    save_state(jobs_path(shared, agent), d)
-    return {"status": "kept", "kept": kept}
+def _absorb(d, key):
+    """a conversation ends: so do its tasks. Their tabs, and what they kept, are the conversation's"""
+    rec, tasks = _record(d, key), d["tasks"]
+    for k in [k for k, r in tasks.items() if k != key and f"session:{r.get('session')}" == key]:
+        r = tasks.pop(k)
+        rec["mine"] = sorted({*(rec.get("mine") or []), *(r.get("mine") or []), *(r.get("pending") or {})})
+        rec["kept"] = sorted({*(rec.get("kept") or []), *(r.get("kept") or [])})
 
 
-def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False):
-    """close the pending tabs (after the agent's answer, or once their grace ran out); each is looked at again right before
-    (in_the_way). The answer is about the job that just ended: a tab an earlier one left waits for its own deadline. A tab
-    whose time ran out at another address than at the job's end is used for something else: it is off the list, and stays"""
+def job_end(cdp, shared, agent, grace=JOB_GRACE_S, now=None, activate=False, key=None):
+    """→ the tabs that will close unless the agent keeps them (the question to the agent); nothing closes here. activate:
+    the job's newest tab that stays comes to the front (never while the human is at the Mac — the caller decides).
+    Tabs an earlier job left stay pending with their own deadline; one that is in use now doesn't.
+    key (task_key): only that task's tabs. One another open task may have opened stays, and is listed as "shared"; a
+    sub-agent's go to its parent, with no question."""
     now = time.time() if now is None else now
-    d = load_state(jobs_path(shared, agent))
-    pending = d.get("pending") or {}
-    if not pending:
-        return {"status": "nothing", "closed": []}
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        rec = _record(d, key)
+        if not rec or not rec.get("start"):
+            return 2, {"status": "refused", "why": f"no job was started — run `browser-owner job-start {agent}` when a job begins"}
+        run = browser_run(cdp) if tasks_of(d) else None
+        if key and run is None:
+            return 1, {"status": "failed", "why": "can't tell this run of the browser from another: nothing is closed"}
+        drop_old_tasks(d, run, now)
+        if key and key not in d["tasks"]:
+            save_state(jobs_path(shared, agent), d)
+            return 0, {"status": "nothing", "close": [], "why": "the browser restarted since this task began, or a day passed: which tabs it opened "
+                                                                "isn't known any more, so they stay"}
+        up = d["tasks"].get(f"task:{rec['parent']}") if key and rec.get("parent") else None
+        if up and not up.get("ended"):
+            pages = pages_of(cdp)
+            theirs = others_tabs(d, key, pages)
+            gone_over = [p for p in pages if may_have_opened(rec, p["id"]) and p["id"] not in theirs]
+            up["mine"] = sorted({*(up.get("mine") or []), *(p["id"] for p in gone_over), *(rec.get("pending") or {})} & {p["id"] for p in pages})
+            up["kept"] = sorted({*(up.get("kept") or []), *(rec.get("kept") or [])})
+            d["tasks"].pop(key)
+            save_state(jobs_path(shared, agent), d)
+            return 0, {"status": "handed-over", "to": rec["parent"], "close": [],
+                       "tabs": [{"id": p["id"], "title": p["title"], "site": host(p["url"])} for p in gone_over]}
+        if key and key.startswith("session:"):
+            _absorb(d, key)
+        asked, front, shared_ = _end(cdp, d, key, grace, now, activate)
+        save_state(jobs_path(shared, agent), d)
+        flags = " " + shlex.quote("--" + key.replace(":", "=", 1)) + f" --action {rec['action']}" if key else ""
+        return 0, {"status": "ask" if asked else "nothing", "action": rec["action"],
+                   "close": [{"id": i, "title": v["title"], "site": v["site"], **({"onlyIfYouSay": True} if v.get("answerOnly") else {})} for i, v in asked.items()],
+                   "graceSeconds": int(grace), **({"front": front} if front else {}), **({"shared": shared_} if shared_ else {}),
+                   "keep": f"keep any you still need: browser-owner job-keep {agent} <id> …{flags} — the rest close: browser-owner job-close {agent}{flags}"
+                           f" (or by themselves after {int(grace)} s)"}
+
+
+def job_keep(shared, agent, ids, key=None, action=None):
+    """keep these tabs — and the tabs they opened (a popup of a page the agent still needs stays with it)"""
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        rec = _record(d, key)
+        late = _stale(rec, action)
+        if rec is None:
+            return {"status": "kept", "kept": []}
+        if not late:
+            pending = rec.get("pending") or {}
+            kept = [i for i in ids if i in pending]
+            grew = True
+            while grew:
+                more = [i for i, v in pending.items() if i not in kept and v.get("opener") in kept]
+                kept += more
+                grew = bool(more)
+            for i in kept:
+                pending.pop(i, None)
+            rec["kept"] = sorted(set(rec.get("kept") or []) | set(kept))
+        save_state(jobs_path(shared, agent), d)
+        return late or {"status": "kept", "kept": kept}
+
+
+def _close(cdp, rec, now, only_expired=False):
+    """close this record's pending tabs, each looked at again right before → (closed, the pages as they were)"""
+    pending = rec.get("pending") or {}
     pages = pages_of(cdp)
     live = {p["id"]: p for p in pages}
     by_time = {i for i, v in pending.items() if only_expired or v.get("earlier")}
-    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"] and (i not in by_time or v.get("closeAfter", 0) <= now)]
+    todo = [i for i, v in pending.items() if i in live and not live[i]["attached"]
+            and (i not in by_time or (v.get("closeAfter", 0) <= now and not v.get("answerOnly")))]
     moved = [i for i in todo if i in by_time and pending[i].get("url", live[i]["url"]) != live[i]["url"]]
     closed = [i for i in todo if i not in moved and close_tab(cdp, i, live[i]["url"])]
     for i in list(pending):
         if i in closed or i in moved or i not in live:
             pending.pop(i)
-    d["pending"] = pending
-    save_state(jobs_path(shared, agent), d)
-    front = activate_newest(cdp, d.get("before") or [], [p for p in pages if p["id"] not in closed], list(pending)) if activate and closed else None
-    return {"status": "closed", "closed": closed, "stillPending": list(pending), **({"front": front} if front else {})}
+    rec["pending"] = pending
+    return closed, pages
+
+
+def _expired(cdp, d, now, run):
+    """every record's pending tabs whose time ran out. A task's, only when this is known to be the run it began in"""
+    return [i for r in [d, *(tasks_of(d).values() if run else ())] if r.get("pending") for i in _close(cdp, r, now, only_expired=True)[0]]
+
+
+def has_pending(shared, agent):
+    d = load_state(jobs_path(shared, agent))
+    return any(r.get("pending") for r in (d, *tasks_of(d).values()))
+
+
+def job_close(cdp, shared, agent, now=None, only_expired=False, activate=False, key=None, action=None):
+    """close the pending tabs (after the agent's answer, or once their grace ran out: then every task's); each is looked at
+    again right before (in_the_way). The answer is about the job that just ended: a tab an earlier one left waits for its own
+    deadline. A tab whose time ran out at another address than at the job's end is used for something else: it is off the
+    list, and stays. action: the number job-end gave; an answer to an earlier one changes nothing ("stale")"""
+    now = time.time() if now is None else now
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        late = _stale(_record(d, key), action)
+        if late:
+            save_state(jobs_path(shared, agent), d)
+            return late
+        if not any(r and r.get("pending") for r in ((d, *tasks_of(d).values()) if only_expired else (_record(d, key),))):
+            return {"status": "nothing", "closed": []}
+        run = browser_run(cdp) if tasks_of(d) else None
+        drop_old_tasks(d, run, now)
+        if only_expired:
+            closed = _expired(cdp, d, now, run)
+            left = [i for r in (d, *tasks_of(d).values()) for i in r.get("pending") or {}]
+            save_state(jobs_path(shared, agent), d)
+            return {"status": "closed", "closed": closed, "stillPending": left}
+        rec = _record(d, key)
+        if rec is None or (key and run is None):
+            save_state(jobs_path(shared, agent), d)
+            return {"status": "nothing", "closed": []}
+        closed, pages = _close(cdp, rec, now)
+        save_state(jobs_path(shared, agent), d)
+        front = activate_newest(cdp, rec.get("before") or [], [p for p in pages if p["id"] not in closed], list(rec["pending"])) if activate and closed else None
+        return {"status": "closed", "closed": closed, "stillPending": list(rec["pending"]), **({"front": front} if front else {})}
+
+
+def job_claim(cdp, shared, agent, tab, key, now=None):
+    """the task opened this tab, for certain (`open --task`) → is it recorded? Only for a task that is open"""
+    now = time.time() if now is None else now
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        drop_old_tasks(d, browser_run(cdp), now)
+        rec = d["tasks"].get(key)
+        if not rec or rec.get("ended"):
+            return False
+        rec["mine"] = sorted({*(rec.get("mine") or []), tab})
+        save_state(jobs_path(shared, agent), d)
+        return True
+
+
+def others_open(cdp, shared, agent, session, now=None):
+    """is a task open that isn't this conversation's? (a conversation's end must not close the browser under it)"""
+    now = time.time() if now is None else now
+    d = load_state(jobs_path(shared, agent))
+    drop_old_tasks(d, browser_run(cdp), now)
+    me = f"session:{session}"
+    return any(not r.get("ended") and k != me and me not in ancestors(d["tasks"], k) for k, r in d["tasks"].items())
+
+
+NO_ID = "a job without an id"
+
+
+def my_tabs(cdp, shared, agent, now=None):
+    """every tab of the agent's browser, one by one, and whose it is. openedBy is said only when it is certain; else
+    "unknown", with the open tasks that may have opened it. Nothing is changed"""
+    now = time.time() if now is None else now
+    d = load_state(jobs_path(shared, agent))
+    drop_old_tasks(d, browser_run(cdp), now)
+    tasks, pages = tasks_of(d), pages_of(cdp)
+    def name(k):
+        what, _, v = k.partition(":")
+        return {what: v, **({"conversation": tasks[k]["session"]} if tasks[k].get("session") else {})}
+    owner = {i: k for k, r in tasks.items() for i in [*(r.get("known") or []), *(r.get("mine") or [])]}
+    grew = True
+    while grew:                                              # a page's popup belongs to whoever opened the page
+        more = {p["id"]: owner[p["opener"]] for p in pages if p["id"] not in owner and p.get("opener") in owner}
+        owner.update(more)
+        grew = bool(more)
+    out = []
+    for p in pages:
+        i, row = p["id"], {"id": p["id"], "title": p["title"], "site": host(p["url"]), "inUse": p["attached"] and not p.get("keep")}
+        if i in owner:
+            row["openedBy"] = name(owner[i])
+        else:
+            maybe = [name(k) for k, r in tasks.items() if not r.get("ended") and may_have_opened(r, i)]
+            if d.get("start") and not d.get("ended") and i not in (d.get("before") or []):
+                maybe.append(NO_ID)
+            row.update(openedBy="unknown", **({"maybe": maybe} if maybe else {}))
+        if p.get("keep"):
+            row["stays"] = p["keep"]                         # keepTabs, stayUp
+        elif any(i in (r.get("kept") or []) for r in (d, *tasks.values())):
+            row["stays"] = "kept by the agent"
+        wait = next((r["pending"][i] for r in (d, *tasks.values()) if i in (r.get("pending") or {})), None)
+        if wait:
+            row["closing"] = "only if you say so" if wait.get("answerOnly") else max(0, int(wait.get("closeAfter", 0) - now))
+        out.append(row)
+    return {"status": "tabs", "agent": agent, "count": len(out), "tabs": out,
+            "tasks": [{**name(k), "action": r.get("action"), "ended": bool(r.get("ended")), **({"parent": r["parent"]} if r.get("parent") else {})}
+                      for k, r in tasks.items()]}
 
 
 # ── a tidy agent browser (#76): on start and before idle-stop, duplicates, blank pages and too many tabs go ──
@@ -513,25 +804,42 @@ def tidy(cdp, shared, agent, max_tabs=MAX_TABS, apply=False):
         if (c["id"], c["url"]) in still and close_tab(cdp, c["id"], c["url"]):
             closed.append(c["id"])
     if apply and d.get("lastJobUrls"):
-        d.pop("lastJobUrls")
-        save_state(jobs_path(shared, agent), d)
+        with jobs_lock(shared, agent):
+            d = load_state(jobs_path(shared, agent))
+            d.pop("lastJobUrls", None)
+            save_state(jobs_path(shared, agent), d)
     return {"status": ("tidied" if apply else "would-tidy") if plan_ else "nothing", "maxTabs": int(max_tabs),
             "close": [{"id": c["id"], "site": host(c["url"]), "reason": c["reason"]} for c in plan_], "closed": closed}
 
 
 def idle_close(cdp, shared, agent):
     """before idle-stop: the tabs the agent's job opened close now — no question, the agent is idle by definition — and
-    their addresses are kept, so a relaunch that restores the last session can drop them (restoreTabs "lastJob")"""
-    d = load_state(jobs_path(shared, agent))
-    pages = pages_of(cdp)
-    ids = list((d.get("pending") or {}).keys())
-    if d.get("start"):
-        ids += [p["id"] for p in job_candidates(d.get("before") or [], pages, d.get("kept") or []) if p["id"] not in ids]
-    if not ids:
-        return {"status": "nothing", "closed": []}
-    urls = {p["id"]: p["url"] for p in pages}
-    closed = close_tabs(cdp, ids, urls=urls)
-    d.update({"pending": {}, "start": None, "before": [], "kept": [], "lastJobUrls": sorted({urls[i] for i in closed if i in urls})})
-    save_state(jobs_path(shared, agent), d)
-    return {"status": "closed", "closed": closed}
+    their addresses are kept, so a relaunch that restores the last session can drop them (restoreTabs "lastJob"). A
+    conversation's count too; not those of a task with an id that nobody ended: they come back with the browser"""
+    with jobs_lock(shared, agent):
+        d = load_state(jobs_path(shared, agent))
+        pages = pages_of(cdp)
+        run = browser_run(cdp) if tasks_of(d) else None
+        drop_old_tasks(d, run, time.time())
+        running = {k for k, r in tasks_of(d).items() if k.startswith("task:") and not r.get("ended")} if run else set(tasks_of(d))
+        stay = {p["id"] for p in pages for k in running if may_have_opened(d["tasks"][k], p["id"])}
+        ids = []
+        for k, r in ((None, d), *tasks_of(d).items()):
+            if k in running:
+                continue
+            ids += [i for i in r.get("pending") or {} if i not in ids]
+            if r.get("start") and not (k and r.get("ended")):
+                before = [i for i in r.get("before") or [] if i not in (r.get("mine") or [])]
+                ids += [p["id"] for p in job_candidates(before, pages, [*(r.get("kept") or []), *stay]) if p["id"] not in ids]
+        kept = {i for r in tasks_of(d).values() for i in r.get("kept") or []}
+        ids = [i for i in ids if i not in stay and i not in kept]
+        if not ids:
+            return {"status": "nothing", "closed": []}
+        urls = {p["id"]: p["url"] for p in pages}
+        closed = close_tabs(cdp, ids, urls=urls)
+        d.update({"pending": {}, "start": None, "before": [], "kept": [], "lastJobUrls": sorted({urls[i] for i in closed if i in urls})})
+        for k in [k for k in tasks_of(d) if k not in running]:
+            d["tasks"].pop(k)
+        save_state(jobs_path(shared, agent), d)
+        return {"status": "closed", "closed": closed}
 

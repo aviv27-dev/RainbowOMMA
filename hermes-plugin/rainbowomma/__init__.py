@@ -40,11 +40,14 @@ def _dumps(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
 
 
-def _handler(rb, script, argv, options):
+def _handler(rb, script, argv, options, conversation=lambda kw: None):
     def handle(args: dict, **kwargs) -> str:
         a = args if isinstance(args, dict) else {}
         try:
             words = argv(rb.me, a)
+            said = conversation(kwargs) if options.get("session") else None
+            if said:
+                words = [*words, f"--session={said}"]
         except (KeyError, TypeError, ValueError) as exc:
             return _dumps({"status": "failed", "why": f"bad arguments: {type(exc).__name__}: {exc}"[:200]})
         stdin = str(a.get(options["stdin"]) or "") if options.get("stdin") else None
@@ -89,7 +92,7 @@ def register(ctx):
     mac_only = lambda: IS_MAC                          # noqa: E731
     for name, description, parameters, script, argv, options in tool_defs.TOOLS:
         ctx.register_tool(name=name, toolset=TOOLSET, schema=tool_defs.schema(name, description, parameters),
-                          handler=_handler(rb, script, argv, options), check_fn=mac_only, description=description, emoji="🌈")
+                          handler=_handler(rb, script, argv, options, keeper.conversation), check_fn=mac_only, description=description, emoji="🌈")
     sname, sdesc, sparams = tool_defs.STATUS_TOOL
     ctx.register_tool(name=sname, toolset=TOOLSET, schema=tool_defs.schema(sname, sdesc, sparams),
                       handler=lambda args, **kw: _dumps(status.snapshot(rb)), check_fn=mac_only, description=sdesc, emoji="🌈")
@@ -122,7 +125,7 @@ def register(ctx):
         except Exception as exc:
             logger.warning("rainbowomma: %s", exc)
         try:
-            keeper.session_start()                     # the session's job: its tabs close when it ends
+            keeper.session_start(kwargs.get("session_id") or "")   # the session's job: its tabs close when it ends
         except Exception as exc:
             logger.warning("rainbowomma session start: %s: %s", type(exc).__name__, exc)
 

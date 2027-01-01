@@ -31,6 +31,13 @@ upgrade prints those in full.
   asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
   A tab Chrome unloaded to save memory, or hasn't loaded yet after a restart, is counted apart (`notLoaded`), and
   `browser-owner status AGENT` names its site and says to reload it before working there.
+- **An agent knows each of its tabs.** `browser-owner my-tabs AGENT` (MCP `my_tabs`, Hermes `rainbow_my_tabs`) lists them one
+  by one: title, site, which task opened it, whether it is in use, stays, or is about to close. When it isn't certain who
+  opened a tab it says "unknown", with the tasks it may belong to.
+- **Several tasks at once in one agent's browser.** The job commands and `open` take `--task` and `--session`, and `job-start`
+  a `--parent` for a sub-agent. Each task ends its own tabs; one another open task may have opened stays. `job-end` gives an
+  action number, and an answer with an old one (`--action`) changes nothing (`stale`). In Hermes, a conversation that ends no
+  longer closes the browser while another works in it. Without an id, everything is as before.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
 - **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
