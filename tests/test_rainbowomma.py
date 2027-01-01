@@ -1271,7 +1271,7 @@ class FakeCDP:
         if line.startswith("GET /json/version"):
             body = json.dumps({"webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/fake"}).encode()
         elif line.startswith("GET /json/list"):
-            body = json.dumps([{"id": t, "type": "page"} for t in self.windows]).encode()
+            body = json.dumps([{"id": t, "type": "page"} for t in getattr(self, "recent", None) or getattr(self, "pages", None) or self.windows]).encode()
         else:
             key = re.search(rb"Sec-WebSocket-Key: (\S+)", req).group(1)
             acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
@@ -3062,6 +3062,7 @@ class LiveCDP:
     def __init__(self, tabs, after=None, rules=(), hot=()):
         self.tabs = {i: [u, False] for i, u in tabs.items()}; self.after, self.keep_rules, self.hot = after or (lambda *x: None), list(rules), hot
         self.mine, self.did, self.t, self.fail = {}, [], 0.0, None
+        self.last_use = lambda: list(self.tabs)
     def __enter__(self): return self
     def __exit__(self, *x): pass
     def call(self, m, p=None, sid=None):
@@ -3638,6 +3639,30 @@ with jb.cdp_for(ta) as c:
 check("tidy (#76): tabSweep's dry run only says what it would close; apply closes it through CDP",
       td_dry["status"] == "would-tidy" and not dry_calls and {x["reason"] for x in td_dry["close"]} == {"duplicate", "blank"}
       and td_app["status"] == "tidied" and sorted(td_app["closed"]) == ["t2", "t3"] and set(ft.pages) == {"t1", "t4"}, (td_dry, td_app))
+def tidy_used(recent, cdp=None, cap=2):
+    """Chrome's own list is in no order; /json/list says `recent` → (closed, what the answer says about the order)"""
+    f_ = FakeTabsCDP({"old": ("https://a.example/", 0.0, False), "blank": ("about:blank", 0.0, False), "mid": ("https://b.example/", 0.0, False), "now": ("https://a.example/", 0.0, False),
+                      "x": ("https://x.example/", 0.0, False)}); f_.recent = recent; a_ = {"name": "alpha", "port": f_.port}
+    with jb.cdp_for(a_) as c:
+        if cdp: cdp(c)
+        r_ = rt.tidy(c, tmp / "tidy-used", "alpha", max_tabs=cap, apply=True); return sorted(r_["closed"]), r_.get("lastUse")
+def no_answer(c):
+    def bad(): raise OSError("down")
+    c.last_use = bad
+us_ = [tidy_used(["now", "mid", "x", "old", "blank"]), tidy_used(["old", "x", "mid", "blank", "now"]), tidy_used(["blank", "now", "mid", "x", "old"], cap=9),
+       tidy_used(["now", "mid"]), tidy_used(["now"], no_answer), tidy_used(["now"], lambda c: setattr(c, "last_use", None))]
+check("tidy: the tab used last, and the last used copy of two, stay, by Chrome's own word for it; when Chrome doesn't say, only blank tabs close",
+      us_ == [(["blank", "old", "x"], None), (["blank", "mid", "now"], None), (["old"], None)] + [(["blank"], "unknown")] * 3, us_)
+slow_ = LiveCDP({"now": "https://a.example/", "d1": "https://a.example/", "d2": "https://a.example/", "b": "https://b.example/"}); gone_ = set(); slow_call = slow_.call
+def closing_slowly(m, p=None, sid=None):
+    if m == "Target.closeTarget": gone_.add(p["targetId"]); return {}
+    return slow_call(m, p, sid)
+slow_.call = closing_slowly; slow_.last_use = lambda: [i for i in slow_.tabs if i not in gone_]
+slow_r = rt.tidy(slow_, tmp / "tidy-used", "alpha", apply=True)["closed"]
+check("tidy: a tab Chrome is still closing doesn't stop the rest of the pass", slow_r == ["d1", "d2"], slow_r)
+pipe_c = type("C", (), {"__init__": lambda self, *a, **k: None}); cdp_was, jb.Cdp = jb.Cdp, pipe_c
+pipe_o = [hasattr(jb.cdp_for({"name": "alpha", "port": 1, **x}), "last_use") for x in ({}, {"cdp": "pipe"})]; jb.Cdp = cdp_was
+check("tidy: on a port the order of use is asked from Chrome; over the pipe nothing says it", pipe_o == [True, False], pipe_o)
 fi_ = FakeTabsCDP({"home": ("https://docs.example/", 0.0, False)}); ia = {"name": "bravo", "port": fi_.port}
 with jb.cdp_for(ia) as c:
     rt.job_start(c, tshared, "bravo")

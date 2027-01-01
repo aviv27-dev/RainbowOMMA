@@ -457,13 +457,27 @@ def is_blank(url):
     return url.strip() in BLANK or url.startswith("chrome://newtab") or url.startswith("chrome://new-tab-page")
 
 
-def tidy_plan(pages, max_tabs=MAX_TABS, drop_urls=()):
+def by_last_use(cdp, pages):
+    """→ (the pages, most recently used first, True), or (the pages, False) when Chrome doesn't say: Target.getTargets has no
+    order, only a port's /json/list does (browser-owner's cdp_for brings it as `last_use`)"""
+    ask = getattr(cdp, "last_use", None)
+    try:
+        at = {i: n for n, i in enumerate(ask() or ())} if ask else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        at = {}
+    if not pages or any(p["id"] not in at for p in pages):
+        return pages, False
+    return sorted(pages, key=lambda p: at[p["id"]]), True
+
+
+def tidy_plan(pages, max_tabs=MAX_TABS, drop_urls=(), ordered=True):
     """the tabs to close (no I/O), each with its reason — "job" (a finished job left it), "duplicate" (the same address in a
-    more recently used tab), "blank", "over-cap" (the least recently used past max_tabs). Chrome lists tabs most recently
-    used first. Never closed: a tab another client is attached to, the most recently used tab, and the browser's last tab."""
+    more recently used tab), "blank", "over-cap" (the least recently used past max_tabs). pages: most recently used
+    first (by_last_use). Never closed: a tab another client is attached to, the most recently used tab, and the browser's last
+    tab. Not ordered: which tab was used last isn't known, so no duplicate and no tab past max_tabs closes"""
     if not pages:
         return []
-    protected = {p["id"] for p in pages if p.get("attached")} | {pages[0]["id"]}
+    protected = {p["id"] for p in pages if p.get("attached")} | ({pages[0]["id"]} if ordered else set())
     drop = set(drop_urls)
     close, seen = [], {p["url"] for p in pages if p["id"] in protected and not is_blank(p["url"])}
     for p in pages:
@@ -473,13 +487,13 @@ def tidy_plan(pages, max_tabs=MAX_TABS, drop_urls=()):
             close.append(dict(p, reason="job"))
         elif is_blank(p["url"]):
             close.append(dict(p, reason="blank"))
-        elif p["url"] in seen:
+        elif ordered and p["url"] in seen:
             close.append(dict(p, reason="duplicate"))
         else:
             seen.add(p["url"])
     gone = {c["id"] for c in close}
     left = [p for p in pages if p["id"] not in gone]
-    extra = len(left) - max(1, int(max_tabs))
+    extra = len(left) - max(1, int(max_tabs)) if ordered else 0
     for p in reversed(left):                                  # least recently used first
         if extra <= 0:
             break
@@ -503,11 +517,14 @@ def tidy(cdp, shared, agent, max_tabs=MAX_TABS, apply=False):
     left (`lastJobUrls`, kept by idle-stop) are closed too — so a relaunch brings back the session without them."""
     d = load_state(jobs_path(shared, agent))
     drop = d.get("lastJobUrls") or ()
-    plan_ = tidy_plan(pages_of(cdp), max_tabs, drop)
     closed = []
+    def plan_now():                                          # Chrome may list a tab it is still closing: not one of the open ones
+        pages, ordered = by_last_use(cdp, [p for p in pages_of(cdp) if p["id"] not in closed])
+        return tidy_plan(pages, max_tabs, drop, ordered), ordered
+    plan_, ordered = plan_now()
     for c in plan_ if apply else ():                         # a new plan before each: its twin may be gone, or it is the one in use now
         try:
-            still = {(x["id"], x["url"]) for x in tidy_plan(pages_of(cdp), max_tabs, drop)}
+            still = {(x["id"], x["url"]) for x in plan_now()[0]}
         except (OSError, ValueError, KeyError):
             break
         if (c["id"], c["url"]) in still and close_tab(cdp, c["id"], c["url"]):
@@ -516,7 +533,8 @@ def tidy(cdp, shared, agent, max_tabs=MAX_TABS, apply=False):
         d.pop("lastJobUrls")
         save_state(jobs_path(shared, agent), d)
     return {"status": ("tidied" if apply else "would-tidy") if plan_ else "nothing", "maxTabs": int(max_tabs),
-            "close": [{"id": c["id"], "site": host(c["url"]), "reason": c["reason"]} for c in plan_], "closed": closed}
+            "close": [{"id": c["id"], "site": host(c["url"]), "reason": c["reason"]} for c in plan_], "closed": closed,
+            **({} if ordered else {"lastUse": "unknown"})}
 
 
 def idle_close(cdp, shared, agent):

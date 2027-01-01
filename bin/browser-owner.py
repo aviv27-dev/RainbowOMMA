@@ -1219,7 +1219,15 @@ def cdp_for(a, timeout=5.0):
     c = Cdp(None, timeout, unix=str(SHARED / "cdp" / a["name"] / "cdp.sock")) if a.get("cdp") == "pipe" else Cdp(a["port"], timeout)
     c.keep_rules = a.get("keepTabs") or []        # keepTabs: those tabs read as in use — nothing closes or reloads them
     c.held = lambda: rainbow_hold.get(a["name"])  # its person has the browser: no housekeeping under them (rainbow_tabs.in_the_way)
+    if a.get("cdp") != "pipe":
+        c.last_use = lambda: pages_by_last_use(a["port"])      # the pipe has nothing that says it
     return c
+
+
+def pages_by_last_use(port):
+    """the page tabs' ids, most recently used first: the one thing /json/list says and CDP doesn't. Raises on any failure"""
+    with LOCAL.open(f"http://127.0.0.1:{port}/json/list", timeout=3) as r:
+        return [x["id"] for x in json.loads(r.read()) if x.get("type") == "page"]
 
 
 def _cdp_browser_calls(port, calls, timeout=5.0):
@@ -1248,8 +1256,7 @@ def restore_windows(a):
         shown = []
         if a.get("cdp") != "pipe":
             try:                                 # Chrome lists the most recently active page first: the one already shown
-                with LOCAL.open(f"http://127.0.0.1:{a['port']}/json/list", timeout=3) as r:
-                    shown = [x["id"] for x in json.loads(r.read()) if x.get("type") == "page"][:1]
+                shown = pages_by_last_use(a["port"])[:1]
             except Exception:
                 shown = []
         else:

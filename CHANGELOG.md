@@ -46,6 +46,8 @@ upgrade prints those in full.
 - Opening the panel closes an older version's panel server only when it is this `RAINBOW_HOME`'s. One that can't be told is
   left running, and the message says how to close it.
 - The panel didn't open when the Mac's name lookup was slow (its server waited for DNS as it started).
+- The tidy pass could misjudge which tab was used last. It now asks Chrome for that, and when Chrome can't say (pipe mode)
+  it closes only blank tabs and a finished job's: duplicates and tabs past `maxTabs` stay.
 - Tab housekeeping (a job's end, idle-stop, the tidy pass, the CPU sweep) looks at each tab again right before it closes or
   reloads it, and leaves it alone when it is in use, changed, or can't be told. Nothing closes while the agent waits for you.
 - Tabs a finished job left open were forgotten when the next job ended within their minute, and stayed open. They now
