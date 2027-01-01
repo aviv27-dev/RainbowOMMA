@@ -3054,6 +3054,79 @@ def two_jobs(who, second=(), used=False):
 two_ = [two_jobs("alpha"), two_jobs("bravo", ["C"]), two_jobs("charlie", used=True)]
 check("job tabs (#191): the end of a second job doesn't forget what the first one left: it closes at its own time, the second is asked only about its own; a tab in use again stays",
       two_ == [([], [], [], ["B"], ["A"]), (["C"], ["C"], [], ["B"], ["A"]), ([], [], [], [], ["A", "B"])], two_)
+
+# a tab that is used again while the housekeeping runs stays: every closing path, and the reload, looks again right before
+class LiveCDP:
+    """page tabs whose state changes while somebody else looks: after(self, method, params) runs after each command. A tab reads
+    as attached while any session is on it, the housekeeping's own included"""
+    def __init__(self, tabs, after=None, rules=(), hot=()):
+        self.tabs = {i: [u, False] for i, u in tabs.items()}; self.after, self.keep_rules, self.hot = after or (lambda *x: None), list(rules), hot
+        self.mine, self.did, self.t, self.fail = {}, [], 0.0, None
+    def __enter__(self): return self
+    def __exit__(self, *x): pass
+    def call(self, m, p=None, sid=None):
+        p = p or {}; out = {}
+        if (self.fail and self.fail(self, m)) or (m == "Target.closeTarget" and p["targetId"] not in self.tabs): raise OSError("no answer")
+        if m == "Target.getTargets":
+            out = {"targetInfos": [{"targetId": i, "type": "page", "url": u, "attached": att or i in self.mine.values()} for i, (u, att) in self.tabs.items()]}
+        elif m == "Target.attachToTarget": self.mine["s" + p["targetId"]] = p["targetId"]; out = {"sessionId": "s" + p["targetId"]}
+        elif m == "Target.detachFromTarget": self.mine.pop(p["sessionId"], None)
+        elif m == "Performance.getMetrics":
+            self.t += 1; out = {"metrics": [{"name": "Timestamp", "value": self.t}, {"name": "TaskDuration", "value": self.t * (0.9 if self.mine[sid] in self.hot else 0)}]}
+        elif m == "Target.closeTarget": self.tabs.pop(p["targetId"]); self.did.append(("close", p["targetId"]))
+        elif m == "Page.reload": self.did.append(("reload", self.mine[sid]))
+        self.after(self, m, p); return out
+U3 = {"A": "https://a.example/", "B": "https://b.example/", "C": "https://c.example/"}
+def busy(c): c.tabs["C"][1] = True
+def moves(c): c.tabs["C"][0] = "https://c.example/form"
+def kept_now(c): c.keep_rules.append({"match": "c.example", "keep": 1, "why": "x"})
+def taken(c): c.held = lambda: {"state": "needs-permission"}
+def once_closed(change): return lambda c, m, p: change(c) if m == "Target.closeTarget" and "C" in c.tabs else None
+def by_job(c, how="answer"):
+    sh_ = tmp / "recheck-job"; rt.save_state(rt.jobs_path(sh_, "alpha"), {"start": 1.0, "before": ["A"], "pending": {i: {"closeAfter": 5.0, "url": U3[i]} for i in "BC"}})
+    return rt.job_close(c, sh_, "alpha", now=9.0, only_expired=how == "time")["closed"]
+def by_idle(c): by_job(LiveCDP({})) ; sh_ = tmp / "recheck-idle"; rt.save_state(rt.jobs_path(sh_, "alpha"), {"pending": {"B": {}, "C": {}}}); return rt.idle_close(c, sh_, "alpha")["closed"]
+def by_tidy(c): return rt.tidy(c, tmp / "recheck-tidy", "alpha", max_tabs=1, apply=True)["closed"]
+paths_ = {"the job's answer": by_job, "the job's time": lambda c: by_job(c, "time"), "idle-stop": by_idle}
+again_ = {(w, ch.__name__): sorted(f(LiveCDP(U3, once_closed(ch)))) for w, f in paths_.items() for ch in (busy, moves, kept_now, taken)}
+check("closing tabs: one that gets a client, another address or a keepTabs rule while the others close stays, and nothing closes once its person has the browser",
+      all(v == ["B"] for v in again_.values()), again_)
+# the tidy pass closes the least recently used first: C, then B
+def b_busy(c): c.tabs["B"][1] = True
+def b_moves(c): c.tabs["B"][0] = "https://b.example/form"
+def b_front(c): c.tabs = {"B": c.tabs["B"], "A": c.tabs["A"]}
+tidy_ = {ch.__name__: by_tidy(LiveCDP(U3, lambda c, m, p, ch=ch: ch(c) if m == "Target.closeTarget" and len(c.tabs) == 2 else None)) for ch in (b_busy, b_moves, b_front, taken)}
+twin_ = LiveCDP({"A": "https://a.example/", "B": "https://a.example/"}); twin_.after = lambda c, m, p: c.tabs["A"].__setitem__(0, "https://z.example/") if m == "Target.getTargets" else None
+tidy_["twin"] = rt.tidy(twin_, tmp / "recheck-tidy", "alpha", apply=True)["closed"]
+check("the tidy pass: a tab that is used again, or comes to the front, while another closes stays; so does a duplicate whose twin went elsewhere",
+      {k: v for k, v in tidy_.items() if k != "b_front"} == {"b_busy": ["C"], "b_moves": ["C"], "taken": ["C"], "twin": []} and "B" not in tidy_["b_front"], tidy_)
+def by_sweep(change, reloaded, tabs=U3, apply=True, fail=None):
+    """C is hot: change(c) happens during the measurement → (what was done to a tab, what the answer says about C, sessions left)"""
+    sh_ = tmp / "recheck-sweep"; old_ = {"firstSeen": 0, "url": U3["C"], "urlSince": 0, "hotSince": 1.0, "reloaded": reloaded}; rt.save_state(rt.state_path(sh_, "alpha"), {"tabs": {"C": old_}})
+    c = LiveCDP(tabs, hot=("C",)); c.fail = fail
+    r_ = rt.sweep_agent({"name": "alpha"}, rt.config({}), apply, lambda a: {"status": "up"}, sh_, lambda a, timeout: c, now=1e6, sleep=lambda s: change(c))
+    return c.did, [(x["action"], x["done"]) for x in r_["tabs"] if x["id"] == "C"], c.mine
+def nothing(c): pass
+def goes(c): c.tabs.pop("C")
+sw_ = {(ch.__name__, re_): by_sweep(ch, re_) for ch in (nothing, busy, moves, kept_now, taken, goes) for re_ in (False, True)}
+check("the CPU sweep: with nobody in it the hot tab is reloaded, and later closed; its own measurement isn't taken for a client",
+      sw_[("nothing", False)] == ([("reload", "C")], [("reload", True)], {}) and sw_[("nothing", True)] == ([("close", "C")], [("close", True)], {}), sw_)
+check("the CPU sweep: a tab that gets a client, another address, a keepTabs rule or its person during the measurement is neither closed nor reloaded",
+      all(v == ([], [("skip-in-use", False)], {}) for k, v in sw_.items() if k[0] != "nothing"), sw_)
+def alone(c): c.tabs.pop("A"); c.tabs.pop("B")
+mute_ = []
+def no_list(c, m): mute_.append(m); return m == "Target.getTargets" and mute_.count(m) > 1
+one_, deaf_ = by_sweep(alone, True), by_sweep(nothing, True, fail=no_list)
+deaf2_ = LiveCDP(U3); deaf2_.fail = lambda c, m: m == "Target.getTargets" and c.did
+check("housekeeping: the tab that became the last one stays, and without an answer about a tab nothing closes",
+      one_[0] == [] and one_[1] == [("skip-last-tab", False)] and deaf_[0] == [] and deaf_[1] == [("close", False)] and by_job(deaf2_) == ["B"] and by_job(LiveCDP({"B": U3["B"], "C": U3["C"]})) == ["B"], (one_, deaf_, deaf2_.did))
+gone_on = LiveCDP(dict(U3, C="https://c.example/other")); t_ans = by_job(gone_on, "time"); t_left = rt.load_state(rt.jobs_path(tmp / "recheck-job", "alpha"))["pending"]
+check("job tabs: when its time runs out, a tab that went to another address since the job ended is somebody's: it stays, and is off the list", t_ans == ["B"] and t_left == {}, (t_ans, t_left))
+fin_ = LiveCDP(U3, rules=[{"match": "a.example", "keep": 1, "why": "stayUp"}]); fin_.tabs["B"][1] = fin_.tabs["C"][1] = True
+check("finish: a client left behind by the session that ended still doesn't keep a tab, only keepTabs and stayUp do", rt.close_tabs(fin_, ["A", "B", "C"], attached_too=True) == ["B", "C"], fin_.did)
+with jb.cdp_for({"name": "alpha", "port": fj3.port}) as c:
+    jb.rainbow_hold.resume("alpha"); h0_ = c.held(); jb.rainbow_hold.hold("alpha", "needs-permission", "may I"); h1_ = c.held(); jb.rainbow_hold.resume("alpha")
+check("housekeeping asks the agent's own hold, as it is at that moment", h0_ is None and h1_["state"] == "needs-permission", (h0_, h1_))
 check("job tabs (#43): an agent ends and keeps only its own job's tabs", as_agent("browser-owner job-end bravo", "alpha") == 2
       and as_agent("browser-owner job-keep bravo x", "alpha") == 2)
 with jb.cdp_for({"name": "x", "port": fj3.port}) as c:
