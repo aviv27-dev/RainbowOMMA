@@ -323,7 +323,9 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   `none` (no `--restore-last-session`: a fresh window). On `start` (not when the human opens it) and before every
   idle-stop, a tidy pass (`tidy_plan()`, no I/O) closes exact-duplicate URLs (the most recently used copy stays), blank
   and new-tab pages, and the least recently used tabs past `maxTabs` (default 8). Never: a tab another client is
-  attached to, the most recently used tab, the browser's last tab. It follows `tabSweep.mode`: a dry run reports (log,
+  attached to, the most recently used tab, the browser's last tab. The order of use is Chrome's `/json/list` on a port;
+  `Target.getTargets` has none, so in pipe mode (or without an answer) only blank tabs and a finished job's close, and the
+  answer says `"lastUse": "unknown"`. It follows `tabSweep.mode`: a dry run reports (log,
   answer), `apply` closes. Before idle-stop the tabs the agent's job opened close first, with no question asked — the
   agent is idle by definition — and their addresses are kept (`lastJobUrls`), so the restored session drops them once.
   Human-activated tabs aren't tracked, so the pass never runs while the human is the one opening the browser.
