@@ -313,6 +313,14 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   The sweep detaches its own measurement first, so it neither counts as a client nor hides one. Chrome has no "close
   unless attached": a client that comes in between that look and the command right after it isn't seen. Text a person
   typed into a tab with no client isn't seen either.
+- **Tasks and conversations** (#203). `tabs-job-AGENT.json` holds the job without an id, and under `tasks` one record per
+  `--task` or `--session`: when it began, the tabs that were there before, its own for certain (`open --task`, or a
+  sub-agent's), what it keeps, what waits to close, its conversation, its parent, and an action number. Chrome doesn't say
+  who opened a tab, so a tab that appeared while two tasks were open is "maybe" both's: the first to end leaves it, the last
+  one is asked. One that may be the job's without an id closes only by an answer, never by time. A record counts only in the
+  run of the browser it began in (`Target.getBrowserContexts`' default context) and for 24 hours; after that its tabs
+  are left alone. When the run can't be told, nothing closes for a task. Two writers wait for each other (`jobs_lock`). The
+  record coordinates; it isn't a security boundary. A person's click still holds the agent's whole browser.
 - **State and reports.** `$RAINBOW_HOME/state/tabs-AGENT.json` (first seen, URL since, hot since, reloaded), the
   agent's lock while it runs; each action a log line, each done one a receipt (the site's host only); a notification
   for every close; with `--scheduled` (the launchd job), the day's totals, and one summary notification the next day.

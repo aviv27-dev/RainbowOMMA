@@ -1236,7 +1236,7 @@ check("mcp: initialize answers the client's protocol version; the notification g
       [m["id"] for m in got] == [0, 1, 2, 3, 4, 5] and got[0]["result"]["protocolVersion"] == init["params"]["protocolVersion"], got[:1])
 check("mcp: the tools — ports, processes, the agent's own browser",
       {"lease_port", "release_port", "who_port", "whose_process", "stop_process", "my_processes", "browser_status", "start_my_browser",
-       "recover_my_browser", "take_screen", "release_screen", "ask_human_approval", "take_login", "ask_login_code", "release_login", "open_in_my_browser", "job_start", "job_end", "keep_tabs", "close_job_tabs"} == set(names), names)
+       "recover_my_browser", "take_screen", "release_screen", "ask_human_approval", "take_login", "ask_login_code", "release_login", "open_in_my_browser", "job_start", "job_end", "keep_tabs", "close_job_tabs", "my_tabs"} == set(names), names)
 lp = got[2]["result"]
 check("mcp lease_port: a port from Alpha's own range, as structured JSON", not lp["isError"] and 41000 <= lp["structuredContent"]["port"] <= 41099, lp)
 check("mcp who_port: 3000 is the human's", got[3]["result"]["structuredContent"]["owner"] == "human")
@@ -3132,6 +3132,133 @@ check("job tabs (#43): an agent ends and keeps only its own job's tabs", as_agen
       and as_agent("browser-owner job-keep bravo x", "alpha") == 2)
 with jb.cdp_for({"name": "x", "port": fj3.port}) as c:
     check("job-end (#43): without a job-start it says how to begin, and closes nothing", rt.job_end(c, jshared, "nobody")[0] == 2)
+
+# ── tabs by task and conversation (#203) ──
+class TaskCDP(LiveCDP):
+    """a browser with a run id; open(tab, opener): a new tab"""
+    def __init__(self, tabs=None, run="run-1", **kw):
+        super().__init__(dict(tabs or {"home": "https://home.example/"}), **kw); self.run, self.openers, self.old = run, {}, False
+    def open(self, *ids, opener=None):
+        for i in ids:
+            self.tabs = {i: [f"https://{i}.example/", False], **self.tabs}
+            if opener: self.openers[i] = opener
+    def call(self, m, p=None, sid=None):
+        if m == "Target.getBrowserContexts":
+            if self.run is None: raise OSError("no answer")
+            return {} if self.old else {"browserContextIds": [], "defaultBrowserContextId": self.run}
+        if m == "Target.createTarget":
+            self.open("made"); return {"targetId": "made"}
+        out = super().call(m, p, sid)
+        for x in out.get("targetInfos", []): x.update(openerId=self.openers.get(x["targetId"]), browserContextId=self.run)
+        return out
+old_c = TaskCDP(); old_c.old = True
+check("tasks (#203): the browser's run is read from Chrome, from an older one too; asking for it isn't the agent working",
+      rt.browser_run(TaskCDP()) == rt.browser_run(old_c) == "run-1" and rt.browser_run(TaskCDP(run=None)) is None and not jb.rainbow_presence.counts_as_activity("Target.getBrowserContexts"))
+tn_ = [0]
+def tasks_home():
+    tn_[0] += 1; return tmp / f"tasks-{tn_[0]}"
+TK = rt.task_key
+def t_start(c, h, task=None, now=100.0, **kw): return rt.job_start(c, h, "alpha", now=now, key=TK(task, None if task else kw.get("session")), **kw)
+def t_end(c, h, task=None, now=200.0, session=None): return rt.job_end(c, h, "alpha", now=now, key=TK(task, None if task else session))[1]
+def t_close(c, h, task=None, now=201.0, session=None, **kw): return rt.job_close(c, h, "alpha", now=now, key=TK(task, None if task else session), **kw)
+ids_ = lambda r: sorted(x["id"] for x in r.get("close") or [])     # noqa: E731
+def recs(h): return rt.load_state(rt.jobs_path(h, "alpha")).get("tasks") or {}
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_start(c, h, "T2", now=110.0); c.open("b1")
+e1 = t_end(c, h, "T1"); x1 = t_close(c, h, "T1", action=e1["action"]); e2 = t_end(c, h, "T2", now=210.0); x2 = t_close(c, h, "T2", now=211.0)
+check("tasks (#203): two at once: each ends its own tabs; one either may have opened stays until the other ends",
+      ids_(e1) == ["a1"] and e1["shared"] == ["b1"] and x1["closed"] == ["a1"] and ids_(e2) == ["b1"] and x2["closed"] == ["b1"] and set(c.tabs) == {"home"}, (e1, x1, e2, x2))
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); t_start(c, h, "T2"); c.open("b1"); cl_ = rt.job_claim(c, h, "alpha", "b1", TK("T2"), now=120.0)
+e1 = t_end(c, h, "T1"); e2 = t_end(c, h, "T2")
+check("tasks (#203): a tab opened for a task by name is its own, for certain: another open task isn't asked about it, and doesn't hold it",
+      cl_ and ids_(e1) == [] and ids_(e2) == ["b1"] and not e2.get("shared") and not rt.job_claim(c, h, "alpha", "b1", TK("T9"), now=120.0), (e1, e2))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); old_ = t_end(c, h, "T1")["action"]; t_start(c, h, "T1", now=210.0); c.open("a2"); new_ = t_end(c, h, "T1", now=220.0)
+late_c = t_close(c, h, "T1", now=221.0, action=old_); late_k = rt.job_keep(h, "alpha", ["a2"], key=TK("T1"), action=old_); still_ = set(c.tabs)
+good_ = t_close(c, h, "T1", now=222.0, action=new_["action"])
+check("tasks (#203): an answer about an earlier action changes nothing and is counted; the right one closes",
+      new_["action"] > old_ and late_c["status"] == late_k["status"] == "stale" and still_ == {"home", "a1", "a2"} and good_["closed"] == ["a2"]
+      and recs(h)["task:T1"]["lateAnswers"] == 2, (old_, new_, late_c, late_k, good_, recs(h)))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "P"); c.open("p1"); t_start(c, h, "S", now=110.0, parent="P"); c.open("s1"); es = t_end(c, h, "S"); ep = t_end(c, h, "P", now=210.0)
+c2, h2 = TaskCDP(), tasks_home(); t_start(c2, h2, "P"); t_start(c2, h2, "S", now=110.0, parent="P"); c2.open("s1"); ep2 = t_end(c2, h2, "P"); es2 = t_end(c2, h2, "S", now=210.0)
+check("tasks (#203): a sub-agent's tabs go to its parent at its end, with no question, and the parent is asked; a parent that ends first leaves them, and then the sub-agent is asked",
+      es["status"] == "handed-over" and es["to"] == "P" and [x["id"] for x in es["tabs"]] == ["s1"] and ids_(ep) == ["p1", "s1"]
+      and ids_(ep2) == [] and ep2["shared"] == ["s1"] and ids_(es2) == ["s1"] and t_start(c, h, "X", parent="X")["status"] == "refused", (es, ep, ep2, es2))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_end(c, h, "T1"); c.run = "run-2"
+r1 = t_close(c, h, "T1"); r2 = t_close(c, h, now=9e3, only_expired=True)
+c2, h2 = TaskCDP(), tasks_home(); t_start(c2, h2, "T1"); c2.run = "run-2"; c2.tabs = {"back": ["https://a1.example/", False], "home": ["https://home.example/", False]}; r3 = t_end(c2, h2, "T1")
+c3, h3 = TaskCDP(), tasks_home(); t_start(c3, h3, "T1"); c3.open("a1"); t_end(c3, h3, "T1"); c3.run = None
+r4 = t_close(c3, h3, "T1"); r5 = t_close(c3, h3, now=9e3, only_expired=True); r6 = rt.job_end(c3, h3, "alpha", now=210.0, key=TK("T1")); n_ = t_start(c3, h3, "T5")
+check("tasks (#203): after a restart of the browser, or when its run can't be told, nothing closes for a task: what came back stays",
+      not r1["closed"] and not r2["closed"] and set(c.tabs) == {"home", "a1"} and r3["status"] == "nothing" and ids_(r3) == [] and not recs(h2)
+      and not r4["closed"] and not r5["closed"] and r6[0] == 1 and n_["status"] == "failed" and "a1" in c3.tabs, (r1, r2, r3, r4, r5, r6, n_))
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_end(c, h, "T1"); disk_ = t_close(TaskCDP({"home": "x", "a1": "https://a1.example/"}), h, "T1")
+check("tasks (#203): the record is on the disk: a new connection (the broker restarted) goes on from it", disk_["closed"] == ["a1"], disk_)
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_start(c, h, "T2", now=150.0); day_ = t_end(c, h, "T2", now=100.0 + rt.TASK_MAX_S); gone_ = t_end(c, h, "T1", now=101.0 + rt.TASK_MAX_S)
+check("tasks (#203): a task nobody ended stops counting after a day; its tabs are left alone", day_["status"] == "nothing" and not day_.get("shared") and gone_["status"] == "refused" and "a1" in c.tabs, (day_, gone_))
+
+def no_id(ts):
+    c = TaskCDP(); h = tasks_home(); rt.job_start(c, h, "alpha", now=100.0); c.open("a1")
+    return c, h, rt.job_end(c, h, "alpha", now=200.0)[1]
+c, h, e0 = no_id(0); x0 = rt.job_close(c, h, "alpha", now=201.0)
+check("tasks (#203): without an id everything is as before: one job, no run asked for", ids_(e0) == ["a1"] and x0["closed"] == ["a1"] and "--" not in e0["keep"] and not recs(h), (e0, x0))
+c, h = TaskCDP(), tasks_home(); rt.job_start(c, h, "alpha", now=100.0); t_start(c, h, "T1", now=110.0); c.open("a1"); e1 = t_end(c, h, "T1")
+by_t = t_close(c, h, now=9e3, only_expired=True); by_a = t_close(c, h, "T1", now=9e3)
+check("tasks (#203): a tab that may be the job's without an id is asked about, and closes only by an answer, never by time",
+      e1["close"][0].get("onlyIfYouSay") and not by_t["closed"] and by_a["closed"] == ["a1"], (e1, by_t, by_a))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); rt.job_start(c, h, "alpha", now=now_); t_start(c, h, "T1", now=now_); c.open("a1", "a0"); t_end(c, h, "T1", now=now_); rt.job_keep(h, "alpha", ["a1"], key=TK("T1"))
+t_start(c, h, "T0", now=now_ - 9); by_idle_ = rt.idle_close(c, h, "alpha"); rt.job_start(c, h, "alpha", now=now_); k_ = recs(h)
+check("tasks (#203): a job without an id that begins keeps the tasks' records; what a task kept isn't closed for another", set(k_) == {"task:T0"} and by_idle_["closed"] == ["a0"] and "a1" in c.tabs, (k_, by_idle_))
+
+# conversations: a task belongs to one; the conversation's end ends its tasks
+c, h = TaskCDP(), tasks_home(); t_start(c, h, session="c1"); c.open("m1"); t_start(c, h, "T1", now=110.0, session="c1"); c.open("a1"); e1 = t_end(c, h, "T1")
+c.open("m2"); t_start(c, h, "T2", now=210.0, session="c1"); rt.job_claim(c, h, "alpha", "m2", TK("T2"), now=211.0); es = t_end(c, h, now=220.0, session="c1")
+check("tasks (#203): a task in a conversation is asked only about its own tabs; the conversation's end takes its tasks with it",
+      ids_(e1) == ["a1"] and not e1.get("shared") and ids_(es) == ["a1", "m1", "m2"] and set(recs(h)) == {"session:c1"}, (e1, es, recs(h)))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); t_start(c, h, session="c1", now=now_); c.open("m1"); t_start(c, h, "T7", now=now_, session="c2"); c.open("z1"); ot_ = (rt.others_open(c, h, "alpha", "c1"), rt.others_open(c, h, "alpha", "c2"))
+t_end(c, h, now=now_ + 1, session="c1"); ot2_ = rt.others_open(c, h, "alpha", "c2")
+check("tasks (#203): a conversation sees the other's open task, and not its own", ot_ == (True, True) and ot2_ is False, (ot_, ot2_))
+fin2 = load("browser-owner.py"); fin2.SHARED = tasks_home(); fin2.view = lambda a, st=None, rows=None: {"status": "up"}; fin2.processes = lambda: []; fin2.tree_of = lambda a, rows: ([7], [7]); fin2.AUTH_LEASES = lambda: {}
+fin2.log = lambda a, m: None; stop_ = []; fin2.terminate_tree = lambda tree, rows=None, grace=8.0: stop_.append(1) or []
+c = TaskCDP(); fin2.cdp_for = lambda a, timeout=5.0: c; fa2 = dict(CHARLIE_A, name="alpha", state=str(tmp / "finish-two.json"), peers=["alpha"]); now_ = time.time()
+rt.job_start(c, fin2.SHARED, "alpha", now=now_ - 9, key=TK(None, "c1")); c.open("m1"); rt.job_start(c, fin2.SHARED, "alpha", now=now_ - 5, key=TK(None, "c2")); c.open("z1")
+fa_ = fin2.do_finish(fa2, "alpha", "c1")[1]; left_ = set(c.tabs); up_ = list(stop_); fb_ = fin2.do_finish(fa2, "alpha", "c2")[1]
+check("finish (#203): a conversation's end closes its own tabs while another one works; the last one's end closes the browser",
+      fa_["status"] == "kept" and fa_["closed"] == ["m1"] and left_ == {"home", "z1"} and not up_ and fb_["status"] == "stopped" and stop_ == [1], (fa_, left_, fb_))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); rt.job_start(c, h, "alpha", now=now_, key=TK(None, "c1")); c.open("m1"); t_start(c, h, "T1", now=now_, session="c9"); c.open("a1"); idle_ = rt.idle_close(c, h, "alpha")
+check("idle-stop (#203): a conversation's tabs close as before; what an open task has comes back with the browser", idle_["closed"] == ["m1"] and "a1" in c.tabs and set(recs(h)) == {"task:T1"}, (idle_, recs(h)))
+
+# the agent sees every tab, one by one
+c, h = TaskCDP(rules=[{"match": "home.example", "keep": 1, "why": "stayUp"}]), tasks_home(); now_ = time.time()
+t_start(c, h, "T1", now=now_, session="c1"); c.open("a1"); rt.job_claim(c, h, "alpha", "a1", TK("T1")); c.open("a2", opener="a1"); t_start(c, h, "T2", now=now_); c.open("q1"); c.tabs["q1"][1] = True
+was_ = json.dumps(rt.load_state(rt.jobs_path(h, "alpha"))); mt = rt.my_tabs(c, h, "alpha"); by_ = {x["id"]: x for x in mt["tabs"]}
+check("my-tabs (#203): every tab with what it is, whose it is and whether it is in use; its opener is said only when certain, else unknown with who it may be; nothing changes",
+      mt["count"] == 4 and [x["id"] for x in mt["tabs"]] == ["q1", "a2", "a1", "home"] and by_["a1"]["openedBy"] == by_["a2"]["openedBy"] == {"task": "T1", "conversation": "c1"}
+      and by_["q1"]["openedBy"] == "unknown" and by_["q1"]["maybe"] == [{"task": "T1", "conversation": "c1"}, {"task": "T2"}] and by_["q1"]["inUse"]
+      and by_["home"]["openedBy"] == "unknown" and "maybe" not in by_["home"] and by_["home"]["stays"] == "stayUp" and not by_["home"]["inUse"] and not c.did
+      and json.dumps(rt.load_state(rt.jobs_path(h, "alpha"))) == was_ and "url" not in by_["a1"], mt)
+t_end(c, h, "T1", now=now_ + 1); mt2 = {x["id"]: x for x in rt.my_tabs(c, h, "alpha", now=now_ + 2)["tabs"]}
+check("my-tabs (#203): a tab about to close says in how many seconds", mt2["a1"].get("closing") == 59, mt2)
+op_ = load("browser-owner.py"); op_.SHARED = tasks_home(); op_.healthy = lambda a, timeout=2.0: True; op_.auth_sites = lambda path=None: []; op_.log = lambda a, m: None; op_.window_minimized = lambda *a: False
+op_.do_front = lambda a: (1, {}); c = TaskCDP(); op_.cdp_for = lambda a, timeout=5.0: c; rt.job_start(c, op_.SHARED, "alpha", key=TK("T1")); op_.rainbow_hold.resume("alpha")
+o1_, o2_, o3_ = (op_.do_open({"name": "alpha", "label": "Alpha"}, "https://made.example/", "alpha", k)[1] for k in (TK("T1"), TK("T9"), None))
+check("open --task (#203): the tab is recorded as that task's; an unknown task says it wasn't recorded; without an id nothing is added",
+      o1_["recorded"] is True and o2_["recorded"] is False and "recorded" not in o3_ and recs(op_.SHARED)["task:T1"]["mine"] == ["made"], (o1_, o2_, o3_))
+bad_ids = []
+for v_ in ("-x", " x", "a\nb", "x" * 201):
+    try: TK(v_); bad_ids.append(v_)
+    except ValueError: pass
+check("tasks (#203): an id is one line that can't be read as an option; an agent sees and ends only its own", not bad_ids and as_agent("browser-owner my-tabs bravo", "alpha") == 2
+      and as_agent("browser-owner my-tabs alpha", "alpha") == 0 and as_agent("browser-owner job-end alpha --task T1", "alpha") == 0, bad_ids)
+lk_ = tasks_home(); inside_, order_ = threading.Event(), []
+def hold_lock():
+    with rt.jobs_lock(lk_, "alpha"): inside_.set(); threading.Event().wait(0.3); order_.append("first")
+th_ = threading.Thread(target=hold_lock); th_.start(); inside_.wait(5)
+with rt.jobs_lock(lk_, "alpha"): order_.append("second")
+th_.join()
+check("tasks (#203): two conversations that end at the same moment write one after the other", order_ == ["first", "second"], order_)
 
 # ── is the human here? one answer; when nobody is, the working agent's window comes forward (#35) ──
 import rainbow_presence as rpz

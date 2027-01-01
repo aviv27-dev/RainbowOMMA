@@ -55,11 +55,11 @@ If the agent's browser can't be started (you closed it), Hermes falls back to it
 
 Then, in a session: `/rainbow`, or ask the agent to "open example.com in your browser".
 
-## What the agent gets (31 tools, toolset `rainbowomma`)
+## What the agent gets (32 tools, toolset `rainbowomma`)
 
 | | |
 |---|---|
-| Browser | `rainbow_start_browser` · `rainbow_browser_status` · `rainbow_recover_browser` · `rainbow_open_url` · `rainbow_job_start` · `rainbow_job_end` · `rainbow_keep_tabs` · `rainbow_close_job_tabs` · `rainbow_tidy_tabs` |
+| Browser | `rainbow_start_browser` · `rainbow_browser_status` · `rainbow_recover_browser` · `rainbow_open_url` · `rainbow_job_start` · `rainbow_job_end` · `rainbow_keep_tabs` · `rainbow_close_job_tabs` · `rainbow_my_tabs` · `rainbow_tidy_tabs` |
 | Ports | `rainbow_lease_port` · `rainbow_release_port` · `rainbow_who_port` |
 | Processes | `rainbow_whose_process` · `rainbow_stop_process` · `rainbow_my_processes` |
 | Screen | `rainbow_take_screen` · `rainbow_release_screen` |

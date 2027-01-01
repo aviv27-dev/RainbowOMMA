@@ -241,7 +241,8 @@ Every job opens a few tabs, and pages open more. `browser-owner job-start alpha`
 when it's done lists the tabs the job opened (title, site) and asks: `job-keep alpha <id> …` keeps what the agent still
 needs (and the tabs those opened), `job-close alpha` closes the rest — or the scheduled tab job does, a minute later,
 if nobody answers. Never the browser's last tab, never a tab another client drives, never one that was there before.
-MCP tools: `job_start`, `job_end`, `keep_tabs`, `close_job_tabs`.
+MCP tools: `job_start`, `job_end`, `keep_tabs`, `close_job_tabs`. Several tasks at once: add `--task ID` to each.
+`browser-owner my-tabs alpha` (`my_tabs`) shows the agent every tab it has, one by one, and which task it belongs to.
 
 ### 👀 When nobody's at the Mac, the working agent is in front
 `browser-owner presence` answers one question for every tool: is the human here? Yes while a remote-desktop session into
