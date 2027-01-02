@@ -43,6 +43,7 @@
 | `install/com.rainbowomma.heal.plist` | the launchd heal template (every 30 min, at login); `install.sh --with-heal` writes it with absolute paths |
 | `install/com.rainbowomma.agent-office-sweep.plist` | the launchd sweep template; `install.sh --with-sweep` writes it with absolute paths |
 | `.github/workflows/tests.yml`, `release.yml` | tests on macOS for every push and PR · a release from a `v*` tag or by hand from the Actions tab |
+| `tests/offline.py` | runs a test without a network, for every process it starts (Linux: a network namespace; macOS: `sandbox-exec`), and proves it first |
 | `tests/test_rainbowomma.py` | fake process table, fake osascript, fake Chrome — never touches a real browser |
 
 ## 3. browser-owner — behavior that was measured, not guessed

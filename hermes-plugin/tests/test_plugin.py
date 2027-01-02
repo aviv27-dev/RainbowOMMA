@@ -14,6 +14,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tests"))
+import offline  # noqa: E402,F401  (this process reaches this machine only)
 PLUGIN = HERE.parent / "rainbowomma"
 spec = importlib.util.spec_from_file_location("rainbowomma", PLUGIN / "__init__.py", submodule_search_locations=[str(PLUGIN)])
 rb_mod = importlib.util.module_from_spec(spec)

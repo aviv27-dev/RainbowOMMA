@@ -4,6 +4,7 @@ Run: python3 tests/test_panel.py        (the headless-page check runs only where
 """
 import http.client, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
+import offline  # noqa: F401  (this process reaches this machine only)
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"

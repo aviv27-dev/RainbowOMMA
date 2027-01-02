@@ -5,7 +5,9 @@ Thanks for helping! RainbowOMMA runs next to a person's real work, so the bar is
 ## Before you open a pull request
 
 1. **Run the tests:** `python3 tests/test_rainbowomma.py`. They use a fake process table, a fake `osascript` and a fake
-   Chrome, and never start a real browser or app. Keep it that way.
+   Chrome, and never start a real browser or app. Keep it that way. They have no network either: the test's own process
+   is stopped and named at any try, and `python3 tests/offline.py tests/test_rainbowomma.py`, as CI runs it, covers the
+   processes it starts too.
 2. **Every behavior change gets a test** in `tests/test_rainbowomma.py`, built from fakes.
 3. **Keep the API stable.** JSON status words (`started`, `refused`, `blocked`, …), JSON keys and exit codes are parsed
    by agents in the wild. Don't rename them; add new ones instead, and note them in `CHANGELOG.md`.
