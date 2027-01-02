@@ -143,7 +143,7 @@ _last_write = {}
 
 # CDP methods that are not the agent working: RainbowOMMA's own reads and housekeeping, and a client setting up its
 # connection. Everything else an agent sends (Page.navigate, Runtime.evaluate, Input.*, Browser.setDownloadBehavior …) is.
-NOT_ACTIVITY = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|attachToTarget|detachFromTarget|setDiscoverTargets|"
+NOT_ACTIVITY = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|getBrowserContexts|attachToTarget|detachFromTarget|setDiscoverTargets|"
                           r"setAutoAttach|closeTarget|activateTarget)|Browser\.(?:getVersion|getWindowForTarget|close)|SystemInfo\..*|"
                           r"Performance\..*|Page\.getNavigationHistory|Runtime\.runIfWaitingForDebugger|[A-Za-z]+\.(?:enable|disable))$")
 
@@ -185,6 +185,16 @@ def stamp_activity(agent, via, now=None):
         return True
     except Exception:
         return False
+
+
+def window_state(says, maximize):
+    """the state of a browser window, from Chrome's windowState. A window that is maximized and then minimized goes on saying
+    "maximized" on macOS (Chrome looks at that last). Asking Chrome to maximize it tells: it refuses for a minimized window, and
+    does nothing to one that is maximized. maximize(): asks → None (done) or the error's text. → the state, or None: not known"""
+    if says != "maximized":
+        return says or None
+    why = maximize()
+    return "maximized" if why is None else "minimized" if "minimized" in why and "restore it to normal" in why else None
 
 
 def last_activity(agent):

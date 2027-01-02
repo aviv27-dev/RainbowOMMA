@@ -12,11 +12,45 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import unicodedata
 
 LANGS = ("en", "he")
 RTL = {"he"}
 
 M = {
+    "preview.title": {"en": "Who may respond?", "he": "מי רשאי להשיב?"},
+    "preview.note": {"en": "Offline simulation with sample data. No request is sent and no permission is granted.", "he": "הדמיה מקומית עם נתוני דמה. אין שליחת בקשות או הענקת הרשאות."},
+    "preview.agent": {"en": "Agent and scope", "he": "סוכן ותחום הרשאה"},
+    "preview.bravo": {"en": "Bravo · Team A", "he": "Bravo · צוות א׳"},
+    "preview.charlie": {"en": "Charlie · Enterprise B", "he": "Charlie · ארגון ב׳"},
+    "preview.role": {"en": "Responder role", "he": "תפקיד המשיב"},
+    "preview.primary": {"en": "Primary responder", "he": "עובד מוסמך ראשי"},
+    "preview.backup": {"en": "Authorized backup", "he": "מחליף מוסמך"},
+    "preview.scenario": {"en": "Scenario", "he": "תרחיש"},
+    "preview.normal": {"en": "Dismiss a test dialog", "he": "סגירת חלונית בדיקה"},
+    "preview.unreachable": {"en": "Permanent delivery failure", "he": "כשל מסירה סופי"},
+    "preview.prior": {"en": "Repeat after refusal", "he": "בקשה חוזרת לאחר סירוב"},
+    "preview.forbidden": {"en": "Send a message", "he": "שליחת הודעה"},
+    "preview.own": {"en": "Approving for your own agent", "he": "אישור לסוכן שבאחריותך"},
+    "preview.out": {"en": "Responder from another scope", "he": "משיב מתחום הרשאה אחר"},
+    "preview.old": {"en": "Outdated policy", "he": "מדיניות לא עדכנית"},
+    "preview.clock": {"en": "Minutes since request", "he": "דקות מפתיחת הבקשה"},
+    "preview.policy": {"en": "Sample policy", "he": "מדיניות לדוגמה"},
+    "preview.yes": {"en": "Eligible to respond", "he": "רשאי להשיב"},
+    "preview.later": {"en": "Not yet", "he": "עדיין לא ניתן להשיב"},
+    "preview.no": {"en": "Cannot respond", "he": "אין הרשאה להשיב"},
+    "preview.eligible": {"en": "The role covers this action and resource. An explicit decision is still required.", "he": "ההרשאה תקפה לפעולה ולמשאב. עדיין נדרשת החלטה מפורשת."},
+    "preview.waiting": {"en": "Only the primary responder is eligible until escalation.", "he": "עד ההסלמה רק העובד הראשי רשאי להשיב."},
+    "preview.hidden": {"en": "No matching scope or grant. Request details stay hidden.", "he": "אין הרשאה תואמת. פרטי הבקשה נשארים מוסתרים."},
+    "preview.self": {"en": "The agent owner cannot approve this request.", "he": "האחראי לסוכן אינו רשאי לאשר בקשה זו."},
+    "preview.expired": {"en": "The request expired. The agent remains on hold.", "he": "תוקף הבקשה פג. הסוכן נשאר בהמתנה."},
+    "preview.stale": {"en": "The grant expired or the policy revision is stale.", "he": "תוקף ההרשאה פג או שגרסת המדיניות אינה עדכנית."},
+    "preview.blocked": {"en": "This action is prohibited for both roles.", "he": "הפעולה אסורה לשני התפקידים."},
+    "preview.refused": {"en": "A refusal blocks repeat requests until an authorized person reopens the case.", "he": "הסירוב חוסם פנייה חוזרת עד שגורם מוסמך יאפשר הגשה מחדש."},
+    "preview.next": {"en": "Minute 5 · Notify the authorized backup if there is no decision.", "he": "דקה 5 · אם אין החלטה, מודיעים למחליף המוסמך."},
+    "preview.added": {"en": "Backup stage reached. Check each responder’s current grant.", "he": "שלב המחליף התחיל. יש לבדוק את תוקף ההרשאה של כל משיב."},
+    "preview.limit": {"en": "Minute 15 · Expire without approval.", "he": "דקה 15 · פקיעה ללא אישור."},
+    "preview.short": {"en": "Team A backup access expires at minute 12.", "he": "הרשאת המחליף בצוות א׳ פגה בדקה 12."},
     # ── browser-owner ──
     "bo.display_name": {"en": "{label} — agent · do not touch", "he": "{label} — סוכן · לא לגעת"},
     "bo.theme_title": {"en": "Agent: {label}", "he": "סוכן: {label}"},
@@ -101,6 +135,8 @@ M = {
                    "he": "לפריט בשורת התפריטים (סוכנות, השהיה, \"המשך\" לסוכנת שממתינה) יש SwiftBar שמציג אותו"},
     "dr.menubar_fix": {"en": "brew install --cask swiftbar — then, in SwiftBar, choose {folder} as its plugin folder",
                        "he": "brew install --cask swiftbar — ואז ב־SwiftBar לבחור את {folder} כתיקיית התוספים"},
+    "bo.other_task": {"en": "another conversation of {label} still works in its browser — only the tabs of the one that ended closed",
+                      "he": "שיחה אחרת של {label} עדיין עובדת בדפדפן — נסגרו רק הטאבים של השיחה שהסתיימה"},
     "bo.held_kept": {"en": "{label} is waiting for its person (held) — its browser stays as it is until they say go on",
                      "he": "{label} ממתינה לאדם שלה — הדפדפן שלה נשאר כמו שהוא עד שיגיד להמשיך"},
     "dr.mcp_wrong_port": {"en": "MCP server {server} points at port {port}, not the agent's own {own}",
@@ -121,6 +157,8 @@ M = {
     "bo.idle_too_soon": {"en": "{label}'s browser was started {mins} min ago — not idle yet (idleMinutes = {idle})",
                          "he": "הדפדפן של {label} נפתח לפני {mins} דק׳ — עוד לא בחוסר פעילות (idleMinutes = {idle})"},
     "bo.front_down": {"en": "{label}'s browser is not running", "he": "הדפדפן של {label} לא רץ"},
+    "bo.front_minimized": {"en": "{label}'s window stayed minimized — open it from the right side of the Dock",
+                           "he": "החלון של {label} נשאר ממוזער — אפשר לפתוח אותו מהצד הימני של ה-Dock"},
     "bo.heal_missing_still": {"en": "{label} has been running without its colors for {hours} h — stop and start its browser when it "
                                     "suits you (or it gets them back at its next idle stop)",
                               "he": "{label} רץ בלי הצבעים שלו כבר {hours} שעות — לעצור ולהפעיל את הדפדפן שלו כשנוח (או שהצבעים "
@@ -186,11 +224,18 @@ M = {
     "mb.doctor": {"en": "Check the setup (doctor)…", "he": "לבדוק את ההתקנה (doctor)…"},
     # ── rainbowomma-approve ──
     "ap.dialog": {"en": "{agent} wants to send something that can't be taken back.\n\nWhy: {why}\n\nExactly this:\n{command}",
-                  "he": "{agent} רוצה לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
+                  "he": "בקשה של {agent}: לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
     "ap.allow": {"en": "Allow once", "he": "לאשר פעם אחת"},
     "ap.deny": {"en": "Don't allow", "he": "לא לאשר"},
-    "ap.refused": {"en": "the human did not allow it (or did not answer in time) — don't send it; ask them what to do",
-                   "he": "האדם לא אישר (או לא ענה בזמן) — לא לשלוח; לשאול אותו מה לעשות"},
+    "ap.why.declined": {"en": "the human said no", "he": "האדם לא אישר"},
+    "ap.why.no-answer": {"en": "nobody answered the dialog in time", "he": "אף אחד לא ענה לחלון בזמן"},
+    "ap.why.not-shown": {"en": "the dialog could not be opened, so nobody was asked", "he": "החלון לא נפתח, ולכן אף אחד לא נשאל"},
+    "ap.why.unknown": {"en": "no clear answer came back from the dialog", "he": "לא חזרה תשובה ברורה מהחלון"},
+    "ap.then.declined": {"en": "don't send it and don't ask again, unless they ask you to",
+                         "he": "לא לשלוח ולא לבקש שוב, אלא אם האדם מבקש"},
+    "ap.then.waiting": {"en": "don't send it and don't open the dialog again by yourself: tell the human in the chat that it waits "
+                              "for them, and ask again when they say so",
+                        "he": "לא לשלוח ולא לפתוח שוב את החלון לבד: לכתוב לאדם בשיחה שזה מחכה לו, ולבקש שוב כשהוא אומר"},
     "ap.next": {"en": "run exactly the same command again within 5 minutes — it is allowed once",
                 "he": "להריץ שוב בדיוק את אותה פקודה תוך 5 דקות — היא מותרת פעם אחת"},
     "mb.takeover": {"en": "Take over the screen", "he": "להשתלט על המסך"},
@@ -360,6 +405,7 @@ M = {
                              "he": "סוגר דפדפן שלא בשימוש; מפעיל מחדש דפדפן תקוע, או כזה שמאחורי ה-Chrome שבדיסק (update; all: של כל הסוכנים, רק האדם); מביא לחזית"},
     "help.browser-owner.5": {"en": "open an address in the agent's own browser, never the human's",
                              "he": "פותח כתובת בדפדפן של הסוכן, אף פעם לא של האדם"},
+    "help.browser-owner.11": {"en": "every open tab, and which task it belongs to", "he": "כל הטאבים הפתוחים, ולאיזו משימה שייך כל אחד"},
     "help.browser-owner.6": {"en": "tidy tabs; a job's tabs close when it ends",
                              "he": "מסדר טאבים; הטאבים של משימה נסגרים כשהיא מסתיימת"},
     "help.browser-owner.10": {"en": "ask its open tabs now whether they answer; changes nothing", "he": "לבדוק עכשיו אם הלשוניות הפתוחות שלו עונות; לא משנה דבר"},
@@ -559,8 +605,8 @@ M = {
                         "he": "auth-owner who SITE: לחכות עד שישוחרר, או להשאיל עם --wait"},
     "nx.sim.refused": {"en": "sim-owner lease {agent}: use your own simulator's UDID",
                        "he": "sim-owner lease {agent}: להשתמש ב-UDID של הסימולטור שלך"},
-    "nx.approve.refused": {"en": "the human said no (or didn't answer): don't send it",
-                           "he": "האדם אמר לא (או לא ענה): לא לשלוח"},
+    "nx.approve.refused": {"en": "nobody was asked and nothing was sent: fix what `why` says, then ask again",
+                           "he": "אף אחד לא נשאל ושום דבר לא נשלח: לתקן לפי `why` ולבקש שוב"},
     # ── what changed, after an upgrade (install/changes.py) ──
     "ch.since": {"en": "What changed since {old} (now {new}):", "he": "מה השתנה מאז {old} (עכשיו {new}):"},
     "ch.action": {"en": "Needs something from you:", "he": "דורש ממך פעולה:"},
@@ -881,6 +927,19 @@ M.update({                     # the panel (rainbow-panel.html): one key per wor
 })
 
 _detected = None
+
+
+def osa(text):
+    """text as an AppleScript string, quotes included. Not json.dumps: that writes Hebrew as \\u05d0, which AppleScript doesn't
+    know, and then the whole script fails and nothing is shown"""
+    out = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(out.get(c) or (" " if c < " " or "\ud800" <= c <= "\udfff" else c) for c in str(text)) + '"'
+
+
+def visible(text):
+    """for a person who decides by what they read: characters that show nothing, or turn the order of the others around, are
+    written out as ⟨U+202E⟩"""
+    return "".join(c if c in "\n\t" or unicodedata.category(c)[0] != "C" and c not in "\u2028\u2029" else f"⟨U+{ord(c):04X}⟩" for c in str(text))
 
 
 def _mac_lang():

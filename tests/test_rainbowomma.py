@@ -598,6 +598,50 @@ code, out = ao.cmd_pdf("bravo", str(src), out=str(tmp / "agent" / "x.docx"))
 check("pdf --out must end in .pdf", code == 1 and not calls, out)
 ao.RUN = osa
 
+# Enterprise Readiness: offline policy preview with synthetic authority and a fake clock.
+preview_tool = load("../tools/permission_preview.py")
+def policy_result(who="primary-a", minute=0, agent="bravo", resource="dialog-a", **changes):
+    return preview_tool.preview(agent, who, minute, resource=resource, **changes)
+
+check("preview: owner, unknown subject and unregistered agent cannot respond",
+      policy_result("owner-a") == "self" and policy_result("unknown") == policy_result(agent="unknown") == "hidden")
+check("preview: personal agents are invisible even with a known resource",
+      policy_result(agent="alpha", resource="private") == "hidden")
+check("preview: primary remains eligible when backup joins at the deadline",
+      [policy_result("backup-a", m) for m in (0, 4, 5, 11, 12, 15)] ==
+      ["waiting", "waiting", "eligible", "eligible", "stale", "expired"] and policy_result(minute=5) == "eligible")
+check("preview: permanent failure advances immediately, a refusal still blocks both",
+      policy_result("backup-a", permanent_failure=True) == "eligible"
+      and all(policy_result(who, refused=True, permanent_failure=True) == "refused" for who in ("primary-a", "backup-a")))
+check("preview: scope, operation, resource, revision and expiry checked independently",
+      policy_result("primary-b") == policy_result(resource="dialog-b") == "hidden"
+      and policy_result(operation="send") == "blocked" and policy_result(revision=6) == "stale"
+      and policy_result(minute=15) == "expired")
+check("preview: an unrelated responder cannot distinguish expiry, refusal or outdated policy",
+      all(policy_result(who, minute, **opts) == "hidden"
+          for who in ("unknown", "primary-b") for minute in (0, 12, 15)
+          for opts in ({}, {"revision": 6}, {"refused": True}, {"operation": "send"}, {"permanent_failure": True})))
+enrollment = preview_tool.AGENTS["bravo"]
+try:
+    preview_tool.AGENTS["bravo"] = enrollment._replace(expires=0)
+    check("preview: expired enrollment is visible only within the authorized scope",
+          policy_result("unknown") == policy_result("primary-b") == policy_result(agent="missing") == "hidden"
+          and policy_result() == policy_result("owner-a") == "stale")
+finally:
+    preview_tool.AGENTS["bravo"] = enrollment
+first_grant = preview_tool.GRANTS[0]
+check("preview: revoked, ambiguous or stale grants fail closed",
+      all(policy_result(grants=grants) != "eligible" for grants in ((), (first_grant, first_grant),
+          (first_grant._replace(revision=6),), (first_grant._replace(role="admin"),), (first_grant._replace(expires=0),))))
+policy_examples = dict(preview_tool.examples())
+check("preview: both roles have allow and deny cases in both scopes",
+      len(policy_examples) == 112 and all(policy_examples[(agent, role, 5, "normal")] == "eligible"
+      and policy_examples[(agent, role, 5, "forbidden")] == "blocked"
+      and policy_examples[(agent, role, 5, "out")] == "hidden" for agent in ("bravo", "charlie") for role in ("primary", "backup")))
+check("preview: localized offline pages contain no personal fixture or external assets",
+      all(f'dir="{direction}"' in page and "__DATA__" not in page and "alpha" not in page and "https://" not in page
+          for lang, direction in (("en", "ltr"), ("he", "rtl")) for page in [preview_tool.render(lang)]))
+
 # ── English + Hebrew: the message catalog, the frame's side, one configurable root ──
 import subprocess
 sys.path.insert(0, str(HERE))
@@ -1192,7 +1236,7 @@ check("mcp: initialize answers the client's protocol version; the notification g
       [m["id"] for m in got] == [0, 1, 2, 3, 4, 5] and got[0]["result"]["protocolVersion"] == init["params"]["protocolVersion"], got[:1])
 check("mcp: the tools — ports, processes, the agent's own browser",
       {"lease_port", "release_port", "who_port", "whose_process", "stop_process", "my_processes", "browser_status", "start_my_browser",
-       "recover_my_browser", "take_screen", "release_screen", "ask_human_approval", "take_login", "ask_login_code", "release_login", "open_in_my_browser", "job_start", "job_end", "keep_tabs", "close_job_tabs"} == set(names), names)
+       "recover_my_browser", "take_screen", "release_screen", "ask_human_approval", "take_login", "ask_login_code", "release_login", "open_in_my_browser", "job_start", "job_end", "keep_tabs", "close_job_tabs", "my_tabs"} == set(names), names)
 lp = got[2]["result"]
 check("mcp lease_port: a port from Alpha's own range, as structured JSON", not lp["isError"] and 41000 <= lp["structuredContent"]["port"] <= 41099, lp)
 check("mcp who_port: 3000 is the human's", got[3]["result"]["structuredContent"]["owner"] == "human")
@@ -1227,7 +1271,7 @@ class FakeCDP:
         if line.startswith("GET /json/version"):
             body = json.dumps({"webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/fake"}).encode()
         elif line.startswith("GET /json/list"):
-            body = json.dumps([{"id": t, "type": "page"} for t in self.windows]).encode()
+            body = json.dumps([{"id": t, "type": "page"} for t in getattr(self, "recent", None) or getattr(self, "pages", None) or self.windows]).encode()
         else:
             key = re.search(rb"Sec-WebSocket-Key: (\S+)", req).group(1)
             acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
@@ -1327,6 +1371,7 @@ check("tests never touch the live state: every owner here keeps it in a temporar
 
 # ── heal: the colors survive Chrome Sync and Chrome updates ──
 notes, inst = [], []
+real_notify = bo.notify
 _nt, _vw, _cv, _pr = bo.notify, bo.view, bo.chrome_version, bo.processes
 bo.notify = lambda title, text: notes.append(text)
 bo.install_theme = lambda a, folder, timeout=25.0: fake_install(a, record=inst)
@@ -1683,7 +1728,7 @@ def appr(answer, *cmd, agent="alpha", why="tell the client", me="alpha"):
         os.environ["RAINBOW_AGENT"] = me
     else:
         os.environ.pop("RAINBOW_AGENT", None)
-    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or answer == "yes"
+    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or {"yes": "approved", "no": "declined"}.get(answer, answer)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -1717,6 +1762,69 @@ check("send: the reason is one short line — it can't push the real command out
       "\n" not in seen[0][1] and len(seen[0][1]) <= 200 and gs(send) == 0, seen)
 check("send: --agent must be the caller's own name", appr("yes", *msg_, agent="bravo")[0] == 2 and appr("yes", *msg_, agent="human", me="")[0] == 2
       and not seen)
+# a refusal says why: no, no answer, or a dialog that never opened (so nobody was asked)
+def asked(rc=0, out="", err="", raises=None):
+    """ask_human with osascript's answer faked → what it returns, and whether the "dialog is up" mark is gone"""
+    def fake(cmd, **kw):
+        if raises: raise raises
+        return type("R", (), {"returncode": rc, "stdout": out, "stderr": err})()
+    was, apm.subprocess.run, apm.ASK = apm.subprocess.run, fake, None
+    try: return apm.ask_human("alpha", "why", ["x"]), apm.pending_file().exists()
+    finally: apm.subprocess.run = was
+al_, de_ = apm.t("ap.allow"), apm.t("ap.deny")
+aw_ = [asked(out=f"button returned:{al_}, gave up:false\n"), asked(out=f"button returned:{de_}, gave up:false\n"), asked(out="button returned:, gave up:true\n"),
+       asked(raises=apm.subprocess.TimeoutExpired("osascript", 1)), asked(raises=OSError("no osascript")), asked(1, err="no user interaction allowed (-1713)"),
+       asked(1, err="User canceled. (-128)"), asked(-9), asked(out="something else\n"), asked(out=f"button returned:{al_}, gave up:true\n"), asked(raises=ValueError("?"))]
+check("approve: only 'Allow once' approves; no, no answer and a dialog that never opened are told apart, and the rest is unknown",
+      aw_ == [(x, False) for x in ("approved", "declined", "no-answer", "no-answer", "not-shown", "not-shown", "declined", "unknown", "unknown", "no-answer", "unknown")], aw_)
+rw_ = {x: appr(x, *msg_) for x in ("no", "no-answer", "not-shown", "surprise", True)}
+with open(Path(cenv["RAINBOW_HOME"]) / "logs" / "receipts.jsonl", encoding="utf-8") as f_: rr_ = [json.loads(x) for x in f_][-5:]
+want_ = ["declined", "no-answer", "not-shown", "unknown", "unknown"]
+check("approve: every refusal keeps its status word and exit code, and says why, to the agent and in the receipt; nothing unknown is an approval",
+      all(c_ == 2 and o_["status"] == "refused" for c_, o_ in rw_.values()) and [o_["reason"] for _, o_ in rw_.values()] == want_ and [x.get("reason") for x in rr_] == want_
+      and {x["status"] for x in rr_} == {"refused"} and len({o_["why"] for _, o_ in rw_.values()}) == 4 and gs(send) == 2, (rw_, rr_))
+check("approve: after a no the agent doesn't ask again; when nobody answered or was asked, it tells the person in the chat",
+      rw_["no"][1]["next"] == apm.t("ap.then.declined") and rw_["no-answer"][1]["next"] == rw_["not-shown"][1]["next"] == apm.t("ap.then.waiting")
+      and apm.t("nx.approve.refused") == appr("yes", *msg_, agent="bravo")[1]["next"], rw_)
+# the scripts themselves: Hebrew, quotes, backslashes and new lines must reach the dialog (json.dumps made AppleScript fail)
+HARD_ = 'שלום "x" \\ back\nשורה 2 🙂 \x07'
+def osa_read(s):
+    """the strings of an AppleScript, read as AppleScript does: only \\\\ \\" \\n \\r \\t; any other backslash is an error"""
+    got = []
+    for m_ in re.finditer(r'"((?:[^"\\]|\\.)*)"', s, re.S):
+        if re.search(r'\\[^\\"nrt]', re.sub(r'\\\\', "", m_.group(1))): raise ValueError(m_.group(1))
+        got.append(re.sub(r"\\(.)", lambda e_: {"n": "\n", "r": "\r", "t": "\t"}.get(e_.group(1), e_.group(1)), m_.group(1)))
+    return got
+def scripts(lg):
+    """the three scripts people see, in this language, without running any → [approval, one-time code, notification]"""
+    got, was, ask_, sp_ = [], os.environ["RAINBOW_LANG"], aom_.ASK, subprocess.run
+    os.environ["RAINBOW_LANG"] = lg; apm.ASK = aom_.ASK = None
+    subprocess.run = lambda cmd, **k: got.append(cmd[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", HARD_, ["echo", HARD_]); aom_.ask_human("alpha", "app.example", HARD_); real_notify(HARD_, apm.t("ap.allow") + HARD_)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = was; aom_.ASK = ask_
+    return got
+aom_ = load("auth-owner.py"); osa_all = {lg: scripts(lg) for lg in ("en", "he")}; osa_got = {lg: [osa_read(x) for x in v] for lg, v in osa_all.items()}
+osa_he = osa_got["he"][0]
+check("dialogs: Hebrew, quotes, backslashes and new lines reach the approval, the one-time code and the notification, in both languages",
+      all(len(v) == 3 and all("שלום \"x\" \\ back\nשורה 2 🙂" in "".join(x) for x in v) for v in osa_got.values()) and de_ in osa_he and al_ in osa_he, osa_got)
+def rtl_(lg, why, cmd):
+    """the dialog's lines that are marked right to left, and the ones that aren't"""
+    os.environ["RAINBOW_LANG"] = lg; got, apm.ASK, sp_ = [], None, subprocess.run
+    subprocess.run = lambda c, **k: got.append(c[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", why, cmd)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = "he"
+    ls_ = [x for x in osa_read(got[0])[0].split("\n") if x]
+    return [x for x in ls_ if x[0] == "\u2067" and x[-1] == "\u2069"], [x for x in ls_ if "\u2067" not in x and "\u2069" not in x], len(ls_)
+rt_he, rt_en = rtl_("he", "סיבה\u2069\u202d x", ["echo", "שלום\u2067"]), rtl_("en", "why", ["echo", "x"])
+check("dialogs: in Hebrew every line but the command is marked right to left, and neither the reason nor the command can bring a mark of its own",
+      len(rt_he[0]) == 3 and rt_he[1] == ["echo 'שלום⟨U+2067⟩'"] and rt_he[2] == 4 and "⟨U+2069⟩⟨U+202D⟩" in rt_he[0][1] and rt_he[0][1].count("\u2069") == 1
+      and rt_en[0] == [] and len(rt_en[1]) == 4, (rt_he, rt_en))
+if sys.platform == "darwin":                                # compiled, never run: nothing is shown
+    osa_c = [subprocess.run(["osacompile", "-o", str(tmp / "compiled.scpt"), "-e", x], capture_output=True, text=True, timeout=60) for v in osa_all.values() for x in v]
+    check("dialogs: macOS compiles every one of them", [x.returncode for x in osa_c] == [0] * 6, [x.stderr for x in osa_c])
+vis_ = apm.visible("a\u202eb\u200bc\x1b\u2028ד\n")
+check("approve: a character that shows nothing or turns the text around is written out, and counts in the length",
+      vis_ == "a⟨U+202E⟩b⟨U+200B⟩c⟨U+001B⟩⟨U+2028⟩ד\n" and appr("yes", "echo", "\u200b" * 100)[0] == 2 and not seen, vis_)
 pend = tmp / "screen-home" / "state" / "approval-pending.json"; pend.write_text("{}")
 check("send: while an approval dialog is up, no agent clicks or types (it could click 'Allow' itself)",
       g(cua_click, "bravo").returncode == 2 and "approval" in g(cua_click, "bravo").stderr)
@@ -2997,10 +3105,224 @@ with jb.cdp_for(ja3) as c:
     late_ = rt.job_close(c, jshared, "charlie", now=1061.0, only_expired=True)
 check("job tabs (#43): with no answer, the scheduled sweep closes them only once their grace ran out",
       early["closed"] == [] and late_["closed"] == ["late"], (early, late_))
+def two_jobs(who, second=(), used=False):
+    """job one leaves B pending until 1060; job two starts at 1010 and ends at 1020 → (what it asks about, closed by its answer, closed at 1059, at 1061, open)"""
+    f_ = FakeTabsCDP({"A": ("https://docs.example/", 0.0, False)})
+    with jb.cdp_for({"name": who, "port": f_.port}) as c:
+        rt.job_start(c, jshared, who, now=990.0); f_.pages["B"] = ("https://b.example/", 0.0, False)
+        rt.job_end(c, jshared, who, grace=60, now=1000.0); rt.job_start(c, jshared, who, now=1010.0)
+        f_.pages.update({i: ("https://%s.example/" % i.lower(), 0.0, False) for i in second}); f_.pages["B"] = ("https://b.example/", 0.0, used)
+        ask_ = [x["id"] for x in rt.job_end(c, jshared, who, grace=60, now=1020.0)[1]["close"]]
+        said_ = rt.job_close(c, jshared, who, now=1021.0)["closed"]; f_.pages["B"] = f_.pages["B"][:2] + (False,)
+        return (ask_, said_, *[rt.job_close(c, jshared, who, now=n, only_expired=True)["closed"] for n in (1059.0, 1061.0)], sorted(f_.pages))
+two_ = [two_jobs("alpha"), two_jobs("bravo", ["C"]), two_jobs("charlie", used=True)]
+check("job tabs (#191): the end of a second job doesn't forget what the first one left: it closes at its own time, the second is asked only about its own; a tab in use again stays",
+      two_ == [([], [], [], ["B"], ["A"]), (["C"], ["C"], [], ["B"], ["A"]), ([], [], [], [], ["A", "B"])], two_)
+
+# a tab that is used again while the housekeeping runs stays: every closing path, and the reload, looks again right before
+class LiveCDP:
+    """page tabs whose state changes while somebody else looks: after(self, method, params) runs after each command. A tab reads
+    as attached while any session is on it, the housekeeping's own included"""
+    def __init__(self, tabs, after=None, rules=(), hot=()):
+        self.tabs = {i: [u, False] for i, u in tabs.items()}; self.after, self.keep_rules, self.hot = after or (lambda *x: None), list(rules), hot
+        self.mine, self.did, self.t, self.fail = {}, [], 0.0, None
+        self.last_use = lambda: list(self.tabs)
+    def __enter__(self): return self
+    def __exit__(self, *x): pass
+    def call(self, m, p=None, sid=None):
+        p = p or {}; out = {}
+        if (self.fail and self.fail(self, m)) or (m == "Target.closeTarget" and p["targetId"] not in self.tabs): raise OSError("no answer")
+        if m == "Target.getTargets":
+            out = {"targetInfos": [{"targetId": i, "type": "page", "url": u, "attached": att or i in self.mine.values()} for i, (u, att) in self.tabs.items()]}
+        elif m == "Target.attachToTarget": self.mine["s" + p["targetId"]] = p["targetId"]; out = {"sessionId": "s" + p["targetId"]}
+        elif m == "Target.detachFromTarget": self.mine.pop(p["sessionId"], None)
+        elif m == "Performance.getMetrics":
+            self.t += 1; out = {"metrics": [{"name": "Timestamp", "value": self.t}, {"name": "TaskDuration", "value": self.t * (0.9 if self.mine[sid] in self.hot else 0)}]}
+        elif m == "Target.closeTarget": self.tabs.pop(p["targetId"]); self.did.append(("close", p["targetId"]))
+        elif m == "Page.reload": self.did.append(("reload", self.mine[sid]))
+        self.after(self, m, p); return out
+U3 = {"A": "https://a.example/", "B": "https://b.example/", "C": "https://c.example/"}
+def busy(c): c.tabs["C"][1] = True
+def moves(c): c.tabs["C"][0] = "https://c.example/form"
+def kept_now(c): c.keep_rules.append({"match": "c.example", "keep": 1, "why": "x"})
+def taken(c): c.held = lambda: {"state": "needs-permission"}
+def once_closed(change): return lambda c, m, p: change(c) if m == "Target.closeTarget" and "C" in c.tabs else None
+def by_job(c, how="answer"):
+    sh_ = tmp / "recheck-job"; rt.save_state(rt.jobs_path(sh_, "alpha"), {"start": 1.0, "before": ["A"], "pending": {i: {"closeAfter": 5.0, "url": U3[i]} for i in "BC"}})
+    return rt.job_close(c, sh_, "alpha", now=9.0, only_expired=how == "time")["closed"]
+def by_idle(c): by_job(LiveCDP({})) ; sh_ = tmp / "recheck-idle"; rt.save_state(rt.jobs_path(sh_, "alpha"), {"pending": {"B": {}, "C": {}}}); return rt.idle_close(c, sh_, "alpha")["closed"]
+def by_tidy(c): return rt.tidy(c, tmp / "recheck-tidy", "alpha", max_tabs=1, apply=True)["closed"]
+paths_ = {"the job's answer": by_job, "the job's time": lambda c: by_job(c, "time"), "idle-stop": by_idle}
+again_ = {(w, ch.__name__): sorted(f(LiveCDP(U3, once_closed(ch)))) for w, f in paths_.items() for ch in (busy, moves, kept_now, taken)}
+check("closing tabs: one that gets a client, another address or a keepTabs rule while the others close stays, and nothing closes once its person has the browser",
+      all(v == ["B"] for v in again_.values()), again_)
+# the tidy pass closes the least recently used first: C, then B
+def b_busy(c): c.tabs["B"][1] = True
+def b_moves(c): c.tabs["B"][0] = "https://b.example/form"
+def b_front(c): c.tabs = {"B": c.tabs["B"], "A": c.tabs["A"]}
+tidy_ = {ch.__name__: by_tidy(LiveCDP(U3, lambda c, m, p, ch=ch: ch(c) if m == "Target.closeTarget" and len(c.tabs) == 2 else None)) for ch in (b_busy, b_moves, b_front, taken)}
+twin_ = LiveCDP({"A": "https://a.example/", "B": "https://a.example/"}); twin_.after = lambda c, m, p: c.tabs["A"].__setitem__(0, "https://z.example/") if m == "Target.getTargets" else None
+tidy_["twin"] = rt.tidy(twin_, tmp / "recheck-tidy", "alpha", apply=True)["closed"]
+check("the tidy pass: a tab that is used again, or comes to the front, while another closes stays; so does a duplicate whose twin went elsewhere",
+      {k: v for k, v in tidy_.items() if k != "b_front"} == {"b_busy": ["C"], "b_moves": ["C"], "taken": ["C"], "twin": []} and "B" not in tidy_["b_front"], tidy_)
+def by_sweep(change, reloaded, tabs=U3, apply=True, fail=None):
+    """C is hot: change(c) happens during the measurement → (what was done to a tab, what the answer says about C, sessions left)"""
+    sh_ = tmp / "recheck-sweep"; old_ = {"firstSeen": 0, "url": U3["C"], "urlSince": 0, "hotSince": 1.0, "reloaded": reloaded}; rt.save_state(rt.state_path(sh_, "alpha"), {"tabs": {"C": old_}})
+    c = LiveCDP(tabs, hot=("C",)); c.fail = fail
+    r_ = rt.sweep_agent({"name": "alpha"}, rt.config({}), apply, lambda a: {"status": "up"}, sh_, lambda a, timeout: c, now=1e6, sleep=lambda s: change(c))
+    return c.did, [(x["action"], x["done"]) for x in r_["tabs"] if x["id"] == "C"], c.mine
+def nothing(c): pass
+def goes(c): c.tabs.pop("C")
+sw_ = {(ch.__name__, re_): by_sweep(ch, re_) for ch in (nothing, busy, moves, kept_now, taken, goes) for re_ in (False, True)}
+check("the CPU sweep: with nobody in it the hot tab is reloaded, and later closed; its own measurement isn't taken for a client",
+      sw_[("nothing", False)] == ([("reload", "C")], [("reload", True)], {}) and sw_[("nothing", True)] == ([("close", "C")], [("close", True)], {}), sw_)
+check("the CPU sweep: a tab that gets a client, another address, a keepTabs rule or its person during the measurement is neither closed nor reloaded",
+      all(v == ([], [("skip-in-use", False)], {}) for k, v in sw_.items() if k[0] != "nothing"), sw_)
+def alone(c): c.tabs.pop("A"); c.tabs.pop("B")
+mute_ = []
+def no_list(c, m): mute_.append(m); return m == "Target.getTargets" and mute_.count(m) > 1
+one_, deaf_ = by_sweep(alone, True), by_sweep(nothing, True, fail=no_list)
+deaf2_ = LiveCDP(U3); deaf2_.fail = lambda c, m: m == "Target.getTargets" and c.did
+check("housekeeping: the tab that became the last one stays, and without an answer about a tab nothing closes",
+      one_[0] == [] and one_[1] == [("skip-last-tab", False)] and deaf_[0] == [] and deaf_[1] == [("close", False)] and by_job(deaf2_) == ["B"] and by_job(LiveCDP({"B": U3["B"], "C": U3["C"]})) == ["B"], (one_, deaf_, deaf2_.did))
+gone_on = LiveCDP(dict(U3, C="https://c.example/other")); t_ans = by_job(gone_on, "time"); t_left = rt.load_state(rt.jobs_path(tmp / "recheck-job", "alpha"))["pending"]
+check("job tabs: when its time runs out, a tab that went to another address since the job ended is somebody's: it stays, and is off the list", t_ans == ["B"] and t_left == {}, (t_ans, t_left))
+fin_ = LiveCDP(U3, rules=[{"match": "a.example", "keep": 1, "why": "stayUp"}]); fin_.tabs["B"][1] = fin_.tabs["C"][1] = True
+check("finish: a client left behind by the session that ended still doesn't keep a tab, only keepTabs and stayUp do", rt.close_tabs(fin_, ["A", "B", "C"], attached_too=True) == ["B", "C"], fin_.did)
+with jb.cdp_for({"name": "alpha", "port": fj3.port}) as c:
+    jb.rainbow_hold.resume("alpha"); h0_ = c.held(); jb.rainbow_hold.hold("alpha", "needs-permission", "may I"); h1_ = c.held(); jb.rainbow_hold.resume("alpha")
+check("housekeeping asks the agent's own hold, as it is at that moment", h0_ is None and h1_["state"] == "needs-permission", (h0_, h1_))
 check("job tabs (#43): an agent ends and keeps only its own job's tabs", as_agent("browser-owner job-end bravo", "alpha") == 2
       and as_agent("browser-owner job-keep bravo x", "alpha") == 2)
 with jb.cdp_for({"name": "x", "port": fj3.port}) as c:
     check("job-end (#43): without a job-start it says how to begin, and closes nothing", rt.job_end(c, jshared, "nobody")[0] == 2)
+
+# ── tabs by task and conversation (#203) ──
+class TaskCDP(LiveCDP):
+    """a browser with a run id; open(tab, opener): a new tab"""
+    def __init__(self, tabs=None, run="run-1", **kw):
+        super().__init__(dict(tabs or {"home": "https://home.example/"}), **kw); self.run, self.openers, self.old = run, {}, False
+    def open(self, *ids, opener=None):
+        for i in ids:
+            self.tabs = {i: [f"https://{i}.example/", False], **self.tabs}
+            if opener: self.openers[i] = opener
+    def call(self, m, p=None, sid=None):
+        if m == "Target.getBrowserContexts":
+            if self.run is None: raise OSError("no answer")
+            return {} if self.old else {"browserContextIds": [], "defaultBrowserContextId": self.run}
+        if m == "Target.createTarget":
+            self.open("made"); return {"targetId": "made"}
+        out = super().call(m, p, sid)
+        for x in out.get("targetInfos", []): x.update(openerId=self.openers.get(x["targetId"]), browserContextId=self.run)
+        return out
+old_c = TaskCDP(); old_c.old = True
+check("tasks (#203): the browser's run is read from Chrome, from an older one too; asking for it isn't the agent working",
+      rt.browser_run(TaskCDP()) == rt.browser_run(old_c) == "run-1" and rt.browser_run(TaskCDP(run=None)) is None and not jb.rainbow_presence.counts_as_activity("Target.getBrowserContexts"))
+tn_ = [0]
+def tasks_home():
+    tn_[0] += 1; return tmp / f"tasks-{tn_[0]}"
+TK = rt.task_key
+def t_start(c, h, task=None, now=100.0, **kw): return rt.job_start(c, h, "alpha", now=now, key=TK(task, None if task else kw.get("session")), **kw)
+def t_end(c, h, task=None, now=200.0, session=None): return rt.job_end(c, h, "alpha", now=now, key=TK(task, None if task else session))[1]
+def t_close(c, h, task=None, now=201.0, session=None, **kw): return rt.job_close(c, h, "alpha", now=now, key=TK(task, None if task else session), **kw)
+ids_ = lambda r: sorted(x["id"] for x in r.get("close") or [])     # noqa: E731
+def recs(h): return rt.load_state(rt.jobs_path(h, "alpha")).get("tasks") or {}
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_start(c, h, "T2", now=110.0); c.open("b1")
+e1 = t_end(c, h, "T1"); x1 = t_close(c, h, "T1", action=e1["action"]); e2 = t_end(c, h, "T2", now=210.0); x2 = t_close(c, h, "T2", now=211.0)
+check("tasks (#203): two at once: each ends its own tabs; one either may have opened stays until the other ends",
+      ids_(e1) == ["a1"] and e1["shared"] == ["b1"] and x1["closed"] == ["a1"] and ids_(e2) == ["b1"] and x2["closed"] == ["b1"] and set(c.tabs) == {"home"}, (e1, x1, e2, x2))
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); t_start(c, h, "T2"); c.open("b1"); cl_ = rt.job_claim(c, h, "alpha", "b1", TK("T2"), now=120.0)
+e1 = t_end(c, h, "T1"); e2 = t_end(c, h, "T2")
+check("tasks (#203): a tab opened for a task by name is its own, for certain: another open task isn't asked about it, and doesn't hold it",
+      cl_ and ids_(e1) == [] and ids_(e2) == ["b1"] and not e2.get("shared") and not rt.job_claim(c, h, "alpha", "b1", TK("T9"), now=120.0), (e1, e2))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); old_ = t_end(c, h, "T1")["action"]; t_start(c, h, "T1", now=210.0); c.open("a2"); new_ = t_end(c, h, "T1", now=220.0)
+late_c = t_close(c, h, "T1", now=221.0, action=old_); late_k = rt.job_keep(h, "alpha", ["a2"], key=TK("T1"), action=old_); still_ = set(c.tabs)
+good_ = t_close(c, h, "T1", now=222.0, action=new_["action"])
+check("tasks (#203): an answer about an earlier action changes nothing and is counted; the right one closes",
+      new_["action"] > old_ and late_c["status"] == late_k["status"] == "stale" and still_ == {"home", "a1", "a2"} and good_["closed"] == ["a2"]
+      and recs(h)["task:T1"]["lateAnswers"] == 2, (old_, new_, late_c, late_k, good_, recs(h)))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "P"); c.open("p1"); t_start(c, h, "S", now=110.0, parent="P"); c.open("s1"); es = t_end(c, h, "S"); ep = t_end(c, h, "P", now=210.0)
+c2, h2 = TaskCDP(), tasks_home(); t_start(c2, h2, "P"); t_start(c2, h2, "S", now=110.0, parent="P"); c2.open("s1"); ep2 = t_end(c2, h2, "P"); es2 = t_end(c2, h2, "S", now=210.0)
+check("tasks (#203): a sub-agent's tabs go to its parent at its end, with no question, and the parent is asked; a parent that ends first leaves them, and then the sub-agent is asked",
+      es["status"] == "handed-over" and es["to"] == "P" and [x["id"] for x in es["tabs"]] == ["s1"] and ids_(ep) == ["p1", "s1"]
+      and ids_(ep2) == [] and ep2["shared"] == ["s1"] and ids_(es2) == ["s1"] and t_start(c, h, "X", parent="X")["status"] == "refused", (es, ep, ep2, es2))
+
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_end(c, h, "T1"); c.run = "run-2"
+r1 = t_close(c, h, "T1"); r2 = t_close(c, h, now=9e3, only_expired=True)
+c2, h2 = TaskCDP(), tasks_home(); t_start(c2, h2, "T1"); c2.run = "run-2"; c2.tabs = {"back": ["https://a1.example/", False], "home": ["https://home.example/", False]}; r3 = t_end(c2, h2, "T1")
+c3, h3 = TaskCDP(), tasks_home(); t_start(c3, h3, "T1"); c3.open("a1"); t_end(c3, h3, "T1"); c3.run = None
+r4 = t_close(c3, h3, "T1"); r5 = t_close(c3, h3, now=9e3, only_expired=True); r6 = rt.job_end(c3, h3, "alpha", now=210.0, key=TK("T1")); n_ = t_start(c3, h3, "T5")
+check("tasks (#203): after a restart of the browser, or when its run can't be told, nothing closes for a task: what came back stays",
+      not r1["closed"] and not r2["closed"] and set(c.tabs) == {"home", "a1"} and r3["status"] == "nothing" and ids_(r3) == [] and not recs(h2)
+      and not r4["closed"] and not r5["closed"] and r6[0] == 1 and n_["status"] == "failed" and "a1" in c3.tabs, (r1, r2, r3, r4, r5, r6, n_))
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_end(c, h, "T1"); disk_ = t_close(TaskCDP({"home": "x", "a1": "https://a1.example/"}), h, "T1")
+check("tasks (#203): the record is on the disk: a new connection (the broker restarted) goes on from it", disk_["closed"] == ["a1"], disk_)
+c, h = TaskCDP(), tasks_home(); t_start(c, h, "T1"); c.open("a1"); t_start(c, h, "T2", now=150.0); day_ = t_end(c, h, "T2", now=100.0 + rt.TASK_MAX_S); gone_ = t_end(c, h, "T1", now=101.0 + rt.TASK_MAX_S)
+check("tasks (#203): a task nobody ended stops counting after a day; its tabs are left alone", day_["status"] == "nothing" and not day_.get("shared") and gone_["status"] == "refused" and "a1" in c.tabs, (day_, gone_))
+
+def no_id(ts):
+    c = TaskCDP(); h = tasks_home(); rt.job_start(c, h, "alpha", now=100.0); c.open("a1")
+    return c, h, rt.job_end(c, h, "alpha", now=200.0)[1]
+c, h, e0 = no_id(0); x0 = rt.job_close(c, h, "alpha", now=201.0)
+check("tasks (#203): without an id everything is as before: one job, no run asked for", ids_(e0) == ["a1"] and x0["closed"] == ["a1"] and "--" not in e0["keep"] and not recs(h), (e0, x0))
+c, h = TaskCDP(), tasks_home(); rt.job_start(c, h, "alpha", now=100.0); t_start(c, h, "T1", now=110.0); c.open("a1"); e1 = t_end(c, h, "T1")
+by_t = t_close(c, h, now=9e3, only_expired=True); by_a = t_close(c, h, "T1", now=9e3)
+check("tasks (#203): a tab that may be the job's without an id is asked about, and closes only by an answer, never by time",
+      e1["close"][0].get("onlyIfYouSay") and not by_t["closed"] and by_a["closed"] == ["a1"], (e1, by_t, by_a))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); rt.job_start(c, h, "alpha", now=now_); t_start(c, h, "T1", now=now_); c.open("a1", "a0"); t_end(c, h, "T1", now=now_); rt.job_keep(h, "alpha", ["a1"], key=TK("T1"))
+t_start(c, h, "T0", now=now_ - 9); by_idle_ = rt.idle_close(c, h, "alpha"); rt.job_start(c, h, "alpha", now=now_); k_ = recs(h)
+check("tasks (#203): a job without an id that begins keeps the tasks' records; what a task kept isn't closed for another", set(k_) == {"task:T0"} and by_idle_["closed"] == ["a0"] and "a1" in c.tabs, (k_, by_idle_))
+
+# conversations: a task belongs to one; the conversation's end ends its tasks
+c, h = TaskCDP(), tasks_home(); t_start(c, h, session="c1"); c.open("m1"); t_start(c, h, "T1", now=110.0, session="c1"); c.open("a1"); e1 = t_end(c, h, "T1")
+c.open("m2"); t_start(c, h, "T2", now=210.0, session="c1"); rt.job_claim(c, h, "alpha", "m2", TK("T2"), now=211.0); es = t_end(c, h, now=220.0, session="c1")
+check("tasks (#203): a task in a conversation is asked only about its own tabs; the conversation's end takes its tasks with it",
+      ids_(e1) == ["a1"] and not e1.get("shared") and ids_(es) == ["a1", "m1", "m2"] and set(recs(h)) == {"session:c1"}, (e1, es, recs(h)))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); t_start(c, h, session="c1", now=now_); c.open("m1"); t_start(c, h, "T7", now=now_, session="c2"); c.open("z1"); ot_ = (rt.others_open(c, h, "alpha", "c1"), rt.others_open(c, h, "alpha", "c2"))
+t_end(c, h, now=now_ + 1, session="c1"); ot2_ = rt.others_open(c, h, "alpha", "c2")
+check("tasks (#203): a conversation sees the other's open task, and not its own", ot_ == (True, True) and ot2_ is False, (ot_, ot2_))
+fin2 = load("browser-owner.py"); fin2.SHARED = tasks_home(); fin2.view = lambda a, st=None, rows=None: {"status": "up"}; fin2.processes = lambda: []; fin2.tree_of = lambda a, rows: ([7], [7]); fin2.AUTH_LEASES = lambda: {}
+fin2.log = lambda a, m: None; stop_ = []; fin2.terminate_tree = lambda tree, rows=None, grace=8.0: stop_.append(1) or []
+c = TaskCDP(); fin2.cdp_for = lambda a, timeout=5.0: c; fa2 = dict(CHARLIE_A, name="alpha", state=str(tmp / "finish-two.json"), peers=["alpha"]); now_ = time.time()
+rt.job_start(c, fin2.SHARED, "alpha", now=now_ - 9, key=TK(None, "c1")); c.open("m1"); rt.job_start(c, fin2.SHARED, "alpha", now=now_ - 5, key=TK(None, "c2")); c.open("z1")
+fa_ = fin2.do_finish(fa2, "alpha", "c1")[1]; left_ = set(c.tabs); up_ = list(stop_); fb_ = fin2.do_finish(fa2, "alpha", "c2")[1]
+check("finish (#203): a conversation's end closes its own tabs while another one works; the last one's end closes the browser",
+      fa_["status"] == "kept" and fa_["closed"] == ["m1"] and left_ == {"home", "z1"} and not up_ and fb_["status"] == "stopped" and stop_ == [1], (fa_, left_, fb_))
+c, h = TaskCDP(), tasks_home(); now_ = time.time(); rt.job_start(c, h, "alpha", now=now_, key=TK(None, "c1")); c.open("m1"); t_start(c, h, "T1", now=now_, session="c9"); c.open("a1"); idle_ = rt.idle_close(c, h, "alpha")
+check("idle-stop (#203): a conversation's tabs close as before; what an open task has comes back with the browser", idle_["closed"] == ["m1"] and "a1" in c.tabs and set(recs(h)) == {"task:T1"}, (idle_, recs(h)))
+
+# the agent sees every tab, one by one
+c, h = TaskCDP(rules=[{"match": "home.example", "keep": 1, "why": "stayUp"}]), tasks_home(); now_ = time.time()
+t_start(c, h, "T1", now=now_, session="c1"); c.open("a1"); rt.job_claim(c, h, "alpha", "a1", TK("T1")); c.open("a2", opener="a1"); t_start(c, h, "T2", now=now_); c.open("q1"); c.tabs["q1"][1] = True
+was_ = json.dumps(rt.load_state(rt.jobs_path(h, "alpha"))); mt = rt.my_tabs(c, h, "alpha"); by_ = {x["id"]: x for x in mt["tabs"]}
+check("my-tabs (#203): every tab with what it is, whose it is and whether it is in use; its opener is said only when certain, else unknown with who it may be; nothing changes",
+      mt["count"] == 4 and [x["id"] for x in mt["tabs"]] == ["q1", "a2", "a1", "home"] and by_["a1"]["openedBy"] == by_["a2"]["openedBy"] == {"task": "T1", "conversation": "c1"}
+      and by_["q1"]["openedBy"] == "unknown" and by_["q1"]["maybe"] == [{"task": "T1", "conversation": "c1"}, {"task": "T2"}] and by_["q1"]["inUse"]
+      and by_["home"]["openedBy"] == "unknown" and "maybe" not in by_["home"] and by_["home"]["stays"] == "stayUp" and not by_["home"]["inUse"] and not c.did
+      and json.dumps(rt.load_state(rt.jobs_path(h, "alpha"))) == was_ and "url" not in by_["a1"], mt)
+t_end(c, h, "T1", now=now_ + 1); mt2 = {x["id"]: x for x in rt.my_tabs(c, h, "alpha", now=now_ + 2)["tabs"]}
+check("my-tabs (#203): a tab about to close says in how many seconds", mt2["a1"].get("closing") == 59, mt2)
+op_ = load("browser-owner.py"); op_.SHARED = tasks_home(); op_.healthy = lambda a, timeout=2.0: True; op_.auth_sites = lambda path=None: []; op_.log = lambda a, m: None; op_.window_minimized = lambda *a: False
+op_.do_front = lambda a: (1, {}); c = TaskCDP(); op_.cdp_for = lambda a, timeout=5.0: c; rt.job_start(c, op_.SHARED, "alpha", key=TK("T1")); op_.rainbow_hold.resume("alpha")
+o1_, o2_, o3_ = (op_.do_open({"name": "alpha", "label": "Alpha"}, "https://made.example/", "alpha", k)[1] for k in (TK("T1"), TK("T9"), None))
+check("open --task (#203): the tab is recorded as that task's; an unknown task says it wasn't recorded; without an id nothing is added",
+      o1_["recorded"] is True and o2_["recorded"] is False and "recorded" not in o3_ and recs(op_.SHARED)["task:T1"]["mine"] == ["made"], (o1_, o2_, o3_))
+bad_ids = []
+for v_ in ("-x", " x", "a\nb", "x" * 201):
+    try: TK(v_); bad_ids.append(v_)
+    except ValueError: pass
+check("tasks (#203): an id is one line that can't be read as an option; an agent sees and ends only its own", not bad_ids and as_agent("browser-owner my-tabs bravo", "alpha") == 2
+      and as_agent("browser-owner my-tabs alpha", "alpha") == 0 and as_agent("browser-owner job-end alpha --task T1", "alpha") == 0, bad_ids)
+lk_ = tasks_home(); inside_, order_ = threading.Event(), []
+def hold_lock():
+    with rt.jobs_lock(lk_, "alpha"): inside_.set(); threading.Event().wait(0.3); order_.append("first")
+th_ = threading.Thread(target=hold_lock); th_.start(); inside_.wait(5)
+with rt.jobs_lock(lk_, "alpha"): order_.append("second")
+th_.join()
+check("tasks (#203): two conversations that end at the same moment write one after the other", order_ == ["first", "second"], order_)
 
 # ── is the human here? one answer; when nobody is, the working agent's window comes forward (#35) ──
 import rainbow_presence as rpz
@@ -3508,6 +3830,30 @@ with jb.cdp_for(ta) as c:
 check("tidy (#76): tabSweep's dry run only says what it would close; apply closes it through CDP",
       td_dry["status"] == "would-tidy" and not dry_calls and {x["reason"] for x in td_dry["close"]} == {"duplicate", "blank"}
       and td_app["status"] == "tidied" and sorted(td_app["closed"]) == ["t2", "t3"] and set(ft.pages) == {"t1", "t4"}, (td_dry, td_app))
+def tidy_used(recent, cdp=None, cap=2):
+    """Chrome's own list is in no order; /json/list says `recent` → (closed, what the answer says about the order)"""
+    f_ = FakeTabsCDP({"old": ("https://a.example/", 0.0, False), "blank": ("about:blank", 0.0, False), "mid": ("https://b.example/", 0.0, False), "now": ("https://a.example/", 0.0, False),
+                      "x": ("https://x.example/", 0.0, False)}); f_.recent = recent; a_ = {"name": "alpha", "port": f_.port}
+    with jb.cdp_for(a_) as c:
+        if cdp: cdp(c)
+        r_ = rt.tidy(c, tmp / "tidy-used", "alpha", max_tabs=cap, apply=True); return sorted(r_["closed"]), r_.get("lastUse")
+def no_answer(c):
+    def bad(): raise OSError("down")
+    c.last_use = bad
+us_ = [tidy_used(["now", "mid", "x", "old", "blank"]), tidy_used(["old", "x", "mid", "blank", "now"]), tidy_used(["blank", "now", "mid", "x", "old"], cap=9),
+       tidy_used(["now", "mid"]), tidy_used(["now"], no_answer), tidy_used(["now"], lambda c: setattr(c, "last_use", None))]
+check("tidy: the tab used last, and the last used copy of two, stay, by Chrome's own word for it; when Chrome doesn't say, only blank tabs close",
+      us_ == [(["blank", "old", "x"], None), (["blank", "mid", "now"], None), (["old"], None)] + [(["blank"], "unknown")] * 3, us_)
+slow_ = LiveCDP({"now": "https://a.example/", "d1": "https://a.example/", "d2": "https://a.example/", "b": "https://b.example/"}); gone_ = set(); slow_call = slow_.call
+def closing_slowly(m, p=None, sid=None):
+    if m == "Target.closeTarget": gone_.add(p["targetId"]); return {}
+    return slow_call(m, p, sid)
+slow_.call = closing_slowly; slow_.last_use = lambda: [i for i in slow_.tabs if i not in gone_]
+slow_r = rt.tidy(slow_, tmp / "tidy-used", "alpha", apply=True)["closed"]
+check("tidy: a tab Chrome is still closing doesn't stop the rest of the pass", slow_r == ["d1", "d2"], slow_r)
+pipe_c = type("C", (), {"__init__": lambda self, *a, **k: None}); cdp_was, jb.Cdp = jb.Cdp, pipe_c
+pipe_o = [hasattr(jb.cdp_for({"name": "alpha", "port": 1, **x}), "last_use") for x in ({}, {"cdp": "pipe"})]; jb.Cdp = cdp_was
+check("tidy: on a port the order of use is asked from Chrome; over the pipe nothing says it", pipe_o == [True, False], pipe_o)
 fi_ = FakeTabsCDP({"home": ("https://docs.example/", 0.0, False)}); ia = {"name": "bravo", "port": fi_.port}
 with jb.cdp_for(ia) as c:
     rt.job_start(c, tshared, "bravo")
@@ -3595,7 +3941,7 @@ r_pk = subprocess.run(["bash", str(pk / "desk-browser.sh"), "pick"], capture_out
 calls_pk = pk_log.read_text().split("\n") if pk_log.exists() else []
 pscript = (tmp / "pick-script.txt").read_text() if (tmp / "pick-script.txt").exists() else ""
 check("desk-browser pick (#77): the running agent windows are offered by name (quotes kept safe); the chosen one comes to the front",
-      r_pk.returncode == 0 and "start charlie --by human" in calls_pk and "front charlie" in calls_pk
+      r_pk.returncode == 0 and "start charlie --by human" in calls_pk and "front charlie --by human" in calls_pk
       and 'choose from list {"Alpha \\"A\\"", "Charlie"}' in pscript and "Charlie" in r_pk.stdout, (r_pk.stdout, r_pk.stderr, calls_pk, pscript))
 pk_log.unlink(missing_ok=True)
 r_pc = subprocess.run(["bash", str(pk / "desk-browser.sh"), "pick"], capture_output=True, text=True, env=dict(penv, PICK_ANSWER="false"))
@@ -5098,6 +5444,94 @@ for v_ in (-1, 1441, "10", True, 2.5):
     rel_reg["agents"]["alpha"]["releaseAfterMinutes"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); rel_bad.append("releaseAfterMinutes" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
 check("timed release: only the person keeps a hold; the setting is a whole number of minutes, 0 to 1440",
       rel_no[0] == 2 and rel_no[1]["status"] == "refused" and rel_yes[1] == {"status": "kept"} and json.loads((rel_home / "state" / "holds.json").read_text())["alpha"]["keep"] is True and all(rel_bad), (rel_no, rel_yes, rel_bad))
+# ── #198: a maximized window that is minimized goes on saying "maximized" on macOS ──
+class MacChrome(KwChrome):
+    """windows as Chrome has them on macOS: {id: [minimized, maximized]}, tab id = str(window id)"""
+    def __init__(self, wins, stuck=False): super().__init__([]); self.wins, self.stuck, self.shown = wins, stuck, []
+    def says(self, w): return "maximized" if self.wins[w][1] else "minimized" if self.wins[w][0] else "normal"
+    def answer(self, me, p):
+        if me == "Target.attachToBrowserTarget": return {"sessionId": f"B{self.n}"}
+        if me == "Target.getTargets": return {"targetInfos": [{"type": "page", "targetId": str(w), "url": "https://a.example/"} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}]}
+        if me == "Browser.getWindowForTarget":
+            w = int(p["targetId"]) if p["targetId"].isdigit() else None
+            return {"windowId": w, "bounds": {"windowState": self.says(w)}} if w in self.wins else None
+        if me == "Target.activateTarget": self.shown.append(p["targetId"])
+        if me == "Browser.setWindowBounds":
+            w, to = self.wins[p["windowId"]], p["bounds"]["windowState"]
+            if to == "maximized":
+                if w[0]: return "To maximize a minimized or fullscreen window, restore it to normal state first."
+                w[1] = True
+            elif to == "normal" and not self.stuck: w[0] = w[1] = False
+        return {}
+    def __call__(self, m):
+        self.got.append(m); self.n += 1; r = self.answer(m["method"], m.get("params") or {})
+        self.b.from_browser({"id": m["id"], **({"result": r} if isinstance(r, dict) else {"error": {"code": -32000, "message": r or "no"}})})
+ws_ = cbm.rainbow_presence.window_state
+check("window state: maximized is asked again, by what Chrome says to maximizing it; anything else is taken as it is, and an odd answer isn't known",
+      [ws_("normal", None), ws_("minimized", None), ws_("fullscreen", None), ws_(None, None), ws_("maximized", lambda: None),
+       ws_("maximized", lambda: "To maximize a minimized or fullscreen window, restore it to normal state first."), ws_("maximized", lambda: "no answer")]
+      == ["normal", "minimized", "fullscreen", None, "maximized", "minimized", None])
+def mac_broker(wins, here=True, **k):
+    ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
+    cl = FakeClient(); vars(cl).update(local=True, root=None); return b, ch, cl
+def mac_look(b):
+    with b.link() as ask: return {w: s for w, (s, _) in b.all_windows(ask).items()}
+def asked(ch): return sum(1 for m in ch.got if m["method"] == "Browser.setWindowBounds")
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box = [0, 0]; plain_ = ch_.answer
+def boxed(me, p):
+    r = plain_(me, p)
+    if me == "Browser.getWindowForTarget" and r: r["bounds"].update(left=ch_.box[0], width=900 + ch_.box[1]); ch_.box[1] += ch_.box[0] and ch_.drag
+    return r
+ch_.answer, ch_.drag = boxed, 0; rest_ = [mac_look(b_)[1], asked(ch_)]; ch_.box[0], ch_.drag = 5, 7
+for _ in range(4): rest_.append(mac_look(b_)[1])
+ch_.drag = 0; mac_look(b_); mac_look(b_); rest_.append(asked(ch_)); b_.resting[1] = (b_.resting[1][0], time.monotonic() - 11); ch_.wins[1][0] = True; rest_ += [mac_look(b_)[1], asked(ch_)]
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box, plain_ = [5, 0], ch_.answer; ch_.answer, ch_.drag = boxed, 7; rest_ += [mac_look(b_)[1], asked(ch_)]
+check("window state: a maximized window its person is sizing isn't asked, from the first look on; once it rests it is", rest_ == ["maximized", 1] + ["maximized"] * 4 + [1, "minimized", 2, "maximized", 0], rest_)
+def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
+cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60
+f_ = mac_front(b_, cl_, targetId="1", person=True); n_max = [m["params"] for m in ch_.got if m["method"] == "Browser.setWindowBounds" and m["params"]["windowId"] in (3, 4) and m["params"]["bounds"]["windowState"] != "maximized"]
+check("front, pipe mode: with a person at the Mac, a minimized window comes back, maximized if it was; the agent's tab is shown; open windows aren't touched",
+      f_ == {"id": 7, "result": {"restored": 2, "minimized": 0}} and ch_.wins == {1: [False, True], 2: [False, False], 3: [False, True], 4: [False, False]} and ch_.shown == ["1"] and not n_max, (f_, ch_.wins, ch_.shown))
+check("front, pipe mode: windows were open and this browser in front: the last click may have been in it, so it still counts", b_.quiet_since == q_ and cbm.rainbow_hold.get("alpha") is None)
+def after_front(wins, front, person=True):
+    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front); time.sleep(0)
+    b_, ch_, cl_ = mac_broker(wins); b_.quiet_since = t_ - 60; _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+    mac_front(b_, cl_, person=person); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, 4242); return bool(b_.held("Page.navigate")), b_, cl_, ch_
+a_icon = after_front({1: [True, True]}, 4242)[0]; a_other = after_front({1: [False, False]}, 77)[0]; a_open = after_front({1: [False, False]}, 4242)[0]; a_agent = after_front({1: [True, True]}, 4242, person=False)[0]
+check("front, pipe mode: the click on the icon doesn't hold the agent when every window was minimized or another app was in front; a click that may have been in the page does, also when an agent asked",
+      (a_icon, a_other, a_open, a_agent) == (False, False, True, True), (a_icon, a_other, a_open, a_agent))
+cbm.rainbow_hold.CLICK = lambda: (None, None); cbm.rainbow_hold.hold("alpha", "needs-permission", "may I"); b_, ch_, cl_ = mac_broker({1: [True, True]}); f_ = mac_front(b_, cl_, person=True)
+check("front, pipe mode: it works while the agent is held, and the hold stays", f_["result"]["restored"] == 1 and ch_.wins == {1: [False, True]} and cbm.rainbow_hold.get("alpha")["state"] == "needs-permission", (f_, ch_.wins))
+cbm.rainbow_hold.resume("alpha")
+with_wait = cbm.WINDOW_WAIT_S; cbm.WINDOW_WAIT_S = 0.2; real_wait = threading.Event().wait
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False]}, stuck=True); f_ = mac_front(b_, cl_, person=True); cbm.WINDOW_WAIT_S = with_wait
+check("front, pipe mode: a window that stays minimized is said, not counted as restored", f_["result"] == {"restored": 0, "minimized": 2}, f_)
+b_, ch_, cl_ = mac_broker({1: [True, True]}); vars(cl_).update(local=False); b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
+check("front, pipe mode: only over the broker's own socket — over the network port it is just a word Chrome doesn't know", ch_.wins == {1: [True, True]} and ch_.got[-1]["method"] == "RainbowOMMA.front", ch_.got)
+class MacCdp:                                        # browser-owner's connection to it: through the broker, an old broker, or a port
+    def __init__(self, b, cl, own=True): self.b, self.cl, self.own, self.keep_rules = b, cl, own, []
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def call(self, method, params=None, session=None):
+        if method.startswith("RainbowOMMA.") and not self.own: raise OSError(f"cdp {method}: '{method}' wasn't found")
+        self.b.from_client(self.cl, {"id": 9, "method": method, "params": params or {}}); m = self.cl.got[-1]
+        if "error" in m: raise OSError(f"cdp {method}: {m['error'].get('message')}")
+        return m.get("result") or {}
+fo = load("browser-owner.py"); fo.set_front = lambda pid: True; fo.processes = lambda: [(100, 1, ALPHA)]; pa_ = {**ALPHA_A, "cdp": "pipe"}; cbm.rainbow_hold.CLICK = lambda: (None, None)
+def owner_front(wins, own=True, here=True, **k):
+    b_, ch_, cl_ = mac_broker(wins, here=here, **k); b_.held = lambda m: None; fo.cdp_for = lambda a, timeout=5.0: MacCdp(b_, cl_, own); return fo.do_front(pa_, "human"), ch_
+(o1, oc1), (o2, oc2), (o3, oc3) = owner_front({1: [True, True]}), owner_front({1: [True, True]}, own=False, here=False), (None, None)
+cbm.WINDOW_WAIT_S = 0.2; o3, oc3 = owner_front({1: [True, True]}, stuck=True); cbm.WINDOW_WAIT_S = with_wait
+check("browser-owner front: the maximized window is back (also with a broker from before this version); one that stays minimized is `no-front` with the reason, exit 1",
+      o1 == (0, {"status": "front", "pid": 100, "restored": 1}) and oc1.wins == {1: [False, True]} and o2[0] == 0 and o2[1]["restored"] == 1 and oc2.wins == {1: [False, True]}
+      and o3[0] == 1 and o3[1]["status"] == "no-front" and o3[1]["why"] == fo.t("bo.front_minimized", label=ALPHA_A["label"]), (o1, oc1.wins, o2, oc2.wins, o3))
+wm_ = []
+for wins_, own_ in (({1: [True, True]}, True), ({1: [True, True]}, False), ({1: [False, True]}, True), ({1: [False, True]}, False), ({1: [True, False]}, True), ({1: [False, False]}, True)):
+    b_, ch_, cl_ = mac_broker(wins_); b_.held = lambda m: None; wm_.append((fo.window_minimized(MacCdp(b_, cl_, own_), "1"), ch_.wins == wins_))
+check("window_minimized (the 30 minutes a minimized window stays down): a maximized one counts too, and looking changes nothing", wm_ == [(True, True), (True, True), (False, True), (False, True), (True, True), (False, True)], wm_)
+cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("the Dock, the menu bar and the panel say that a person asked for the window", '"$OWNER" front "$WHO" --by human' in (HERE / "desk-browser.sh").read_text() and '"front", who, "--by", "human"' in (HERE / "rainbow-panel.py").read_text())
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":

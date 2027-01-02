@@ -16,6 +16,7 @@ provides_tools:
   - rainbow_job_end
   - rainbow_keep_tabs
   - rainbow_close_job_tabs
+  - rainbow_my_tabs
   - rainbow_tidy_tabs
   - rainbow_lease_port
   - rainbow_release_port

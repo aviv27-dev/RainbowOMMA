@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # -I drops the script's folder
 import rainbow_next  # noqa: E402
 import rainbow_receipts  # noqa: E402
+from rainbow_i18n import osa  # noqa: E402
 
 DEFAULT_MINUTES = 10
 ASK = None                       # tests replace it: (agent, site, why) -> the code, or None
@@ -129,10 +130,10 @@ def ask_human(agent, site, why):
     if ASK:
         return ASK(agent, site, why)
     text = f"{agent} is signing in to {site} and needs the one-time code you just got." + (f"\n\nWhy: {why}" if why else "")
-    script = (f"display dialog {json.dumps(text)} with title \"RainbowOMMA\" default answer \"\" buttons {{\"Cancel\", \"Give the code\"}} "
+    script = (f"display dialog {osa(text)} with title \"RainbowOMMA\" default answer \"\" buttons {{\"Cancel\", \"Give the code\"}} "
               f"default button \"Give the code\" with icon note giving up after 180")
     try:
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=200)
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, encoding="utf-8", errors="replace", timeout=200)
     except Exception:
         return None
     m = re.search(r"text returned:(.*?)(?:, gave up:|$)", r.stdout.strip())
