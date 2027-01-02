@@ -13,6 +13,15 @@ const until = async (f, ms = 6000) => { for (const t = Date.now(); Date.now() - 
     await pg.goto(url); await pg.waitForSelector('.ov');
     const w = await pg.$$eval('.acts .b', x => [...new Set(x.map(e => Math.round(e.getBoundingClientRect().width)))]);
     check('every action button on the overview has the same width', w.length === 1, w);
+    await pg.focus('#side'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.queue');
+    await pg.selectOption('#q-filter', 'alpha'); await pg.focus('#q-filter');
+    await pg.route('**/api/queue', r => r.fulfill({status:500, json:{error:'queue-unavailable'}}));
+    await pg.evaluate(() => loadQueue());
+    check('queue failure clears old rows even with filter focus', await pg.evaluate(() =>
+      !!document.querySelector('.queue [role=alert]') && !document.querySelector('.q-row') && document.activeElement.id === 'q-filter'));
+    await pg.unroute('**/api/queue'); await pg.evaluate(() => loadQueue());
+    check('queue recovers with the selected agent and focus', await pg.evaluate(() =>
+      !document.querySelector('.queue [role=alert]') && document.activeElement.id === 'q-filter' && document.activeElement.value === 'alpha'));
     await pg.focus('#side'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.cmp'); await pg.keyboard.press('ArrowDown'); await pg.waitForSelector('.fld');
     check('the arrow keys move through the sidebar', await pg.getAttribute('#nav-a-alpha', 'aria-selected') === 'true');
 

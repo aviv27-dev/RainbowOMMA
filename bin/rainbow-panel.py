@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rainbow_settings  # noqa: E402
+import rainbow_queue  # noqa: E402
 from rainbow_i18n import LANGS, M, direction, lang, t  # noqa: E402
 
 DESK = Path(os.environ.get("RAINBOW_DESK") or HERE / "desk-browser.sh")
@@ -113,7 +114,7 @@ def demo_state():
 
 DEMO_HOLDS = {"bravo": {"state": "needs-permission", "why": "Send the signed form?", "at": "2026-01-01T10:20:00"},
               "hotel": {"state": "stuck", "why": "The page asks for a code from your phone"}}
-DEMO_PINGS = {"echo": {"status": "no-answer"}}
+DEMO_PINGS = {"echo": {"status": "failed"}}
 DEMO_DOCTOR = {"status": "problems", "checks": [
     {"check": "browsers.json", "ok": True, "needed": True, "detail": "10 agents", "fix": ""},
     {"check": "background jobs", "ok": True, "needed": True, "detail": "heal, idle", "fix": ""},
@@ -134,6 +135,26 @@ def run_tool(*argv, timeout=60):
 
 
 RUN = run_tool                                # tests replace it
+
+
+def queue():
+    now = time.time()
+    if DEMO:
+        snapshot = {"bravo": {"state": "needs-permission", "since": now - 780},
+                    "hotel": {"state": "stuck", "since": now - 240},
+                    "_pings": {"echo": {"status": "failed", "at": now - 55, "lifted": now - 60}}}
+        events = [("echo", "failed", now - 55), ("echo", "released", now - 60),
+                  ("hotel", "stuck", now - 240), ("bravo", "needs-permission", now - 780)]
+        return rainbow_queue.project(demo_raw()["agents"], snapshot, events, now)
+    # One read keeps a newer hold and an older Continue from appearing together.
+    agents = bo.registry()
+    try:
+        data = json.loads(bo.rainbow_hold._path("holds.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError("queue")
+    return rainbow_queue.project(agents, data, rainbow_queue.recent(agents), time.time())
 
 
 def holds():
@@ -316,7 +337,7 @@ class H(BaseHTTPRequestHandler):
         host_ok = self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
         return host_ok and secrets.compare_digest(self.headers.get("X-Panel-Key") or "", KEY)
 
-    GETS = {"/api/state": lambda: state(), "/api/settings": lambda: settings(), "/api/holds": lambda: holds(),
+    GETS = {"/api/queue": queue, "/api/state": lambda: state(), "/api/settings": lambda: settings(), "/api/holds": lambda: holds(),
             "/api/summary": lambda: summary(), "/api/doctor": lambda: doctor()}
 
     def do_GET(self):
@@ -333,6 +354,8 @@ class H(BaseHTTPRequestHandler):
         try:
             return self._send(200, fn())
         except Exception as exc:
+            if self.path == "/api/queue":
+                return self._send(500, {"error": "queue-unavailable"})
             return self._send(500, {"error": f"{type(exc).__name__}: {exc}"[:200]})
 
     def do_POST(self):

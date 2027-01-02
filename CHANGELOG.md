@@ -8,6 +8,9 @@ upgrade prints those in full.
 ## [Unreleased]
 
 ### Added
+- Read-only intervention queue with waiting agents, delivery outcomes and filtered activity.
+  `/api/queue` distinguishes click holds (`intervened`) and timed releases (`timeout` event
+  and optional delivery flag). A failed refresh clears stale rows even while filtering.
 - The panel, rebuilt as a Mac window with a sidebar. **Overview:** every browser, those waiting for you first, with the
   last activity or the reason, and what became of the last Continue. **Compare settings:** agents by settings in one
   table, edited in place; only the differences; one change for several agents, or a setting copied from one to others,
@@ -17,6 +20,7 @@ upgrade prints those in full.
   agents and refuses every change.
 - The menu bar: agents waiting for you come first, each with its own Continue; then the browsers; then your controls
   and "Open the panel…".
+- The panel now shows waiting agents, Continue outcomes and a filterable activity timeline in Interventions (#142).
 - **Continue wakes the agent.** Pressing Continue can now tell the agent, once, to go on with the same task, in the
   conversation that was working its browser: through the Hermes plugin (`allow_gateway_injection: true`), or a command
   of yours (`"onResume"` in `browsers.json`). The menu bar shows whether it went on, with "Tell it again" when it didn't.
