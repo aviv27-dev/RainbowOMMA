@@ -55,6 +55,9 @@ except Exception:
     rainbow_keepwarm = None
 CLICK_CHECK_EVERY_S = 2.0
 RAISES = ("Target.activateTarget", "Page.bringToFront")   # on macOS these raise the browser window
+WINDOW_WAIT_S = 2.0               # an answer about a window, or its animation
+RESTS_S = 10.0                    # a maximized window that changed its place or size is left alone for so long
+OWN_COMMANDS = ("RainbowOMMA.front", "RainbowOMMA.windowState")   # the broker answers these itself, for browser-owner (local only)
 RUNS_CODE = ("Runtime.evaluate", "Runtime.callFunctionOn")
 CONTEXTS = ("Runtime.executionContextCreated", "Runtime.executionContextDestroyed", "Runtime.executionContextsCleared")
 HOLD_END_CHECK_S = 0.05     # an agent can go on right after `resume`: until this looks, its page still shows the refusal
@@ -203,6 +206,7 @@ class Broker:
         self.done = threading.Event()
         self._here = (0.0, True)
         self.hold_lock = threading.Lock()
+        self.resting = {}                         # {window id: (its bounds while maximized, when they changed)}: see window_of
         self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
 
@@ -374,10 +378,11 @@ class Broker:
     @contextlib.contextmanager
     def link(self):
         """a browser session of the broker's own, for as long as the `with` lasts → ask(method, params, session, timeout, stop)
-        → Chrome's result, or None (an error, no answer in time, stop() came true). None instead of ask: no such session."""
+        → Chrome's result, or None (an error, no answer in time, stop() came true); whole=True: its whole answer, errors too.
+        None instead of ask: no such session."""
         me = Asker()
 
-        def ask(method, params, session=None, timeout=10.0, stop=None):
+        def ask(method, params, session=None, timeout=10.0, stop=None, whole=False):
             gid, until = next(self.ids), time.time() + timeout
             with self.mu:
                 self.pending[gid] = (me, gid)
@@ -390,7 +395,7 @@ class Broker:
             if got is None:
                 with self.mu:
                     self.pending.pop(gid, None)
-            return (got or {}).get("result")
+            return got if whole else (got or {}).get("result")
         try:
             root = (ask("Target.attachToBrowserTarget", {}) or {}).get("sessionId")
             me.root = root
@@ -415,6 +420,29 @@ class Broker:
                 pass
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
+    def watch_hold(self, row):
+        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock).
+        row(): the agent's row as saved now"""
+        if not rainbow_hold:
+            return
+        name = self.a["name"]
+
+        def settings():
+            now = row() or {}
+            same = all(now.get(k) == self.a.get(k) for k in ("name", "profile", "port", "cdp"))     # else it is about another browser
+            return {"minutes": now.get("releaseAfterMinutes"), "command": now.get("onResume")} if same else None
+
+        def released(command):
+            try:
+                import rainbow_receipts
+                rainbow_receipts.write("cdp-broker", "resume", name, "timeout", "released")
+            except Exception:
+                pass
+            if command:
+                rainbow_hold.send_later(name, command)
+        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else []), settings, released)
+        threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
+
     def watch_tabs(self, check, every):
         """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
         def rounds():
@@ -434,6 +462,96 @@ class Broker:
             except Exception:
                 self._here = (now, True)
         return self._here[1]
+
+    def window_of(self, ask, target_id, moving=True):
+        """(window id, its state, what Chrome says) of the window that tab is in; the state is None when it can't be told.
+        moving: the person may be sizing the window just now. Chrome goes on saying "maximized" for a moment then, and asking it to
+        maximize would undo what they do: so it is asked only once the window rests"""
+        w = ask("Browser.getWindowForTarget", {"targetId": target_id}, timeout=WINDOW_WAIT_S) or {}
+        wid, box = w.get("windowId"), w.get("bounds") or {}
+        says = box.get("windowState")
+        if wid is None or not rainbow_presence:
+            return wid, None, says
+        if says != "maximized":
+            self.resting.pop(wid, None)
+        elif moving:
+            now, known = time.monotonic(), self.resting.get(wid)
+            if not known:
+                self.done.wait(0.05)
+                again = (ask("Browser.getWindowForTarget", {"targetId": target_id}, timeout=WINDOW_WAIT_S) or {}).get("bounds")
+                if again != box:
+                    return wid, "maximized", says
+                self.resting[wid] = (box, 0.0)
+            elif known[0] != box:
+                self.resting[wid] = (box, now)
+                return wid, "maximized", says
+            elif known[1] and now - known[1] < RESTS_S:
+                return wid, "maximized", says
+
+        def maximize():
+            got = ask("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "maximized"}}, timeout=WINDOW_WAIT_S, whole=True)
+            return None if got and "result" in got else str(((got or {}).get("error") or {}).get("message") or "no answer")
+        return wid, rainbow_presence.window_state(says, maximize), says
+
+    def all_windows(self, ask, moving=True):
+        """{window id: (state, what Chrome says)} of every window with a tab, or None: Chrome doesn't answer"""
+        tabs, out = ask("Target.getTargets", {}, timeout=WINDOW_WAIT_S), {}
+        if not tabs:
+            return None
+        for t in tabs.get("targetInfos") or []:
+            if t.get("type") == "page" and not t.get("subtype"):             # a prerendered page has a subtype, and no window
+                wid, state, says = self.window_of(ask, t["targetId"], moving)
+                out[wid] = (state, says)                                     # wid None: a tab whose window can't be told
+        return out
+
+    def own_command(self, method, params):
+        """RainbowOMMA.windowState {targetId} → {state} · RainbowOMMA.front {targetId?, person?} → {restored, minimized}: every
+        minimized window back as it was, and that tab shown. It is somebody asking to see the browser, not the agent working in
+        it: neither a hold nor a person at the Mac stops it, and it never begins or ends a hold"""
+        with self.link() as ask:
+            if not ask:
+                raise OSError("the browser doesn't answer")
+            if method == "RainbowOMMA.windowState":
+                return {"state": self.window_of(ask, str(params.get("targetId") or ""))[1]}
+            wins = self.all_windows(ask, moving=False) or {}
+            down = {w: says for w, (state, says) in wins.items() if state == "minimized"}
+            self.click_was_elsewhere(bool(params.get("person")) and bool(wins) and len(down) == len(wins))
+            for w, says in down.items():
+                ask("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
+            until = time.time() + WINDOW_WAIT_S
+            now = (self.all_windows(ask, moving=False) or {}) if down else wins
+            while any((now.get(w) or ("",))[0] == "minimized" for w in down) and time.time() < until:      # its animation
+                self.done.wait(0.1)
+                now = self.all_windows(ask, moving=False) or {}
+            big, until = {w for w, says in down.items() if says == "maximized"}, time.time() + 0.6
+            while big and not self.done.is_set():            # on macOS "normal" also takes that away, a moment later
+                for w in [w for w in big if (now.get(w) or ("",))[0] == "normal"]:
+                    ask("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "maximized"}})
+                    big.discard(w)
+                if not big or time.time() > until:
+                    break
+                self.done.wait(0.1)
+                now = self.all_windows(ask, moving=False) or {}
+            if params.get("targetId"):
+                ask("Target.activateTarget", {"targetId": str(params["targetId"])})
+            left = [w for w in down if (now.get(w) or ("",))[0] == "minimized"]
+            return {"restored": len(down) - len(left), "minimized": len(left)}
+
+    def click_was_elsewhere(self, all_minimized):
+        """a click on a Dock icon, the menu bar or the panel asked for `front`, and brings this browser to the front: for held() that
+        would look like a click in it. When its windows were all minimized, or another app was in front, it wasn't one"""
+        if not rainbow_hold or not self.proc:
+            return
+        try:
+            with self.hold_lock:
+                now = time.time()
+                if not all_minimized:
+                    _, front = rainbow_hold.click_and_front()
+                    if front is None or front == self.proc.pid:
+                        return
+                self.quiet_since = now
+        except Exception:
+            pass
 
     def held(self, method):
         """the agent must wait for its person (rainbow_hold) → what it is told, else None. A command that is the agent
@@ -480,6 +598,12 @@ class Broker:
         if not isinstance(msg, dict) or "id" not in msg or not isinstance(msg.get("method"), str):
             return
         own = {"id": msg["id"], **({"sessionId": msg["sessionId"]} if msg.get("sessionId") else {})}   # as Chrome answers:
+        if msg["method"] in OWN_COMMANDS and getattr(c, "local", False):
+            try:
+                c.send({**own, "result": self.own_command(msg["method"], msg.get("params") or {})})
+            except Exception as exc:
+                c.send({**own, "error": {"code": -32000, "message": f"{type(exc).__name__}: {exc}"[:200]}})
+            return
         held = self.held(msg["method"])                       # Playwright stops its process on an answer without the session
         if held:
             self.refuse(c, msg, own, held)
@@ -622,7 +746,7 @@ def chrome_argv(a):
             f"--window-name={a['label']}-CDP"]
 
 
-def run(a, shared, check=None, every=300.0):
+def run(a, shared, check=None, every=300.0, row=None):
     ensure_token(shared, a["name"])
     sp = socket_path(shared, a["name"])
     try:
@@ -642,6 +766,8 @@ def run(a, shared, check=None, every=300.0):
     b.start_chrome()
     b.load_tab_focus()
     b.keep_warm()
+    if row:
+        b.watch_hold(row)
     if check:
         b.watch_tabs(check, every)
     threading.Thread(target=b.serve, args=(unix, True), daemon=True).start()
@@ -680,7 +806,8 @@ def main(argv=None):
         print(json.dumps({"status": "refused", "why": f"{argv[0]} is not an agent with \"cdp\": \"pipe\" in browsers.json"}))
         return 2
     try:
-        return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S)
+        return run(a, bo.SHARED, lambda: bo.check_tabs(a), bo.rainbow_tabhealth.EVERY_S,
+                   lambda: bo.registry().get(a["name"]))       # as saved now, not at the start
     except OSError as exc:
         print(json.dumps({"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}))
         return 1

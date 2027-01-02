@@ -25,6 +25,10 @@ upgrade prints those in full.
 - **Sites stay signed in while an agent waits for you** (pipe mode, off until you list them): `"keepWarm"` in an agent's
   row asks for one fixed page, from inside a tab already open there, every few minutes and only during the wait. The
   agent's own commands stay refused. `browser-owner holds` shows the last result: signed in, signed out, or can't tell.
+- **A click you forgot can end by itself** (`"releaseAfterMinutes"`, per agent, pipe mode, off until you set it): when you
+  haven't used the agent's browser for that long, the agent gets it back and is told that you approved nothing. An open
+  remote session and work in other apps don't extend it; `ask` and `stuck` always wait for you. The menu bar offers
+  "Keep holding" a minute before.
 - **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
   (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
   in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`
@@ -45,6 +49,9 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- A maximized window that was minimized comes back with `browser-owner front`, the Dock icon and the menu bar. On macOS
+  Chrome goes on calling it "maximized", so in pipe mode the answer was `front` and nothing opened. A window that stays
+  minimized is now `no-front`, with the reason. A click on the icon no longer makes the agent wait for you.
 - The approval dialog, the one-time code dialog and notifications didn't open at all when their text had anything but plain
   ASCII, such as Hebrew; an approval then came back as refused. In the approval dialog, characters that show nothing or
   turn the text around are now written out.

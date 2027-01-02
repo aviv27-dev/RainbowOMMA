@@ -106,6 +106,17 @@ Three times an agent stops and asks its person — in its own chat, whatever tha
 While it waits it reminds them. When they say go on, `browser-owner resume <agent>` — or they press **Continue** next
 to its name in the menu bar. Another agent can't lift it. `browser-owner holds` lists who waits.
 
+**A click you forgot can end by itself** (pipe mode, off until you set it): `"releaseAfterMinutes": 10` in the agent's
+row. When you haven't used that browser for ten minutes, the agent gets it back without your Continue. Moving the mouse,
+scrolling and typing count while its browser is in front; work in another app doesn't, nor does a remote session that is
+only open. Only a click's hold ends so: `ask` and `stuck` always wait for you. In the last minute the menu bar says so,
+with **Keep holding** (`browser-owner keep-holding <agent> --by human`), which lasts until your Continue. A click after
+the release holds the agent again.
+
+The agent gets one message, in the same way as after Continue (below): time passed, you approved nothing, read the page
+again. The page stays as you left it. The clock runs only while the agent's browser is open, and starts over when that
+restarts or your input can't be read: the release can be late, never early. The setting is read as you save it.
+
 **Its sites can stay signed in meanwhile** (pipe mode). A site that signs out a quiet tab would do so during a long wait,
 because the agent's own script is refused too. List such sites in the agent's row, and restart its browser:
 
@@ -120,7 +131,8 @@ exact host; choose a page that a GET changes nothing on. The first time is one i
 it is still signed in; without them the answer is `unknown`. `signedIn` is the stronger proof: some sites' answers come
 without an address. After `signed-out` it stops until the next wait. A tab on a
 `skipWhenPath` is left alone. `idleEvents` also sends the page a mouse move and a scroll; a page can tell they aren't real.
-`browser-owner holds` shows the last result for each site.
+`browser-owner holds` shows the last result for each site. After a release by itself (above) it goes on until the agent's
+first browser command, 30 minutes at most.
 
 **Continue can also wake the agent.** An agent that asked usually ended its turn, so releasing its browser alone changes
 nothing until someone writes to it. When the person presses Continue, the agent can get one message: it has the

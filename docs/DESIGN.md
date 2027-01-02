@@ -84,6 +84,13 @@
   agent's own CDP port (a standard-library WebSocket client, no package) every minimized window of its browser goes back
   to `normal`, and the tab already shown is activated, never another tab. No Automation grant is needed. Then the
   browser's root process is brought to the front. Local CDP calls never go through an `http_proxy`.
+  A window that is maximized and then minimized goes on saying `maximized` on macOS. Asking Chrome to maximize it tells
+  (`rainbow_presence.window_state`): it refuses for a minimized window and does nothing to an open maximized one; no macOS
+  permission. While its person sizes such a window, Chrome is a moment behind and the question would undo that, so the
+  broker asks only about a window that rests: the same bounds in two looks, and for 10 s after they changed. In pipe mode the broker does the work itself (`RainbowOMMA.front`, only over its own socket): its rule never
+  to raise a window over a person, and a hold, are for the agent's commands and not for a person asking to see the
+  browser. The click on the icon isn't a click in the browser: when every window was minimized, or another app was in
+  front, it doesn't count for a hold. A window still minimized afterwards is `no-front`, exit 1.
 - **A theme Chrome Sync replaced.** Signing in to Google inside an agent profile lets Chrome Sync swap the agent's theme
   for the account's (`extensions.theme.id` emptied). The theme counts as installed only while the profile carries it, so
   the next start puts it back. `heal` (the `com.rainbowomma.heal` launchd job: every 30 minutes and at login) does it
@@ -383,6 +390,12 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   page and gets back one word and the HTTP status. It isn't activity, and no client is told of it — except one that
   listens to the page's network events, which sees the request as it sees any the page makes.
   Chrome exits → the broker exits and removes its socket; stopping the browser stops its tree, and the broker with it.
+- **A forgotten click** (`releaseAfterMinutes`, `rainbow_hold.Clock`). While a click holds its agent, a helper
+  process of the broker looks twice a second at how long ago the last input was (`CGEventSourceSecondsSinceLastEventType`;
+  CDP and keep-warm post none) and at the app in front; no key, no title. An input counts when the browser was in front at
+  the look before or after it. A gap over 3 s starts the clock over. Every 10 s the broker compares, with the agent's row
+  as saved then; a row about another browser releases nothing. A click after the last look is newer than the
+  release, so it holds again. `resume … timeout` is the receipt; the ping of that release also marks keep-warm's extra time.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
   `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium

@@ -39,6 +39,7 @@ AGENT_FIELDS = [
     F(key="color", kind="color", section="identity", timing="start", required=True),
     F(key="noTheme", kind="bool", default=False, section="identity", timing="start"),
     F(key="idleMinutes", kind="int", min=0, max=1440, default=60, section="behavior", timing="op"),
+    F(key="releaseAfterMinutes", kind="int", min=0, max=1440, default=0, section="behavior", timing="op"),
     F(key="stayUp", kind="url", default="", section="behavior", timing="start"),
     F(key="restoreTabs", kind="choice", choices=("none", "lastJob", "all"), default="none", section="behavior", timing="start"),
     F(key="maxTabs", kind="int", min=1, max=100, default=8, section="behavior", timing="op"),
@@ -54,7 +55,7 @@ AGENT_FIELDS = [
 ]
 # what may change for several agents at once. An agent's name, colour, ports and files are its own; cdp needs changes outside
 # this file too (the agent's own config), one agent at a time
-BULK = ("noTheme", "idleMinutes", "stayUp", "restoreTabs", "maxTabs", "tabSweep", "chrome", "apps", "keepTabs")
+BULK = ("noTheme", "idleMinutes", "releaseAfterMinutes", "stayUp", "restoreTabs", "maxTabs", "tabSweep", "chrome", "apps", "keepTabs")
 GLOBAL_FIELDS = [
     F(key="bookmarks", kind="choice", choices=("none", "all"), default="none", section="general", timing="start"),
     F(key="presence.idleSeconds", kind="int", min=5, max=3600, default=60, section="presence", timing="op"),

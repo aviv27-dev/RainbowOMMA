@@ -210,6 +210,10 @@ def registry(path=None):
             a["onResume"] = rainbow_hold.valid_command(r.get("onResume"))      # what tells the agent its person pressed Continue
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from None
+        rel = r.get("releaseAfterMinutes")                         # a hold a click made ends by itself after so long; off until set
+        if rel is not None and (isinstance(rel, bool) or not isinstance(rel, int) or not 0 <= rel <= 1440):
+            raise ValueError(f"{name}: releaseAfterMinutes is a whole number of minutes, up to 1440 (0: wait for Continue)")
+        a["releaseAfterMinutes"] = rel or None
         if a["cdp"] == "pipe" and a.get("launcher"):
             raise ValueError(f"{name}: cdp pipe starts Chrome itself — it can't go with a launcher")
         pd = r.get("profileDirectory")                             # which profile inside its user-data-dir, when it has several
@@ -1236,6 +1240,16 @@ def _cdp_browser_calls(port, calls, timeout=5.0):
         return [c.call(method, params) for method, params in calls]
 
 
+def real_state(c, window, says):
+    """rainbow_presence.window_state over this connection"""
+    def maximize():
+        try:
+            c.call("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "maximized"}})
+        except OSError as exc:
+            return str(exc)
+    return rainbow_presence.window_state(says, maximize)
+
+
 def restore_windows(a):
     """activating an app never un-minimizes its windows: through the agent's own CDP, every minimized window of its
     browser goes back to normal, and the tab already shown is activated (never another tab). → windows restored (0 also when
@@ -1250,9 +1264,11 @@ def restore_windows(a):
                     wins[r["windowId"]] = (r.get("bounds") or {}).get("windowState")
                 except Exception:
                     continue
-            todo = [w for w, state in wins.items() if state == "minimized"]
+            todo = [w for w, says in wins.items() if real_state(c, w, says) == "minimized"]
             for w in todo:
                 c.call("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "normal"}})
+                if wins[w] == "maximized":       # on macOS "normal" also takes that away
+                    c.call("Browser.setWindowBounds", {"windowId": w, "bounds": {"windowState": "maximized"}})
         shown = []
         if a.get("cdp") != "pipe":
             try:                                 # Chrome lists the most recently active page first: the one already shown
@@ -1361,19 +1377,44 @@ def minimized_hold(st, mini, now=None):
 def window_minimized(c, target_id):
     """the window that tab is in is minimized (Browser.getWindowForTarget) — False when it can't be told"""
     try:
-        return (c.call("Browser.getWindowForTarget", {"targetId": target_id}).get("bounds") or {}).get("windowState") == "minimized"
+        r = c.call("Browser.getWindowForTarget", {"targetId": target_id})
+        says = (r.get("bounds") or {}).get("windowState")
+        if says == "maximized":
+            try:                                              # in pipe mode the broker looks: a question isn't the agent working
+                says = c.call("RainbowOMMA.windowState", {"targetId": target_id}).get("state")
+            except OSError:
+                says = real_state(c, r.get("windowId"), says)
+        return says == "minimized"
     except Exception:
         return False
 
 
-def do_front(a):
-    """the agent's browser to the front for the human — a minimized window comes back first"""
+def front_by_broker(a, by):
+    """pipe mode: the broker brings the windows back and shows the tab the agent works in → its answer; None: ask Chrome (a port,
+    or a broker started before this version)"""
+    if a.get("cdp") != "pipe":
+        return None
+    try:
+        work = (load(a) if a.get("state") else {}).get("workTab")
+        with cdp_for(a, timeout=20) as c:
+            work = work if work and any(p["id"] == work for p in rainbow_tabs.pages_of(c)) else None
+            got = c.call("RainbowOMMA.front", {**({"targetId": work} if work else {}), "person": by == "human"})
+        return {**got, "tab": work}
+    except Exception:
+        return None
+
+
+def do_front(a, by="agent"):
+    """the agent's browser to the front for the human — a minimized window comes back first. A window that stays minimized is a
+    failure, even though its app is in front"""
     roots = tree_of(a, processes())[0]
     if not roots:
         return 1, {"status": "down", "why": t("bo.front_down", label=a["label"])}
-    restored = restore_windows(a)
-    work = show_work_tab(a)
+    got = front_by_broker(a, by)
+    restored, work = (got.get("restored", 0), got["tab"]) if got else (restore_windows(a), show_work_tab(a))
     ok = set_front(roots[0])
+    if got and got.get("minimized"):
+        return 1, {"status": "no-front", "pid": roots[0], "restored": restored, "why": t("bo.front_minimized", label=a["label"])}
     return (0 if ok else 1), {"status": "front" if ok else "no-front", "pid": roots[0], "restored": restored,
                               **({"tab": work} if work else {})}
 
@@ -2303,7 +2344,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
                                     "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "my-tabs", "presence",
-                                    "ask", "stuck", "resume", "holds", "recovery"])
+                                    "ask", "stuck", "resume", "keep-holding", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
     ap.add_argument("--why", default="", help="ask / stuck: what the agent needs from its person, in a line")
@@ -2508,6 +2549,14 @@ def main(argv=None):
             rainbow_receipts.write("browser-owner", "job-close", ag["name"], "job-start", "closed", tabs=len(out["closedFromLastJob"]))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
+    if a.cmd == "keep-holding":              # releaseAfterMinutes: the person wants this hold to wait for their Continue
+        if me or a.by.strip().lower() != "human":
+            print(rainbow_next.dumps({"status": "refused", "why": t("bo.keep_human")}, ensure_ascii=False))
+            return 2
+        out = {"status": "kept" if rainbow_hold.keep_holding(ag["name"]) else "not-held"}
+        rainbow_receipts.write("browser-owner", a.cmd, ag["name"], a.by, out["status"])
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd in ("ask", "stuck", "resume"):  # waiting for its person (rainbow_hold): the agent itself, or the person
         if me and me != ag["name"]:
             print(rainbow_next.dumps({"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}, ensure_ascii=False))
@@ -2548,7 +2597,7 @@ def main(argv=None):
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code
     if a.cmd == "front":                     # the human's request; changes nothing the owner keeps, so no lock
-        code, out = do_front(ag)
+        code, out = do_front(ag, a.by)
         rainbow_receipts.write("browser-owner", "front", ag["name"], "human", out.get("status"), restored=out.get("restored"))
         print(rainbow_next.dumps(out, ensure_ascii=False))
         return code

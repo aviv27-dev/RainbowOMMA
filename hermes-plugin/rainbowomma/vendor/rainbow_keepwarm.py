@@ -3,6 +3,7 @@
 Some sites sign out a tab that is quiet for a few minutes. An agent's own script can prevent that, but in pipe mode a hold
 refuses it: every client of an agent has the same key, so the broker can't tell that script from the agent. So the broker
 does it by itself (cdp-broker), only while the agent is held, with code of its own; nothing a client sends enters it.
+After a hold the clock ended (releaseAfterMinutes) it goes on until the agent's first browser command, 30 minutes at most.
 Off until the agent's row in browsers.json has rules (pipe mode only):
 
     "keepWarm": [{"match": "portal.example", "url": "https://portal.example/home", "everyMinutes": 7,
@@ -152,7 +153,7 @@ class Keeper:
                 pass
 
     def tick(self, now):
-        h = rainbow_hold.current(self.agent)
+        h = rainbow_hold.waiting(self.agent)
         if not h:
             return
         for i, r in enumerate(self.rows):
@@ -173,7 +174,7 @@ class Keeper:
             self.keep(i, got)
 
     def holding(self, hold_id):
-        return (rainbow_hold.current(self.agent) or {}).get("id") == hold_id
+        return (rainbow_hold.waiting(self.agent) or {}).get("id") == hold_id
 
     def warm(self, i, r, hold_id):
         with self.link() as ask:
