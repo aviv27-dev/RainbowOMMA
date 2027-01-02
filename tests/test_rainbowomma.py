@@ -1807,6 +1807,7 @@ aom_ = load("auth-owner.py"); osa_all = {lg: scripts(lg) for lg in ("en", "he")}
 osa_he = osa_got["he"][0]
 check("dialogs: Hebrew, quotes, backslashes and new lines reach the approval, the one-time code and the notification, in both languages",
       all(len(v) == 3 and all("שלום \"x\" \\ back\nשורה 2 🙂" in "".join(x) for x in v) for v in osa_got.values()) and de_ in osa_he and al_ in osa_he, osa_got)
+check("dialogs: the Hebrew approval starts with a Hebrew letter, so macOS lays its first line out right to left", unicodedata.bidirectional(osa_he[0][0]) == "R", osa_he[0])
 if sys.platform == "darwin":                                # compiled, never run: nothing is shown
     osa_c = [subprocess.run(["osacompile", "-o", str(tmp / "compiled.scpt"), "-e", x], capture_output=True, text=True, timeout=60) for v in osa_all.values() for x in v]
     check("dialogs: macOS compiles every one of them", [x.returncode for x in osa_c] == [0] * 6, [x.stderr for x in osa_c])

@@ -217,7 +217,7 @@ M = {
     "mb.doctor": {"en": "Check the setup (doctor)…", "he": "לבדוק את ההתקנה (doctor)…"},
     # ── rainbowomma-approve ──
     "ap.dialog": {"en": "{agent} wants to send something that can't be taken back.\n\nWhy: {why}\n\nExactly this:\n{command}",
-                  "he": "{agent} רוצה לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
+                  "he": "בקשה של {agent}: לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
     "ap.allow": {"en": "Allow once", "he": "לאשר פעם אחת"},
     "ap.deny": {"en": "Don't allow", "he": "לא לאשר"},
     "ap.why.declined": {"en": "the human said no", "he": "האדם לא אישר"},
