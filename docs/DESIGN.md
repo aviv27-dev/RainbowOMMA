@@ -300,7 +300,9 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
 - **Approvals.** The guard refuses AppleScript that sends through Messages or Mail (`send`, a new outgoing message)
   unless that exact command (its shell words) was approved: `rainbowomma-approve ask` shows the human a dialog with
   the command, "Allow once" stores its hash for 5 minutes, and the guard consumes it. While the dialog is up
-  (`approval-pending.json`), no agent may click or type, so it can't press "Allow" itself.
+  (`approval-pending.json`), no agent may click or type, so it can't press "Allow" itself. Anything but "Allow once" is
+  `refused`, and `reason` (also in the receipt) says which: `declined`, `no-answer`, `not-shown` (the dialog didn't open,
+  so nobody was asked) or `unknown`. The agent never opens the dialog again by itself.
 
 ## 15. Tab housekeeping (`browser-owner tabs`, `bin/rainbow_tabs.py`)
 - **Measure.** One CDP connection per agent browser, on its own port only (the browser must be `up`: its listener is its
@@ -313,6 +315,21 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   it is closed (`Target.closeTarget`). A navigation starts its clock over; cooling down for `hotMinutes` re-arms the
   reload. Never: the browser's last tab, a tab another client is attached to (an agent driving it), an agent with
   `"tabSweep": false`, in `tabSweep.exclude` or `managedBy`. No process is signalled.
+- **One more look.** Every path that closes a tab, and the sweep's reload, asks Chrome again right before each one
+  (`in_the_way()`): it is still there, no client is attached, `keepTabs` doesn't keep it, its address is the one the
+  decision was about, it isn't the last tab, and the agent isn't waiting for its person. No answer means no action. The
+  tidy pass also plans again before each tab. At `finish` a leftover client doesn't count, only `keepTabs` and `stayUp`.
+  The sweep detaches its own measurement first, so it neither counts as a client nor hides one. Chrome has no "close
+  unless attached": a client that comes in between that look and the command right after it isn't seen. Text a person
+  typed into a tab with no client isn't seen either.
+- **Tasks and conversations** (#203). `tabs-job-AGENT.json` holds the job without an id, and under `tasks` one record per
+  `--task` or `--session`: when it began, the tabs that were there before, its own for certain (`open --task`, or a
+  sub-agent's), what it keeps, what waits to close, its conversation, its parent, and an action number. Chrome doesn't say
+  who opened a tab, so a tab that appeared while two tasks were open is "maybe" both's: the first to end leaves it, the last
+  one is asked. One that may be the job's without an id closes only by an answer, never by time. A record counts only in the
+  run of the browser it began in (`Target.getBrowserContexts`' default context) and for 24 hours; after that its tabs
+  are left alone. When the run can't be told, nothing closes for a task. Two writers wait for each other (`jobs_lock`). The
+  record coordinates; it isn't a security boundary. A person's click still holds the agent's whole browser.
 - **State and reports.** `$RAINBOW_HOME/state/tabs-AGENT.json` (first seen, URL since, hot since, reloaded), the
   agent's lock while it runs; each action a log line, each done one a receipt (the site's host only); a notification
   for every close; with `--scheduled` (the launchd job), the day's totals, and one summary notification the next day.
@@ -323,7 +340,9 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   `none` (no `--restore-last-session`: a fresh window). On `start` (not when the human opens it) and before every
   idle-stop, a tidy pass (`tidy_plan()`, no I/O) closes exact-duplicate URLs (the most recently used copy stays), blank
   and new-tab pages, and the least recently used tabs past `maxTabs` (default 8). Never: a tab another client is
-  attached to, the most recently used tab, the browser's last tab. It follows `tabSweep.mode`: a dry run reports (log,
+  attached to, the most recently used tab, the browser's last tab. The order of use is Chrome's `/json/list` on a port;
+  `Target.getTargets` has none, so in pipe mode (or without an answer) only blank tabs and a finished job's close, and the
+  answer says `"lastUse": "unknown"`. It follows `tabSweep.mode`: a dry run reports (log,
   answer), `apply` closes. Before idle-stop the tabs the agent's job opened close first, with no question asked — the
   agent is idle by definition — and their addresses are kept (`lastJobUrls`), so the restored session drops them once.
   Human-activated tabs aren't tracked, so the pass never runs while the human is the one opening the browser.

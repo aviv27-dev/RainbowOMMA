@@ -143,7 +143,7 @@ _last_write = {}
 
 # CDP methods that are not the agent working: RainbowOMMA's own reads and housekeeping, and a client setting up its
 # connection. Everything else an agent sends (Page.navigate, Runtime.evaluate, Input.*, Browser.setDownloadBehavior …) is.
-NOT_ACTIVITY = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|attachToTarget|detachFromTarget|setDiscoverTargets|"
+NOT_ACTIVITY = re.compile(r"^(?:Target\.(?:getTargets|getTargetInfo|getBrowserContexts|attachToTarget|detachFromTarget|setDiscoverTargets|"
                           r"setAutoAttach|closeTarget|activateTarget)|Browser\.(?:getVersion|getWindowForTarget|close)|SystemInfo\..*|"
                           r"Performance\..*|Page\.getNavigationHistory|Runtime\.runIfWaitingForDebugger|[A-Za-z]+\.(?:enable|disable))$")
 

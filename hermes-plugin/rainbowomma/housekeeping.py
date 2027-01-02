@@ -18,6 +18,12 @@ import threading
 logger = logging.getLogger(__name__)
 
 
+def session_id_of(v) -> str:
+    """an id browser-owner takes (rainbow_tabs.TASK_ID), or "": then the call is the agent's, as without one"""
+    v = v if isinstance(v, str) else ""
+    return v if 0 < len(v) <= 200 and v[0] not in "- " and v.isprintable() else ""
+
+
 class Housekeeper:
     def __init__(self, rainbow):
         self.rb = rainbow
@@ -25,6 +31,7 @@ class Housekeeper:
         self._thread = None
         self._lock = threading.Lock()
         self.last = {}
+        self.open = set()                             # the conversations that began in this process
 
     def minutes(self) -> float:
         try:
@@ -68,16 +75,26 @@ class Housekeeper:
         self.last = out
         return out
 
-    def session_start(self) -> dict:
+    def conversation(self, kwargs) -> str | None:
+        """the conversation a tool call belongs to: the one Hermes names, else the only one open in this process, else not known"""
+        named = session_id_of((kwargs or {}).get("session_id"))
+        return named or (next(iter(self.open)) if len(self.open) == 1 else None)
+
+    def session_start(self, session_id: str = "") -> dict:
         """a session began: a job starts in this agent's own browser (the tabs open now are not the job's), and what the
         previous job left past its grace closes. Without it the session's end had no job to close: its tabs stayed."""
-        return self.rb.run("browser-owner.py", "job-start", self.rb.me)[1]
+        sid = session_id_of(session_id)
+        if sid:
+            self.open.add(sid)
+        return self.rb.run("browser-owner.py", "job-start", self.rb.me, *([f"--session={sid}"] if sid else []))[1]
 
     def session_end(self, session_id: str = "") -> dict:
         """a session ended: the agent's browser closes (stayUp: stays on its one tab, every other tab closed), the screen goes
-        back, orphaned servers stop, unused ports go back"""
-        me, out = self.rb.me, {}
-        out["browser"] = self.rb.run("browser-owner.py", "finish", me)[1]
+        back, orphaned servers stop, unused ports go back. While another conversation works in the browser, only this one's
+        tabs close"""
+        me, out, sid = self.rb.me, {}, session_id_of(session_id)
+        self.open.discard(sid)
+        out["browser"] = self.rb.run("browser-owner.py", "finish", me, *([f"--session={sid}"] if sid else []))[1]
         out["office"] = self.rb.run("agent-office.py", "done", "--agent", me)[1]
         out["screen"] = self.rb.run("screen-owner.py", "release", me)[1]
         out["processes"] = self.rb.run("proc-owner.py", "reap", me)[1]
