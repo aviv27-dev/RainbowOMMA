@@ -152,6 +152,8 @@ M = {
     "bo.idle_too_soon": {"en": "{label}'s browser was started {mins} min ago — not idle yet (idleMinutes = {idle})",
                          "he": "הדפדפן של {label} נפתח לפני {mins} דק׳ — עוד לא בחוסר פעילות (idleMinutes = {idle})"},
     "bo.front_down": {"en": "{label}'s browser is not running", "he": "הדפדפן של {label} לא רץ"},
+    "bo.front_minimized": {"en": "{label}'s window stayed minimized — open it from the right side of the Dock",
+                           "he": "החלון של {label} נשאר ממוזער — אפשר לפתוח אותו מהצד הימני של ה-Dock"},
     "bo.heal_missing_still": {"en": "{label} has been running without its colors for {hours} h — stop and start its browser when it "
                                     "suits you (or it gets them back at its next idle stop)",
                               "he": "{label} רץ בלי הצבעים שלו כבר {hours} שעות — לעצור ולהפעיל את הדפדפן שלו כשנוח (או שהצבעים "

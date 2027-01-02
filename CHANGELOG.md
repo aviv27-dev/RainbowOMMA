@@ -45,6 +45,9 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- A maximized window that was minimized comes back with `browser-owner front`, the Dock icon and the menu bar. On macOS
+  Chrome goes on calling it "maximized", so in pipe mode the answer was `front` and nothing opened. A window that stays
+  minimized is now `no-front`, with the reason. A click on the icon no longer makes the agent wait for you.
 - The approval dialog, the one-time code dialog and notifications didn't open at all when their text had anything but plain
   ASCII, such as Hebrew; an approval then came back as refused. In the approval dialog, characters that show nothing or
   turn the text around are now written out.
