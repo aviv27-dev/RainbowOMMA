@@ -1371,6 +1371,7 @@ check("tests never touch the live state: every owner here keeps it in a temporar
 
 # ── heal: the colors survive Chrome Sync and Chrome updates ──
 notes, inst = [], []
+real_notify = bo.notify
 _nt, _vw, _cv, _pr = bo.notify, bo.view, bo.chrome_version, bo.processes
 bo.notify = lambda title, text: notes.append(text)
 bo.install_theme = lambda a, folder, timeout=25.0: fake_install(a, record=inst)
@@ -1727,7 +1728,7 @@ def appr(answer, *cmd, agent="alpha", why="tell the client", me="alpha"):
         os.environ["RAINBOW_AGENT"] = me
     else:
         os.environ.pop("RAINBOW_AGENT", None)
-    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or answer == "yes"
+    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or {"yes": "approved", "no": "declined"}.get(answer, answer)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -1761,6 +1762,69 @@ check("send: the reason is one short line — it can't push the real command out
       "\n" not in seen[0][1] and len(seen[0][1]) <= 200 and gs(send) == 0, seen)
 check("send: --agent must be the caller's own name", appr("yes", *msg_, agent="bravo")[0] == 2 and appr("yes", *msg_, agent="human", me="")[0] == 2
       and not seen)
+# a refusal says why: no, no answer, or a dialog that never opened (so nobody was asked)
+def asked(rc=0, out="", err="", raises=None):
+    """ask_human with osascript's answer faked → what it returns, and whether the "dialog is up" mark is gone"""
+    def fake(cmd, **kw):
+        if raises: raise raises
+        return type("R", (), {"returncode": rc, "stdout": out, "stderr": err})()
+    was, apm.subprocess.run, apm.ASK = apm.subprocess.run, fake, None
+    try: return apm.ask_human("alpha", "why", ["x"]), apm.pending_file().exists()
+    finally: apm.subprocess.run = was
+al_, de_ = apm.t("ap.allow"), apm.t("ap.deny")
+aw_ = [asked(out=f"button returned:{al_}, gave up:false\n"), asked(out=f"button returned:{de_}, gave up:false\n"), asked(out="button returned:, gave up:true\n"),
+       asked(raises=apm.subprocess.TimeoutExpired("osascript", 1)), asked(raises=OSError("no osascript")), asked(1, err="no user interaction allowed (-1713)"),
+       asked(1, err="User canceled. (-128)"), asked(-9), asked(out="something else\n"), asked(out=f"button returned:{al_}, gave up:true\n"), asked(raises=ValueError("?"))]
+check("approve: only 'Allow once' approves; no, no answer and a dialog that never opened are told apart, and the rest is unknown",
+      aw_ == [(x, False) for x in ("approved", "declined", "no-answer", "no-answer", "not-shown", "not-shown", "declined", "unknown", "unknown", "no-answer", "unknown")], aw_)
+rw_ = {x: appr(x, *msg_) for x in ("no", "no-answer", "not-shown", "surprise", True)}
+with open(Path(cenv["RAINBOW_HOME"]) / "logs" / "receipts.jsonl", encoding="utf-8") as f_: rr_ = [json.loads(x) for x in f_][-5:]
+want_ = ["declined", "no-answer", "not-shown", "unknown", "unknown"]
+check("approve: every refusal keeps its status word and exit code, and says why, to the agent and in the receipt; nothing unknown is an approval",
+      all(c_ == 2 and o_["status"] == "refused" for c_, o_ in rw_.values()) and [o_["reason"] for _, o_ in rw_.values()] == want_ and [x.get("reason") for x in rr_] == want_
+      and {x["status"] for x in rr_} == {"refused"} and len({o_["why"] for _, o_ in rw_.values()}) == 4 and gs(send) == 2, (rw_, rr_))
+check("approve: after a no the agent doesn't ask again; when nobody answered or was asked, it tells the person in the chat",
+      rw_["no"][1]["next"] == apm.t("ap.then.declined") and rw_["no-answer"][1]["next"] == rw_["not-shown"][1]["next"] == apm.t("ap.then.waiting")
+      and apm.t("nx.approve.refused") == appr("yes", *msg_, agent="bravo")[1]["next"], rw_)
+# the scripts themselves: Hebrew, quotes, backslashes and new lines must reach the dialog (json.dumps made AppleScript fail)
+HARD_ = 'שלום "x" \\ back\nשורה 2 🙂 \x07'
+def osa_read(s):
+    """the strings of an AppleScript, read as AppleScript does: only \\\\ \\" \\n \\r \\t; any other backslash is an error"""
+    got = []
+    for m_ in re.finditer(r'"((?:[^"\\]|\\.)*)"', s, re.S):
+        if re.search(r'\\[^\\"nrt]', re.sub(r'\\\\', "", m_.group(1))): raise ValueError(m_.group(1))
+        got.append(re.sub(r"\\(.)", lambda e_: {"n": "\n", "r": "\r", "t": "\t"}.get(e_.group(1), e_.group(1)), m_.group(1)))
+    return got
+def scripts(lg):
+    """the three scripts people see, in this language, without running any → [approval, one-time code, notification]"""
+    got, was, ask_, sp_ = [], os.environ["RAINBOW_LANG"], aom_.ASK, subprocess.run
+    os.environ["RAINBOW_LANG"] = lg; apm.ASK = aom_.ASK = None
+    subprocess.run = lambda cmd, **k: got.append(cmd[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", HARD_, ["echo", HARD_]); aom_.ask_human("alpha", "app.example", HARD_); real_notify(HARD_, apm.t("ap.allow") + HARD_)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = was; aom_.ASK = ask_
+    return got
+aom_ = load("auth-owner.py"); osa_all = {lg: scripts(lg) for lg in ("en", "he")}; osa_got = {lg: [osa_read(x) for x in v] for lg, v in osa_all.items()}
+osa_he = osa_got["he"][0]
+check("dialogs: Hebrew, quotes, backslashes and new lines reach the approval, the one-time code and the notification, in both languages",
+      all(len(v) == 3 and all("שלום \"x\" \\ back\nשורה 2 🙂" in "".join(x) for x in v) for v in osa_got.values()) and de_ in osa_he and al_ in osa_he, osa_got)
+def rtl_(lg, why, cmd):
+    """the dialog's lines that are marked right to left, and the ones that aren't"""
+    os.environ["RAINBOW_LANG"] = lg; got, apm.ASK, sp_ = [], None, subprocess.run
+    subprocess.run = lambda c, **k: got.append(c[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", why, cmd)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = "he"
+    ls_ = [x for x in osa_read(got[0])[0].split("\n") if x]
+    return [x for x in ls_ if x[0] == "\u2067" and x[-1] == "\u2069"], [x for x in ls_ if "\u2067" not in x and "\u2069" not in x], len(ls_)
+rt_he, rt_en = rtl_("he", "סיבה\u2069\u202d x", ["echo", "שלום\u2067"]), rtl_("en", "why", ["echo", "x"])
+check("dialogs: in Hebrew every line but the command is marked right to left, and neither the reason nor the command can bring a mark of its own",
+      len(rt_he[0]) == 3 and rt_he[1] == ["echo 'שלום⟨U+2067⟩'"] and rt_he[2] == 4 and "⟨U+2069⟩⟨U+202D⟩" in rt_he[0][1] and rt_he[0][1].count("\u2069") == 1
+      and rt_en[0] == [] and len(rt_en[1]) == 4, (rt_he, rt_en))
+if sys.platform == "darwin":                                # compiled, never run: nothing is shown
+    osa_c = [subprocess.run(["osacompile", "-o", str(tmp / "compiled.scpt"), "-e", x], capture_output=True, text=True, timeout=60) for v in osa_all.values() for x in v]
+    check("dialogs: macOS compiles every one of them", [x.returncode for x in osa_c] == [0] * 6, [x.stderr for x in osa_c])
+vis_ = apm.visible("a\u202eb\u200bc\x1b\u2028ד\n")
+check("approve: a character that shows nothing or turns the text around is written out, and counts in the length",
+      vis_ == "a⟨U+202E⟩b⟨U+200B⟩c⟨U+001B⟩⟨U+2028⟩ד\n" and appr("yes", "echo", "\u200b" * 100)[0] == 2 and not seen, vis_)
 pend = tmp / "screen-home" / "state" / "approval-pending.json"; pend.write_text("{}")
 check("send: while an approval dialog is up, no agent clicks or types (it could click 'Allow' itself)",
       g(cua_click, "bravo").returncode == 2 and "approval" in g(cua_click, "bravo").stderr)

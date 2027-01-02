@@ -33,7 +33,7 @@ import rainbow_tabs  # noqa: E402
 import rainbow_tabhealth  # noqa: E402
 import rainbow_hold  # noqa: E402
 import rainbow_keepwarm  # noqa: E402
-from rainbow_i18n import direction, t  # noqa: E402
+from rainbow_i18n import direction, osa, t  # noqa: E402
 import rainbow_next  # noqa: E402
 
 HOME = Path.home()
@@ -1880,7 +1880,7 @@ def chrome_version():
 
 def notify(title, text):
     try:
-        subprocess.run(["osascript", "-e", f"display notification {json.dumps(text)} with title {json.dumps(title)}"],
+        subprocess.run(["osascript", "-e", f"display notification {osa(text)} with title {osa(title)}"],
                        capture_output=True, timeout=5)
     except Exception:
         pass

@@ -66,7 +66,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}},
      "argv": lambda me, a: ["screen-owner", "release", me]},
     {"name": "ask_human_approval", "description": "Before sending anything that can't be taken back (Messages, Mail): the human sees exactly "
-                                                  "this command and allows it once, or not. Then run exactly that command.",
+                                                  "this command and allows it once, or not. Then run exactly that command. Refused: `reason` says "
+                                                  "whether they said no, didn't answer, or were never asked; don't ask again by yourself.",
      "inputSchema": {"type": "object", "properties": {"why": {"type": "string"}, "command": {"type": "array", "items": {"type": "string"}}},
                      "required": ["command"]},
      "argv": lambda me, a: ["rainbowomma-approve", "ask", "--agent", me, "--why", str(a.get("why") or ""), "--", *[str(x) for x in a["command"]]]},

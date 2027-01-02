@@ -7,6 +7,7 @@
 
 The guardrail refuses sending through Messages or Mail (AppleScript `send`, a new outgoing message) unless this exact
 command was approved; using an approval consumes it. Exit codes: 0 approved · 2 refused (or no answer) · 1 failure.
+A refusal after asking has a "reason": declined · no-answer · not-shown (the dialog didn't open: nobody was asked) · unknown.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # -I drops the script's folder; the message catalog lives beside it
 import rainbow_receipts  # noqa: E402
-from rainbow_i18n import t  # noqa: E402
+from rainbow_i18n import direction, osa, t, visible  # noqa: E402
 import rainbow_next  # noqa: E402
 
 VALID_S = 300
@@ -34,7 +35,7 @@ DIALOG_S = 120
 MAX_COMMAND = 600            # longer is refused, never cut: the human sees all of what runs
 MAX_WHY = 200
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{1,30}")
-ASK = None                   # tests replace it: (agent, why, command) -> True/False. No environment variable can answer.
+ASK = None                   # tests replace it: (agent, why, command) -> what ask_human returns. No environment variable can answer.
 
 
 def store():
@@ -110,24 +111,36 @@ def clean(text, limit):
 
 
 def ask_human(agent, why, command):
-    """→ True (allow once) · False (deny, or no answer in time)"""
+    """→ "approved" (allow once), or why not: "declined" · "no-answer" (in time) · "not-shown" (the dialog didn't open, so
+    nobody was asked) · "unknown" (an answer this doesn't know: never an approval)"""
     if ASK:
         return ASK(agent, why, command)
-    text = t("ap.dialog", agent=agent, why=why, command=shlex.join(command))
-    script = (f'display dialog {json.dumps(text)} with title "RainbowOMMA" buttons {{{json.dumps(t("ap.deny"))}, '
-              f'{json.dumps(t("ap.allow"))}}} default button {json.dumps(t("ap.deny"))} with icon caution giving up after {DIALOG_S}')
+    text = t("ap.dialog", agent=agent, why=visible(why), command="")
+    if direction() == "rtl":                         # macOS lays a dialog out left to right whatever it starts with; the
+        text = "\n".join(f"\u2067{x}\u2069" if x else x for x in text.split("\n"))   # command stays as it is, left to right
+    text += visible(shlex.join(command))
+    script = (f'display dialog {osa(text)} with title "RainbowOMMA" buttons {{{osa(t("ap.deny"))}, '
+              f'{osa(t("ap.allow"))}}} default button {osa(t("ap.deny"))} with icon caution giving up after {DIALOG_S}')
     pending_file().parent.mkdir(parents=True, exist_ok=True)
     pending_file().write_text(json.dumps({"agent": agent}), encoding="utf-8")
     try:
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=DIALOG_S + 10)
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, encoding="utf-8", errors="replace", timeout=DIALOG_S + 10)
+    except subprocess.TimeoutExpired:
+        return "no-answer"
+    except OSError:
+        return "not-shown"
     except Exception:
-        return False
+        return "unknown"
     finally:
         try:
             pending_file().unlink()
         except OSError:
             pass
-    return r.returncode == 0 and t("ap.allow") in r.stdout and "gave up:true" not in r.stdout
+    if r.returncode:                                 # -128: closed with the keyboard · a signal: it may have been on the screen
+        return "declined" if "(-128)" in r.stderr else "not-shown" if r.returncode > 0 else "unknown"
+    if "gave up:true" in r.stdout:
+        return "no-answer"
+    return "approved" if t("ap.allow") in r.stdout else "declined" if t("ap.deny") in r.stdout else "unknown"
 
 
 def main(argv=None):
@@ -153,16 +166,19 @@ def main(argv=None):
     if not NAME_RE.fullmatch(agent) or agent == "human" or (me and agent != me):
         print(rainbow_next.dumps({"status": "refused", "why": f"--agent must be your own agent name ({me or 'a-z, 0-9, -'})"}, ensure_ascii=False))
         return 2
-    if len(shlex.join(command)) > MAX_COMMAND:
+    if len(visible(shlex.join(command))) > MAX_COMMAND:
         print(rainbow_next.dumps({"status": "refused", "why": f"the command is longer than {MAX_COMMAND} characters — the human must "
                                                       "be able to read all of it; send a shorter one"}, ensure_ascii=False))
         return 2
     a.why = clean(a.why, MAX_WHY)
-    ok = ask_human(agent, a.why, command)
-    rainbow_receipts.write("approve", "ask", agent, agent, "approved" if ok else "refused", why=a.why, command=cmd)
-    if not ok:
-        print(rainbow_next.dumps({"status": "refused", "why": t("ap.refused")}, ensure_ascii=False))
+    answer = ask_human(agent, a.why, command)
+    if answer != "approved":
+        reason = answer if answer in ("declined", "no-answer", "not-shown") else "unknown"
+        rainbow_receipts.write("approve", "ask", agent, agent, "refused", reason=reason, why=a.why, command=cmd)
+        print(rainbow_next.dumps({"status": "refused", "reason": reason, "why": t("ap.why." + reason),
+                                  "next": t("ap.then.declined" if reason == "declined" else "ap.then.waiting")}, ensure_ascii=False))
         return 2
+    rainbow_receipts.write("approve", "ask", agent, agent, "approved", why=a.why, command=cmd)
     with locked():
         d = _load()
         d[key(command, me)] = {"agent": agent, "command": cmd[:MAX_COMMAND], "until": time.time() + VALID_S}

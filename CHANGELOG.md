@@ -45,6 +45,9 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- The approval dialog, the one-time code dialog and notifications didn't open at all when their text had anything but plain
+  ASCII, such as Hebrew; an approval then came back as refused. In the approval dialog, characters that show nothing or
+  turn the text around are now written out.
 - The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
@@ -78,6 +81,9 @@ upgrade prints those in full.
 - Pipe mode: a client that sent nothing for 30 seconds lost its connection. Only a client that stops reading is dropped now.
 
 ### Changed
+- `rainbowomma-approve ask`: a refusal now has a `reason`, also in the receipt: `declined`, `no-answer`, `not-shown` (the
+  dialog didn't open, so nobody was asked) or `unknown`. It used to read as a no in every case. The status word and the
+  exit code are the same.
 - The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.
 - Every change the panel makes to `browsers.json` is written under a file lock, checked by browser-owner first, and
   replaced in one step; two windows saving at once both keep their change.

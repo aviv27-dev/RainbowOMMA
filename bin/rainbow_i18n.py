@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import unicodedata
 
 LANGS = ("en", "he")
 RTL = {"he"}
@@ -216,11 +217,18 @@ M = {
     "mb.doctor": {"en": "Check the setup (doctor)…", "he": "לבדוק את ההתקנה (doctor)…"},
     # ── rainbowomma-approve ──
     "ap.dialog": {"en": "{agent} wants to send something that can't be taken back.\n\nWhy: {why}\n\nExactly this:\n{command}",
-                  "he": "{agent} רוצה לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
+                  "he": "בקשה של {agent}: לשלוח משהו שאי אפשר להחזיר.\n\nלמה: {why}\n\nבדיוק את זה:\n{command}"},
     "ap.allow": {"en": "Allow once", "he": "לאשר פעם אחת"},
     "ap.deny": {"en": "Don't allow", "he": "לא לאשר"},
-    "ap.refused": {"en": "the human did not allow it (or did not answer in time) — don't send it; ask them what to do",
-                   "he": "האדם לא אישר (או לא ענה בזמן) — לא לשלוח; לשאול אותו מה לעשות"},
+    "ap.why.declined": {"en": "the human said no", "he": "האדם לא אישר"},
+    "ap.why.no-answer": {"en": "nobody answered the dialog in time", "he": "אף אחד לא ענה לחלון בזמן"},
+    "ap.why.not-shown": {"en": "the dialog could not be opened, so nobody was asked", "he": "החלון לא נפתח, ולכן אף אחד לא נשאל"},
+    "ap.why.unknown": {"en": "no clear answer came back from the dialog", "he": "לא חזרה תשובה ברורה מהחלון"},
+    "ap.then.declined": {"en": "don't send it and don't ask again, unless they ask you to",
+                         "he": "לא לשלוח ולא לבקש שוב, אלא אם האדם מבקש"},
+    "ap.then.waiting": {"en": "don't send it and don't open the dialog again by yourself: tell the human in the chat that it waits "
+                              "for them, and ask again when they say so",
+                        "he": "לא לשלוח ולא לפתוח שוב את החלון לבד: לכתוב לאדם בשיחה שזה מחכה לו, ולבקש שוב כשהוא אומר"},
     "ap.next": {"en": "run exactly the same command again within 5 minutes — it is allowed once",
                 "he": "להריץ שוב בדיוק את אותה פקודה תוך 5 דקות — היא מותרת פעם אחת"},
     "mb.takeover": {"en": "Take over the screen", "he": "להשתלט על המסך"},
@@ -590,8 +598,8 @@ M = {
                         "he": "auth-owner who SITE: לחכות עד שישוחרר, או להשאיל עם --wait"},
     "nx.sim.refused": {"en": "sim-owner lease {agent}: use your own simulator's UDID",
                        "he": "sim-owner lease {agent}: להשתמש ב-UDID של הסימולטור שלך"},
-    "nx.approve.refused": {"en": "the human said no (or didn't answer): don't send it",
-                           "he": "האדם אמר לא (או לא ענה): לא לשלוח"},
+    "nx.approve.refused": {"en": "nobody was asked and nothing was sent: fix what `why` says, then ask again",
+                           "he": "אף אחד לא נשאל ושום דבר לא נשלח: לתקן לפי `why` ולבקש שוב"},
     # ── what changed, after an upgrade (install/changes.py) ──
     "ch.since": {"en": "What changed since {old} (now {new}):", "he": "מה השתנה מאז {old} (עכשיו {new}):"},
     "ch.action": {"en": "Needs something from you:", "he": "דורש ממך פעולה:"},
@@ -910,6 +918,19 @@ M.update({                     # the panel (rainbow-panel.html): one key per wor
 })
 
 _detected = None
+
+
+def osa(text):
+    """text as an AppleScript string, quotes included. Not json.dumps: that writes Hebrew as \\u05d0, which AppleScript doesn't
+    know, and then the whole script fails and nothing is shown"""
+    out = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(out.get(c) or (" " if c < " " or "\ud800" <= c <= "\udfff" else c) for c in str(text)) + '"'
+
+
+def visible(text):
+    """for a person who decides by what they read: characters that show nothing, or turn the order of the others around, are
+    written out as ⟨U+202E⟩"""
+    return "".join(c if c in "\n\t" or unicodedata.category(c)[0] != "C" and c not in "\u2028\u2029" else f"⟨U+{ord(c):04X}⟩" for c in str(text))
 
 
 def _mac_lang():

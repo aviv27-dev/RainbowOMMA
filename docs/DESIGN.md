@@ -293,7 +293,9 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
 - **Approvals.** The guard refuses AppleScript that sends through Messages or Mail (`send`, a new outgoing message)
   unless that exact command (its shell words) was approved: `rainbowomma-approve ask` shows the human a dialog with
   the command, "Allow once" stores its hash for 5 minutes, and the guard consumes it. While the dialog is up
-  (`approval-pending.json`), no agent may click or type, so it can't press "Allow" itself.
+  (`approval-pending.json`), no agent may click or type, so it can't press "Allow" itself. Anything but "Allow once" is
+  `refused`, and `reason` (also in the receipt) says which: `declined`, `no-answer`, `not-shown` (the dialog didn't open,
+  so nobody was asked) or `unknown`. The agent never opens the dialog again by itself.
 
 ## 15. Tab housekeeping (`browser-owner tabs`, `bin/rainbow_tabs.py`)
 - **Measure.** One CDP connection per agent browser, on its own port only (the browser must be `up`: its listener is its
