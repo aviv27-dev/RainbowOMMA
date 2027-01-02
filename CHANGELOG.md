@@ -29,6 +29,9 @@ upgrade prints those in full.
   haven't used the agent's browser for that long, the agent gets it back and is told that you approved nothing. An open
   remote session and work in other apps don't extend it; `ask` and `stuck` always wait for you. The menu bar offers
   "Keep holding" a minute before.
+- **Minimize an agent's browser to let it go on** (`"resumeOnMinimize"`, per agent, pipe mode, off until you set it): after a
+  click there, minimizing its last open window frees the agent at once. Opening it again to look doesn't stop the agent; a
+  click in it does. The agent is told that you approved nothing; `ask` and `stuck` still wait for you.
 - **Tabs that crashed or stopped answering are shown.** Such a browser still read as "up". `browser-owner status`, `list`
   (`tabHealth`), `rainbowomma-doctor status` and the menu bar now say "2 of 2 tabs don't answer". Checked every 5 minutes
   in pipe mode; on a port, by the scheduled heal and tabs jobs. The page isn't touched. `browser-owner tab-check AGENT`

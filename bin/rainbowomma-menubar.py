@@ -79,8 +79,8 @@ def menu(agents, paused, receipts, screen=None, holds=None, pings=None):
                 lines.append(f"{clean(h['why'])[:80]} | color=#757575 size=12")
             lines.append(f"▶ {t('mb.resume_agent')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human")
                          )
-            if h.get("releaseAt"):
-                lines.append(f"⏱ {clean(t('mb.release_soon'))} | color=#757575 size=12")
+            if (h.get("releaseAt") or h.get("minimize")) and not h.get("keep"):
+                lines.append(f"⏱ {clean(t('mb.release_soon' if h.get('releaseAt') else 'mb.minimize_goes_on'))} | color=#757575 size=12")
                 lines.append(f"⏸ {t('mb.keep_holding')}: {clean(a['label'])} | " + action("browser-owner", "keep-holding", a["agent"], "--by", "human"))
             elif h.get("keep"):
                 lines.append(f"{clean(t('mb.kept'))} | color=#757575 size=12")
@@ -88,7 +88,7 @@ def menu(agents, paused, receipts, screen=None, holds=None, pings=None):
     told = [a for a in agents if a["agent"] in (pings or {}) and a["agent"] not in holds]
     for a in told:                                            # what became of the last Continue
         st = pings[a["agent"]]["status"]
-        lines.append(f"{'✓' if st == 'continuing' else '↩'} {clean(a['label'])} — {clean(t('mb.by_timeout')) + ' · ' if pings[a['agent']].get('by') == 'timeout' else ''}{clean(t('mb.ping_' + st))} | color=#757575 size=12")
+        lines.append(f"{'✓' if st == 'continuing' else '↩'} {clean(a['label'])} — {clean(t('mb.by_timeout')) + ' · ' if pings[a['agent']].get('by') in ('timeout', 'minimized') else ''}{clean(t('mb.ping_' + st))} | color=#757575 size=12")
         if st in ("failed", "no-answer"):
             lines.append(f"↻ {t('mb.ping_again')}: {clean(a['label'])} | " + action("browser-owner", "resume", a["agent"], "--by", "human", "--again"))
     if told:

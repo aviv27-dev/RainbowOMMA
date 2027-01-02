@@ -396,6 +396,18 @@ cua-driver cursor-theme list            # com.rainbowomma.cursor.<agent> …
   the look before or after it. A gap over 3 s starts the clock over. Every 10 s the broker compares, with the agent's row
   as saved then; a row about another browser releases nothing. A click after the last look is newer than the
   release, so it holds again. `resume … timeout` is the receipt; the ping of that release also marks keep-warm's extra time.
+- **Minimized by its person** (`resumeOnMinimize`, `rainbow_hold.Folded`). While a click holds its agent, the broker asks its
+  Chrome twice a second, in a session of its own, for the window of each tab (`Browser.getWindowForTarget`, and for a
+  maximized one the question under "Front for the human"): no macOS permission, no window changes. An open window has to be seen first; the look that finds all of them minimized, with none
+  of the open ones gone, releases. The hold and the row are read again after the look, just before the release. No answer,
+  a look that took over 3 s, or as long between two, and one has to be seen open again.
+  The agent is held only at its next command. When all windows are minimized by then, and none is gone since the last check
+  that found no click, the hold and its release come together: two receipts, the message, and the command goes through.
+  After such a release Chrome can stay the app in front, or comes to the front by a click in the Dock, and either looks
+  like a click in the browser. So until the next hold a helper process (`rainbow_hold.Clicks`) asks macOS at each
+  mouse-down whose window is under the pointer. The Dock, the menu bar and menus don't hold the agent; a click in the
+  browser does, however soon: the helper's word is used at the next command, without the two seconds between other
+  checks. A click it can't place, or no helper, counts as one in the browser.
 - **Tab health** (`rainbow_tabhealth`). A browser whose tabs all crashed still answers, so one round asks each page tab
   `Inspector.enable` (one with no process sends `Inspector.targetCrashed` at once) and `Page.enable` (answered by the page's
   process, 3 s). No code runs in the page; both are allowed during a hold and neither is activity. Measured on Chromium

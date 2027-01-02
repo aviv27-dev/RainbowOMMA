@@ -29,6 +29,9 @@ releaseAfterMinutes (browsers.json, per agent; off until set): a hold that a CLI
 not used that browser for so long (Clock, in cdp-broker). Never the other two states, and nobody approved anything by it: the
 receipt says "timeout", and the ping tells the agent so.
 
+resumeOnMinimize (the same, true or false): such a hold also ends when its person minimizes the browser's last open window
+(Folded). The receipt says "minimized". Opening it again to look holds nothing; a click in it does (Clicks).
+
 What fixed a stuck page is remembered per site for every agent ($RAINBOW_HOME/state/recoveries.json): the first time
 the agent asks the person; once a fix (a reload, signing in again) worked, it is tried silently next time, and the
 person is told only when it hasn't worked by the third try.
@@ -60,6 +63,9 @@ CLOCK_TICK_S = 10.0             # releaseAfterMinutes: how often the person's in
 RELEASE_WARN_S = 60.0           # the menu bar says so this long before
 AFTER_RELEASE_S = 30 * 60.0     # released by the clock: keepWarm goes on until the agent works again, this long at most
 LOOK_EVERY_S = 0.5              # how often the last input and the app in front are looked at
+FOLD_EVERY_S = 0.5              # resumeOnMinimize: how often the windows are looked at while a click holds the agent
+FOLD_GAP_S = 3.0                # looks further apart than this: a window may have been open between them
+BY_ITSELF = ("timeout", "minimized")     # releases nobody pressed Continue for
 LOOK_GAP_S = 3.0                # looks further apart than this: what happened between them isn't known
 # buttons, moves and drags, a key down, modifiers, scrolling. The run loop has to turn, or the app in front stays the first one seen
 LOOK = """ObjC.import('CoreGraphics'); ObjC.import('AppKit'); ObjC.import('unistd');
@@ -72,6 +78,30 @@ while ($.getppid() === parent) {
   out.writeData($(line).dataUsingEncoding($.NSUTF8StringEncoding));
   $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(%s));
 }""" % (LOOK_EVERY_S - 0.05)
+# a line for each mouse-down (left or right) and every half second: now, when the last one was, whose window was under the pointer
+CLICKED = """ObjC.import('CoreGraphics'); ObjC.import('AppKit'); ObjC.import('unistd');
+ObjC.bindFunction('CFMakeCollectable', ['id', ['void *']]);
+$.NSApplication.sharedApplication;
+function owner() {
+  try {
+    const n = $.NSWindow.windowNumberAtPointBelowWindowWithWindowNumber($.NSEvent.mouseLocation, 0);
+    const w = ObjC.deepUnwrap($.CFMakeCollectable($.CGWindowListCopyWindowInfo(8, n)))[0];
+    return w.kCGWindowLayer >= 101 ? 0 : Number.isInteger(w.kCGWindowOwnerPID) ? w.kCGWindowOwnerPID : -1;
+  } catch (e) { return -1; }
+}
+const parent = $.getppid(), out = $.NSFileHandle.fileHandleWithStandardOutput;
+let last = 0, who = -1, said = 0;
+while ($.getppid() === parent) {
+  const at = Date.now() / 1000;
+  const click = at - Math.min($.CGEventSourceSecondsSinceLastEventType(0, 1), $.CGEventSourceSecondsSinceLastEventType(0, 3));
+  const fresh = Math.abs(click - last) > 0.05;
+  if (fresh) { who = last ? owner() : -1; last = click; }
+  if (fresh || at - said >= 0.5) {
+    said = at;
+    out.writeData($(at + ' ' + last + ' ' + who + '\\n').dataUsingEncoding($.NSUTF8StringEncoding));
+  }
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
+}"""
 
 
 def root():
@@ -119,7 +149,7 @@ def _held(h):
 
 
 def _shown(h):
-    return {**{k: h.get(k) for k in ("state", "why", "by", "since")}, **{k: h[k] for k in ("releaseAt", "keep") if h.get(k)}}
+    return {**{k: h.get(k) for k in ("state", "why", "by", "since")}, **{k: h[k] for k in ("releaseAt", "keep", "minimize") if h.get(k)}}
 
 
 def get(agent):
@@ -135,13 +165,13 @@ def current(agent):
 
 
 def waiting(agent):
-    """current(), and after a release by the clock the same until the agent's first browser command (AFTER_RELEASE_S at most):
+    """current(), and after a release by itself the same until the agent's first browser command (AFTER_RELEASE_S at most):
     nobody is in the browser, and the agent isn't yet"""
     d = _read("holds.json")
     if _held(d.get(agent)):
         return current(agent)
     p = d["_pings"].get(agent) if isinstance(d.get("_pings"), dict) else None
-    if not isinstance(p, dict) or p.get("by") != "timeout" or p.get("wentOnAt") or not 0 <= time.time() - float(p.get("lifted") or 0) < AFTER_RELEASE_S:
+    if not isinstance(p, dict) or p.get("by") not in BY_ITSELF or p.get("wentOnAt") or not 0 <= time.time() - float(p.get("lifted") or 0) < AFTER_RELEASE_S:
         return None
     return {"id": p.get("id"), "since": float(p.get("since") or 0)}
 
@@ -217,10 +247,10 @@ def resume(agent, person=False, command=False):
     return _lift(agent, "human" if person else "", command)
 
 
-def release(agent, hold_id, looked_at, command=False):
-    """the clock ran out → the hold that was lifted, or None: another hold, another state, or its person said to keep it.
+def release(agent, hold_id, looked_at, command=False, by="timeout"):
+    """the clock ran out, or its person minimized the browser → the hold that was lifted, or None: another hold, another state, or its person said to keep it.
     looked_at: when their input was last looked at — a click after that is a new one, and holds the agent again"""
-    return _lift(agent, "timeout", command, looked_at,
+    return _lift(agent, by, command, looked_at,
                  lambda h: h["state"] == "intervened" and not h.get("keep") and (h.get("id") or h.get("since")) == hold_id)
 
 
@@ -237,7 +267,7 @@ def _lift(agent, by, command, at=None, only=None):
         if _held(h):
             pings.pop(agent, None)
             if by:
-                pings[agent] = {**_new_ping(h, command), **({"by": by, "since": h.get("since")} if by == "timeout" else {})}
+                pings[agent] = {**_new_ping(h, command), **({"by": by, "since": h.get("since")} if by in BY_ITSELF else {})}
         d["_pings"] = pings
         _write("holds.json", d)
     return _shown(h) if _held(h) else None
@@ -377,6 +407,132 @@ class Clock:
                   lambda x: x.update(releaseAt=at) if at and not x.get("keep") else x.pop("releaseAt", None))
 
 
+class Clicks(Watch):
+    """where the person last clicked, for Folded: opening a minimized window from the Dock makes its browser the app in front right
+    after a click, as a click in the browser does. One helper process notices each mouse-down within a tenth of a second and asks
+    macOS which app's window is under the pointer — no title, no position kept"""
+
+    def __init__(self, pids, clock=time.monotonic, argv=None):
+        super().__init__(pids, clock, argv or (["osascript", "-l", "JavaScript", "-e", CLICKED] if sys.platform == "darwin" else None))
+        self.real = self.sure = 0.0               # the last mouse-down in the browser, or one nobody knows where; the last surely in it
+
+    def look(self, at, click, owner):
+        """at, click: epoch. owner: the pid whose window was clicked; 0 a menu; -1 not known"""
+        with self.mu:
+            if not click > 0:
+                self.seen = None
+                return
+            self.seen, self.at = self.clock(), at
+            if owner == -1 or owner in set(self.pids()):
+                self.real = max(self.real, click)
+            if owner in set(self.pids()):
+                self.sure = max(self.sure, click)
+
+    def elsewhere(self, since):
+        """for sure: no mouse-down from `since` until now was in the browser. It waits for a look made after it was asked: a click
+        in the browser may follow one in the Dock at once"""
+        asked = time.time()
+        for _ in range(30):
+            with self.mu:
+                if self.seen is not None and self.clock() - self.seen > LOOK_GAP_S:
+                    return False
+                if self.seen is not None and self.at >= asked:       # none yet: the helper is starting
+                    return self.real <= since
+            threading.Event().wait(0.05)
+        return False
+
+
+class Folded:
+    """resumeOnMinimize, run by the agent's own cdp-broker: its person clicked in its browser and then minimized the last open window
+    → the agent goes on, also when both came before the command that would have been refused (began). A window that was closed or
+    couldn't be told doesn't count, nor does a change after a gap between looks.
+    settings(): {"minimize", "command"} as saved now, or None · clicks: a Clicks · released(command): what is done after a release"""
+
+    def __init__(self, agent, settings, clicks, released):
+        self.agent, self.settings, self.clicks, self.released = agent, settings, clicks, released
+        self.id = self.at = self.open = None
+        self.seed = None                          # (hold, when, its open windows): what was seen when the hold began
+        self.away = False                         # the last release was this one, and nothing held the agent since
+
+    def run(self, done, windows):
+        """windows(): a context → look() → {window id: its state}, or None when that isn't known"""
+        while not done.wait(FOLD_EVERY_S):
+            try:
+                if self.wanted():
+                    self.clicks.start()
+                    with windows() as look:
+                        while self.tick(look) and not done.wait(FOLD_EVERY_S):
+                            pass
+                elif self.away:
+                    self.clicks.start()           # again, if it ended
+                else:
+                    self.clicks.stop()
+            except Exception:                     # the hold stays; a window has to be seen open again first
+                self.id = self.open = None
+        self.clicks.stop()
+
+    def wanted(self):
+        """(the hold, the settings) while a click holds the agent and the setting is on, else None"""
+        h = _read("holds.json").get(self.agent)
+        if _held(h):
+            self.away = False
+            if h["state"] == "intervened" and not h.get("keep"):
+                now_set = self.settings() or {}
+                on = bool(now_set.get("minimize"))
+                if on != bool(h.get("minimize")):             # for the menu bar: it offers to keep holding
+                    _mark(self.agent, h.get("id") or h.get("since"), lambda x: x.update(minimize=True) if on else x.pop("minimize", None))
+                if on:
+                    return h, now_set
+        self.id = self.open = None
+        return None
+
+    def tick(self, look):
+        """one look at the windows → is it worth another with the same connection"""
+        got = self.wanted()
+        if not got:
+            return False
+        h, now_set = got
+        hold_id, at = h.get("id") or h.get("since"), time.time()
+        if self.seed and self.seed[0] == hold_id:
+            if self.id != hold_id or not self.open:
+                self.id, self.at, self.open = self.seed
+            self.seed = None
+        if self.id != hold_id or not 0 <= at - self.at <= FOLD_GAP_S:
+            self.open = None
+        self.id, self.at = hold_id, at
+        wins, now_got = look(), self.wanted()     # a look can take seconds: what is saved now counts, and only for this very hold
+        if wins is None or time.time() - at > FOLD_GAP_S or not now_got or (now_got[0].get("id") or now_got[0].get("since")) != hold_id:
+            self.id = self.open = None
+            return False
+        now_set = now_got[1]
+        up = {w for w, state in wins.items() if state != "minimized"}
+        if not up and self.open and self.open <= set(wins):   # each that was open is still there: minimized, not closed
+            self.go_on(hold_id, at, now_set.get("command"))
+            self.id = self.open = None
+            return False
+        self.open = up
+        return True
+
+    def go_on(self, hold_id, at, command):
+        if release(self.agent, hold_id, at, command=bool(command), by="minimized"):
+            self.away = True
+            self.released(command)
+
+    def began(self, at, wins, before):
+        """a click just held the agent. wins: the windows then, looked at from `at` on; before: at the last look before that click.
+        All minimized and none gone since → they had clicked, minimized it and were done: the hold ends here, and the message to
+        read the page again goes out as after any such release"""
+        got = self.wanted()
+        if not got or wins is None or time.time() - at > FOLD_GAP_S:
+            return
+        h, now_set = got
+        hold_id, up = h.get("id") or h.get("since"), {w for w, state in wins.items() if state != "minimized"}
+        if wins and not up and before is not None and set(before) <= set(wins):
+            self.go_on(hold_id, at, now_set.get("command"))
+        elif up:
+            self.seed = (hold_id, at, up)
+
+
 # ── the ping: telling the agent its person pressed Continue ──
 def _alive(pid):
     try:
@@ -406,9 +562,10 @@ def ping_text(p):
             "stuck": "You had said you were stuck"}[p["state"]]
     why = re.sub(r"\bhttps?://(?:[^\s/@]*@)?([^\s/:?#]+)\S*", r"\1", str(p.get("why") or ""), flags=re.I)
     why = re.sub(r"[\x00-\x1f\x7f]+", " ", why).strip()[:200]
-    if p.get("by") == "timeout":
-        return ("RainbowOMMA: your browser is yours again because time passed, not because your person said so. They had clicked in it, and "
-                "then didn't use it for a while. They approved nothing: whatever needed their permission before still does — sending, submitting, "
+    if p.get("by") in BY_ITSELF:
+        how = ("time passed, not because your person said so. They had clicked in it, and then didn't use it for a while" if p["by"] == "timeout" else
+               "your person minimized its window, not because they said so. They had clicked in it before. Leave the window minimized")
+        return (f"RainbowOMMA: your browser is yours again because {how}. They approved nothing: whatever needed their permission before still does — sending, submitting, "
                 "paying. Read the page again before you act: it is as they left it, and may wait for their sign-in. If it does, ask them. Then go "
                 "on with the same task. If you were not in the middle of one, do nothing.")
     return ("RainbowOMMA: your person pressed Continue — you may use your browser again (no need to run resume). " + what
@@ -499,7 +656,7 @@ def _ping_view(p, now):
     elif status in ("pending", "sending"):
         status, error = ("failed", "nothing picked it up" if status == "pending" else "sending did not finish") if late else ("sending", None)
     return {"status": status, "at": p.get("at"), "try": p.get("try"), **({"why": error} if error else {}),
-            **({"by": "timeout"} if p.get("by") == "timeout" else {})}
+            **({"by": p["by"]} if p.get("by") in BY_ITSELF else {})}
 
 
 def ping(agent):

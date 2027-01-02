@@ -2,7 +2,7 @@
 """RainbowOMMA tests — fake process table, fake osascript, fake Chrome; never a real browser or app.
 Run: python3 tests/test_rainbowomma.py
 """
-import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata, unittest
+import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, types, unicodedata, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "bin"
@@ -5328,6 +5328,102 @@ th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answ
 check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
       len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
 
+# ── #198: a maximized window that is minimized goes on saying "maximized" on macOS ──
+class MacChrome(KwChrome):
+    """windows as Chrome has them on macOS: {id: [minimized, maximized]}, tab id = str(window id)"""
+    def __init__(self, wins, stuck=False): super().__init__([]); self.wins, self.stuck, self.shown = wins, stuck, []
+    def says(self, w): return "maximized" if self.wins[w][1] else "minimized" if self.wins[w][0] else "normal"
+    def answer(self, me, p):
+        if me == "Target.attachToBrowserTarget": return {"sessionId": f"B{self.n}"}
+        if me == "Target.getTargets": return {"targetInfos": [{"type": "page", "targetId": str(w), "url": "https://a.example/"} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}]}
+        if me == "Browser.getWindowForTarget":
+            w = int(p["targetId"]) if p["targetId"].isdigit() else None
+            return {"windowId": w, "bounds": {"windowState": self.says(w)}} if w in self.wins else None
+        if me == "Target.activateTarget": self.shown.append(p["targetId"])
+        if me == "Browser.setWindowBounds":
+            w, to = self.wins[p["windowId"]], p["bounds"]["windowState"]
+            if to == "maximized":
+                if w[0]: return "To maximize a minimized or fullscreen window, restore it to normal state first."
+                w[1] = True
+            elif to == "normal" and not self.stuck: w[0] = w[1] = False
+        return {}
+    def __call__(self, m):
+        self.got.append(m); self.n += 1; r = self.answer(m["method"], m.get("params") or {})
+        self.b.from_browser({"id": m["id"], **({"result": r} if isinstance(r, dict) else {"error": {"code": -32000, "message": r or "no"}})})
+ws_ = cbm.rainbow_presence.window_state
+check("window state: maximized is asked again, by what Chrome says to maximizing it; anything else is taken as it is, and an odd answer isn't known",
+      [ws_("normal", None), ws_("minimized", None), ws_("fullscreen", None), ws_(None, None), ws_("maximized", lambda: None),
+       ws_("maximized", lambda: "To maximize a minimized or fullscreen window, restore it to normal state first."), ws_("maximized", lambda: "no answer")]
+      == ["normal", "minimized", "fullscreen", None, "maximized", "minimized", None])
+def mac_broker(wins, here=True, **k):
+    ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
+    cl = FakeClient(); vars(cl).update(local=True, root=None); return b, ch, cl
+def mac_look(b):
+    with b.link() as ask: return {w: s for w, (s, _) in b.all_windows(ask).items()}
+def asked(ch): return sum(1 for m in ch.got if m["method"] == "Browser.setWindowBounds")
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box = [0, 0]; plain_ = ch_.answer
+def boxed(me, p):
+    r = plain_(me, p)
+    if me == "Browser.getWindowForTarget" and r: r["bounds"].update(left=ch_.box[0], width=900 + ch_.box[1]); ch_.box[1] += ch_.box[0] and ch_.drag
+    return r
+ch_.answer, ch_.drag = boxed, 0; rest_ = [mac_look(b_)[1], asked(ch_)]; ch_.box[0], ch_.drag = 5, 7
+for _ in range(4): rest_.append(mac_look(b_)[1])
+ch_.drag = 0; mac_look(b_); mac_look(b_); rest_.append(asked(ch_)); b_.resting[1] = (b_.resting[1][0], time.monotonic() - 11); ch_.wins[1][0] = True; rest_ += [mac_look(b_)[1], asked(ch_)]
+b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box, plain_ = [5, 0], ch_.answer; ch_.answer, ch_.drag = boxed, 7; rest_ += [mac_look(b_)[1], asked(ch_)]
+check("window state: a maximized window its person is sizing isn't asked, from the first look on; once it rests it is", rest_ == ["maximized", 1] + ["maximized"] * 4 + [1, "minimized", 2, "maximized", 0], rest_)
+def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
+cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60
+f_ = mac_front(b_, cl_, targetId="1", person=True); n_max = [m["params"] for m in ch_.got if m["method"] == "Browser.setWindowBounds" and m["params"]["windowId"] in (3, 4) and m["params"]["bounds"]["windowState"] != "maximized"]
+check("front, pipe mode: with a person at the Mac, a minimized window comes back, maximized if it was; the agent's tab is shown; open windows aren't touched",
+      f_ == {"id": 7, "result": {"restored": 2, "minimized": 0}} and ch_.wins == {1: [False, True], 2: [False, False], 3: [False, True], 4: [False, False]} and ch_.shown == ["1"] and not n_max, (f_, ch_.wins, ch_.shown))
+check("front, pipe mode: windows were open and this browser in front: the last click may have been in it, so it still counts", b_.quiet_since == q_ and cbm.rainbow_hold.get("alpha") is None)
+def after_front(wins, front, person=True):
+    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front); time.sleep(0)
+    b_, ch_, cl_ = mac_broker(wins); b_.quiet_since = t_ - 60; _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+    mac_front(b_, cl_, person=person); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, 4242); return bool(b_.held("Page.navigate")), b_, cl_, ch_
+a_icon = after_front({1: [True, True]}, 4242)[0]; a_other = after_front({1: [False, False]}, 77)[0]; a_open = after_front({1: [False, False]}, 4242)[0]; a_agent = after_front({1: [True, True]}, 4242, person=False)[0]
+check("front, pipe mode: the click on the icon doesn't hold the agent when every window was minimized or another app was in front; a click that may have been in the page does, also when an agent asked",
+      (a_icon, a_other, a_open, a_agent) == (False, False, True, True), (a_icon, a_other, a_open, a_agent))
+def broken_file(): raise ValueError("browsers.json")
+broken_ = []
+for front_ in (4242, 77):
+    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front_); _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
+    b_, ch_, cl_ = mac_broker({1: [False, False]}); b_.quiet_since = t_ - 60; b_.folded = cbm.rainbow_hold.Folded("alpha", broken_file, None, None)
+    broken_.append((bool(b_.held("Page.navigate")), b_.quiet_since >= t_))
+check("a click in the browser holds the agent from its first command on, and a check that found none counts, also when browsers.json can't be read", broken_ == [(True, False), (False, True)], broken_)
+cbm.rainbow_hold.CLICK = lambda: (None, None); cbm.rainbow_hold.hold("alpha", "needs-permission", "may I"); b_, ch_, cl_ = mac_broker({1: [True, True]}); f_ = mac_front(b_, cl_, person=True)
+check("front, pipe mode: it works while the agent is held, and the hold stays", f_["result"]["restored"] == 1 and ch_.wins == {1: [False, True]} and cbm.rainbow_hold.get("alpha")["state"] == "needs-permission", (f_, ch_.wins))
+cbm.rainbow_hold.resume("alpha")
+with_wait = cbm.WINDOW_WAIT_S; cbm.WINDOW_WAIT_S = 0.2; real_wait = threading.Event().wait
+b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False]}, stuck=True); f_ = mac_front(b_, cl_, person=True); cbm.WINDOW_WAIT_S = with_wait
+check("front, pipe mode: a window that stays minimized is said, not counted as restored", f_["result"] == {"restored": 0, "minimized": 2}, f_)
+b_, ch_, cl_ = mac_broker({1: [True, True]}); vars(cl_).update(local=False); b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
+check("front, pipe mode: only over the broker's own socket — over the network port it is just a word Chrome doesn't know", ch_.wins == {1: [True, True]} and ch_.got[-1]["method"] == "RainbowOMMA.front", ch_.got)
+class MacCdp:                                        # browser-owner's connection to it: through the broker, an old broker, or a port
+    def __init__(self, b, cl, own=True): self.b, self.cl, self.own, self.keep_rules = b, cl, own, []
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def call(self, method, params=None, session=None):
+        if method.startswith("RainbowOMMA.") and not self.own: raise OSError(f"cdp {method}: '{method}' wasn't found")
+        self.b.from_client(self.cl, {"id": 9, "method": method, "params": params or {}}); m = self.cl.got[-1]
+        if "error" in m: raise OSError(f"cdp {method}: {m['error'].get('message')}")
+        return m.get("result") or {}
+fo = load("browser-owner.py"); fo.set_front = lambda pid: True; fo.processes = lambda: [(100, 1, ALPHA)]; pa_ = {**ALPHA_A, "cdp": "pipe"}; cbm.rainbow_hold.CLICK = lambda: (None, None)
+def owner_front(wins, own=True, here=True, **k):
+    b_, ch_, cl_ = mac_broker(wins, here=here, **k); b_.held = lambda m: None; fo.cdp_for = lambda a, timeout=5.0: MacCdp(b_, cl_, own); return fo.do_front(pa_, "human"), ch_
+(o1, oc1), (o2, oc2), (o3, oc3) = owner_front({1: [True, True]}), owner_front({1: [True, True]}, own=False, here=False), (None, None)
+cbm.WINDOW_WAIT_S = 0.2; o3, oc3 = owner_front({1: [True, True]}, stuck=True); cbm.WINDOW_WAIT_S = with_wait
+check("browser-owner front: the maximized window is back (also with a broker from before this version); one that stays minimized is `no-front` with the reason, exit 1",
+      o1 == (0, {"status": "front", "pid": 100, "restored": 1}) and oc1.wins == {1: [False, True]} and o2[0] == 0 and o2[1]["restored"] == 1 and oc2.wins == {1: [False, True]}
+      and o3[0] == 1 and o3[1]["status"] == "no-front" and o3[1]["why"] == fo.t("bo.front_minimized", label=ALPHA_A["label"]), (o1, oc1.wins, o2, oc2.wins, o3))
+wm_ = []
+for wins_, own_ in (({1: [True, True]}, True), ({1: [True, True]}, False), ({1: [False, True]}, True), ({1: [False, True]}, False), ({1: [True, False]}, True), ({1: [False, False]}, True)):
+    b_, ch_, cl_ = mac_broker(wins_); b_.held = lambda m: None; wm_.append((fo.window_minimized(MacCdp(b_, cl_, own_), "1"), ch_.wins == wins_))
+check("window_minimized (the 30 minutes a minimized window stays down): a maximized one counts too, and looking changes nothing", wm_ == [(True, True), (True, True), (False, True), (False, True), (True, True), (False, True)], wm_)
+cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
+check("the Dock, the menu bar and the panel say that a person asked for the window", '"$OWNER" front "$WHO" --by human' in (HERE / "desk-browser.sh").read_text() and '"front", who, "--by", "human"' in (HERE / "rainbow-panel.py").read_text())
+
 # ── releaseAfterMinutes (#194): a click hold its person forgot ends by itself — late if anything, never early ──
 rh_home = os.environ["RAINBOW_HOME"]; os.environ["RAINBOW_HOME"] = str(tmp / "release-home")
 rl = cbm.rainbow_hold; REL_ME = os.getpid(); rl_real_time = rl.time.time
@@ -5414,7 +5510,7 @@ try:
         b_ = cbm.Broker(dict(row_["now"]), tmp / "rel-b"); b_.proc = FakeProc()
         with rel_swap(rl, "send_later", lambda a_, c_: sent_.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: rec_.append(a_)), rel_swap(rl.Clock, "run", lambda s_, done: got_.append(s_)):
             b_.watch_hold(lambda: row_["now"]); [threading.Event().wait(0.05) for _ in range(40) if not got_]
-            got_[0].watch, m_.c = m_.watch, got_[0]; m_.go(300); row_["now"] = change(dict(row_["now"])); m_.go(320)
+            got_[0].watch, m_.c = m_.watch, got_[0]; m_.go(300); row_["now"] = change(dict(row_["now"])); m_.go(320); b_.done.set()
         held_ = rl.get("alpha"); ping_ = (rl._read("holds.json").get("_pings") or {}).get("alpha") or {}; rl.resume("alpha")
         return held_, sent_, rec_, ping_.get("how")
     r_same = rel_run(lambda r_: r_); r_new = rel_run(lambda r_: dict(r_, onResume=["/bin/new"])); r_gone = rel_run(lambda r_: dict(r_, onResume=None))
@@ -5444,94 +5540,180 @@ for v_ in (-1, 1441, "10", True, 2.5):
     rel_reg["agents"]["alpha"]["releaseAfterMinutes"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); rel_bad.append("releaseAfterMinutes" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
 check("timed release: only the person keeps a hold; the setting is a whole number of minutes, 0 to 1440",
       rel_no[0] == 2 and rel_no[1]["status"] == "refused" and rel_yes[1] == {"status": "kept"} and json.loads((rel_home / "state" / "holds.json").read_text())["alpha"]["keep"] is True and all(rel_bad), (rel_no, rel_yes, rel_bad))
-# ── #198: a maximized window that is minimized goes on saying "maximized" on macOS ──
-class MacChrome(KwChrome):
-    """windows as Chrome has them on macOS: {id: [minimized, maximized]}, tab id = str(window id)"""
-    def __init__(self, wins, stuck=False): super().__init__([]); self.wins, self.stuck, self.shown = wins, stuck, []
-    def says(self, w): return "maximized" if self.wins[w][1] else "minimized" if self.wins[w][0] else "normal"
-    def answer(self, me, p):
-        if me == "Target.attachToBrowserTarget": return {"sessionId": f"B{self.n}"}
-        if me == "Target.getTargets": return {"targetInfos": [{"type": "page", "targetId": str(w), "url": "https://a.example/"} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}]}
-        if me == "Browser.getWindowForTarget":
-            w = int(p["targetId"]) if p["targetId"].isdigit() else None
-            return {"windowId": w, "bounds": {"windowState": self.says(w)}} if w in self.wins else None
-        if me == "Target.activateTarget": self.shown.append(p["targetId"])
-        if me == "Browser.setWindowBounds":
-            w, to = self.wins[p["windowId"]], p["bounds"]["windowState"]
-            if to == "maximized":
-                if w[0]: return "To maximize a minimized or fullscreen window, restore it to normal state first."
-                w[1] = True
-            elif to == "normal" and not self.stuck: w[0] = w[1] = False
-        return {}
-    def __call__(self, m):
-        self.got.append(m); self.n += 1; r = self.answer(m["method"], m.get("params") or {})
-        self.b.from_browser({"id": m["id"], **({"result": r} if isinstance(r, dict) else {"error": {"code": -32000, "message": r or "no"}})})
-ws_ = cbm.rainbow_presence.window_state
-check("window state: maximized is asked again, by what Chrome says to maximizing it; anything else is taken as it is, and an odd answer isn't known",
-      [ws_("normal", None), ws_("minimized", None), ws_("fullscreen", None), ws_(None, None), ws_("maximized", lambda: None),
-       ws_("maximized", lambda: "To maximize a minimized or fullscreen window, restore it to normal state first."), ws_("maximized", lambda: "no answer")]
-      == ["normal", "minimized", "fullscreen", None, "maximized", "minimized", None])
-def mac_broker(wins, here=True, **k):
-    ch = MacChrome(wins, **k); b = cbm.Broker(brow, tmp / "mac-home"); ch.b = b; b.to_browser = ch; b.proc = FakeProc(); b._here = (time.time() + 999, here)
-    cl = FakeClient(); vars(cl).update(local=True, root=None); return b, ch, cl
-def mac_look(b):
-    with b.link() as ask: return {w: s for w, (s, _) in b.all_windows(ask).items()}
-def asked(ch): return sum(1 for m in ch.got if m["method"] == "Browser.setWindowBounds")
-b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box = [0, 0]; plain_ = ch_.answer
-def boxed(me, p):
-    r = plain_(me, p)
-    if me == "Browser.getWindowForTarget" and r: r["bounds"].update(left=ch_.box[0], width=900 + ch_.box[1]); ch_.box[1] += ch_.box[0] and ch_.drag
-    return r
-ch_.answer, ch_.drag = boxed, 0; rest_ = [mac_look(b_)[1], asked(ch_)]; ch_.box[0], ch_.drag = 5, 7
-for _ in range(4): rest_.append(mac_look(b_)[1])
-ch_.drag = 0; mac_look(b_); mac_look(b_); rest_.append(asked(ch_)); b_.resting[1] = (b_.resting[1][0], time.monotonic() - 11); ch_.wins[1][0] = True; rest_ += [mac_look(b_)[1], asked(ch_)]
-b_, ch_, cl_ = mac_broker({1: [False, True]}); ch_.box, plain_ = [5, 0], ch_.answer; ch_.answer, ch_.drag = boxed, 7; rest_ += [mac_look(b_)[1], asked(ch_)]
-check("window state: a maximized window its person is sizing isn't asked, from the first look on; once it rests it is", rest_ == ["maximized", 1] + ["maximized"] * 4 + [1, "minimized", 2, "maximized", 0], rest_)
-def mac_front(b, cl, **p): b.from_client(cl, {"id": 7, "method": "RainbowOMMA.front", "params": p}); return cl.got[-1]
-cbm.rainbow_hold.resume("alpha"); cbm.rainbow_hold.CLICK = lambda: (1.0, 4242)
-b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False], 3: [False, True], 4: [False, False]}); q_ = b_.quiet_since = time.time() - 60
-f_ = mac_front(b_, cl_, targetId="1", person=True); n_max = [m["params"] for m in ch_.got if m["method"] == "Browser.setWindowBounds" and m["params"]["windowId"] in (3, 4) and m["params"]["bounds"]["windowState"] != "maximized"]
-check("front, pipe mode: with a person at the Mac, a minimized window comes back, maximized if it was; the agent's tab is shown; open windows aren't touched",
-      f_ == {"id": 7, "result": {"restored": 2, "minimized": 0}} and ch_.wins == {1: [False, True], 2: [False, False], 3: [False, True], 4: [False, False]} and ch_.shown == ["1"] and not n_max, (f_, ch_.wins, ch_.shown))
-check("front, pipe mode: windows were open and this browser in front: the last click may have been in it, so it still counts", b_.quiet_since == q_ and cbm.rainbow_hold.get("alpha") is None)
-def after_front(wins, front, person=True):
-    cbm.rainbow_hold.resume("alpha"); t_ = time.time(); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, front); time.sleep(0)
-    b_, ch_, cl_ = mac_broker(wins); b_.quiet_since = t_ - 60; _hd = cbm.rainbow_hold._read("holds.json"); _hd.pop("_resumed", None); cbm.rainbow_hold._write("holds.json", _hd)
-    mac_front(b_, cl_, person=person); cbm.rainbow_hold.CLICK = lambda: (time.time() - t_ + 0.5, 4242); return bool(b_.held("Page.navigate")), b_, cl_, ch_
-a_icon = after_front({1: [True, True]}, 4242)[0]; a_other = after_front({1: [False, False]}, 77)[0]; a_open = after_front({1: [False, False]}, 4242)[0]; a_agent = after_front({1: [True, True]}, 4242, person=False)[0]
-check("front, pipe mode: the click on the icon doesn't hold the agent when every window was minimized or another app was in front; a click that may have been in the page does, also when an agent asked",
-      (a_icon, a_other, a_open, a_agent) == (False, False, True, True), (a_icon, a_other, a_open, a_agent))
-cbm.rainbow_hold.CLICK = lambda: (None, None); cbm.rainbow_hold.hold("alpha", "needs-permission", "may I"); b_, ch_, cl_ = mac_broker({1: [True, True]}); f_ = mac_front(b_, cl_, person=True)
-check("front, pipe mode: it works while the agent is held, and the hold stays", f_["result"]["restored"] == 1 and ch_.wins == {1: [False, True]} and cbm.rainbow_hold.get("alpha")["state"] == "needs-permission", (f_, ch_.wins))
-cbm.rainbow_hold.resume("alpha")
-with_wait = cbm.WINDOW_WAIT_S; cbm.WINDOW_WAIT_S = 0.2; real_wait = threading.Event().wait
-b_, ch_, cl_ = mac_broker({1: [True, True], 2: [True, False]}, stuck=True); f_ = mac_front(b_, cl_, person=True); cbm.WINDOW_WAIT_S = with_wait
-check("front, pipe mode: a window that stays minimized is said, not counted as restored", f_["result"] == {"restored": 0, "minimized": 2}, f_)
-b_, ch_, cl_ = mac_broker({1: [True, True]}); vars(cl_).update(local=False); b_.from_client(cl_, {"id": 8, "method": "RainbowOMMA.front", "params": {}})
-check("front, pipe mode: only over the broker's own socket — over the network port it is just a word Chrome doesn't know", ch_.wins == {1: [True, True]} and ch_.got[-1]["method"] == "RainbowOMMA.front", ch_.got)
-class MacCdp:                                        # browser-owner's connection to it: through the broker, an old broker, or a port
-    def __init__(self, b, cl, own=True): self.b, self.cl, self.own, self.keep_rules = b, cl, own, []
-    def __enter__(self): return self
-    def __exit__(self, *a): pass
-    def call(self, method, params=None, session=None):
-        if method.startswith("RainbowOMMA.") and not self.own: raise OSError(f"cdp {method}: '{method}' wasn't found")
-        self.b.from_client(self.cl, {"id": 9, "method": method, "params": params or {}}); m = self.cl.got[-1]
-        if "error" in m: raise OSError(f"cdp {method}: {m['error'].get('message')}")
-        return m.get("result") or {}
-fo = load("browser-owner.py"); fo.set_front = lambda pid: True; fo.processes = lambda: [(100, 1, ALPHA)]; pa_ = {**ALPHA_A, "cdp": "pipe"}; cbm.rainbow_hold.CLICK = lambda: (None, None)
-def owner_front(wins, own=True, here=True, **k):
-    b_, ch_, cl_ = mac_broker(wins, here=here, **k); b_.held = lambda m: None; fo.cdp_for = lambda a, timeout=5.0: MacCdp(b_, cl_, own); return fo.do_front(pa_, "human"), ch_
-(o1, oc1), (o2, oc2), (o3, oc3) = owner_front({1: [True, True]}), owner_front({1: [True, True]}, own=False, here=False), (None, None)
-cbm.WINDOW_WAIT_S = 0.2; o3, oc3 = owner_front({1: [True, True]}, stuck=True); cbm.WINDOW_WAIT_S = with_wait
-check("browser-owner front: the maximized window is back (also with a broker from before this version); one that stays minimized is `no-front` with the reason, exit 1",
-      o1 == (0, {"status": "front", "pid": 100, "restored": 1}) and oc1.wins == {1: [False, True]} and o2[0] == 0 and o2[1]["restored"] == 1 and oc2.wins == {1: [False, True]}
-      and o3[0] == 1 and o3[1]["status"] == "no-front" and o3[1]["why"] == fo.t("bo.front_minimized", label=ALPHA_A["label"]), (o1, oc1.wins, o2, oc2.wins, o3))
-wm_ = []
-for wins_, own_ in (({1: [True, True]}, True), ({1: [True, True]}, False), ({1: [False, True]}, True), ({1: [False, True]}, False), ({1: [True, False]}, True), ({1: [False, False]}, True)):
-    b_, ch_, cl_ = mac_broker(wins_); b_.held = lambda m: None; wm_.append((fo.window_minimized(MacCdp(b_, cl_, own_), "1"), ch_.wins == wins_))
-check("window_minimized (the 30 minutes a minimized window stays down): a maximized one counts too, and looking changes nothing", wm_ == [(True, True), (True, True), (False, True), (False, True), (True, True), (False, True)], wm_)
-cbm.rainbow_hold.CLICK = None; cbm.rainbow_hold.resume("alpha")
-check("the Dock, the menu bar and the panel say that a person asked for the window", '"$OWNER" front "$WHO" --by human' in (HERE / "desk-browser.sh").read_text() and '"front", who, "--by", "human"' in (HERE / "rainbow-panel.py").read_text())
+
+# ── resumeOnMinimize (#196): its person minimizes the browser they clicked in → the agent goes on ──
+os.environ["RAINBOW_HOME"] = str(tmp / "fold-home")
+class NoClicks:                                      # the helper process, counted
+    sure = 0.0
+    def __init__(self): self.on = False
+    def start(self): self.on = True
+    def stop(self): self.on = False
+class FoldMac:                                       # a Mac whose windows a person opens, minimizes and closes
+    def __init__(self, agent="alpha", state="intervened", wins=None, **saved):
+        self.now, self.wins, self.out = 1_800_000_000.0, dict(wins or {1: "normal"}), []
+        self.saved = {"minimize": True, "command": None, **saved}; self.agent = agent
+        rl.time.time = lambda: self.now
+        rl.resume(agent); rl.hold(agent, state, "clicked", by="click"); self.new()
+    def new(self): self.f = rl.Folded(self.agent, lambda: self.saved, NoClicks(), self.out.append)
+    def look(self): return None if self.wins is None else dict(self.wins)
+    def go(self, looks, wins="same", sleep=0):
+        if wins != "same": self.wins = wins
+        for _ in range(looks): self.now += 0.5 + sleep; self.f.tick(self.look)
+        return rl.get(self.agent)
+MIN, OPEN = {1: "minimized"}, {1: "normal"}
+try:
+    m_ = FoldMac(); rl.saw_session("alpha", "conv-1", "hermes", REL_ME, browser=True); rl.hold("alpha", "intervened", "clicked", by="click")
+    f1 = m_.go(3); f2 = m_.go(1, MIN); fp = rl.ping("alpha"); ft = rl.claim("alpha", "hermes", REL_ME); m_.go(30); m_.go(3, OPEN); m_.go(3, MIN)
+    check("minimize: the first look that finds the last open window minimized lets the agent go on, once", f1 and f1.get("minimize") and f2 is None and len(m_.out) == 1 and m_.f.away, (f1, f2, m_.out))
+    check("minimize: the agent is told once that the window was minimized and nobody approved anything, never that its person pressed Continue",
+          fp["by"] == "minimized" and all(x_ in ft["text"] for x_ in ("minimized its window", "Leave the window minimized", "approved nothing", "Read the page again"))
+          and "pressed Continue" not in ft["text"] and "time passed" not in ft["text"] and rl.claim("alpha", "hermes", REL_ME) is None, (fp, ft))
+    keeps = {}
+    def fold_keeps(name, mac, *steps):
+        for s_ in steps: s_(mac) if callable(s_) else mac.go(*s_)
+        keeps[name] = rl.get(mac.agent); rl.resume(mac.agent)
+    fold_keeps("minimized before the hold", FoldMac(wins=MIN), (60,))
+    fold_keeps("one of two windows", FoldMac(wins={1: "normal", 2: "normal"}), (3,), (60, {1: "minimized", 2: "normal"}))
+    fold_keeps("the last open one closed, another minimized before", FoldMac(wins={1: "normal", 2: "minimized"}), (3,), (60, {2: "minimized"}))
+    fold_keeps("every window closed", FoldMac(), (3,), (60, {}))
+    fold_keeps("windows can't be read just then", FoldMac(), (3,), (1, None), (60, MIN))
+    fold_keeps("never readable", FoldMac(), (60, None))
+    fold_keeps("minimized while the Mac slept", FoldMac(), (3,), (1, MIN, 3600), (60,))
+    fold_keeps("the broker restarted just then", FoldMac(), (3,), FoldMac.new, (60, MIN))
+    fold_keeps("keep holding", FoldMac(), (3,), lambda m: rl.keep_holding("alpha"), (60, MIN), (3, OPEN), (60, MIN))
+    fold_keeps("the setting is off", FoldMac(minimize=False), (3,), (60, MIN))
+    fold_keeps("turned off meanwhile", FoldMac(), (3,), lambda m: m.saved.update(minimize=False), (60, MIN))
+    fold_keeps("the row is another browser's now", FoldMac(), (3,), lambda m: setattr(m, "saved", None), (60, MIN))
+    for st_ in ("needs-permission", "stuck"): fold_keeps(st_, FoldMac(state=st_), (3,), (60, MIN))
+    fold_keeps("asked meanwhile", FoldMac(), (3,), lambda m: rl.hold("alpha", "needs-permission", "may I"), (60, MIN))
+    fold_keeps("a new hold just then", FoldMac(), (3,), lambda m: (rl.resume("alpha"), rl.hold("alpha", "intervened", "new", by="click")), (60, MIN))
+    def during(change, secs=0.0):                    # the look takes a while; something changes meanwhile, and the window comes back minimized
+        def go(m):
+            def slow(): m.now += secs; change(m); return dict(MIN)
+            m.now += 0.5; m.f.tick(slow); m.late = list(m.out)
+        return go
+    for n_, c_ in (("turned off during the look", lambda m: m.saved.update(minimize=False, command=None)), ("another browser's row during the look", lambda m: setattr(m, "saved", None)),
+                   ("asked during the look", lambda m: rl.hold("alpha", "needs-permission", "may I")), ("keep holding during the look", lambda m: rl.keep_holding("alpha")),
+                   ("another hold during the look", lambda m: (rl.resume("alpha"), rl.hold("alpha", "intervened", "new", by="click")))): fold_keeps(n_, FoldMac(command=["/bin/old"]), (3,), during(c_))
+    fold_keeps("a look that took too long", FoldMac(), (3,), during(lambda m: None, 3.5), (60, MIN))
+    f_cmds = []
+    for new_ in (["/bin/new"], None):
+        m_ = FoldMac(command=["/bin/old"]); m_.go(3); during(lambda m: m.saved.update(command=new_), 1.0)(m_); f_cmds.append((rl.get("alpha"), m_.out))
+    check("minimize: a sender replaced or removed during the look: the one saved at the release is used, or none", f_cmds == [(None, [["/bin/new"]]), (None, [None])], f_cmds)
+    m_ = FoldMac(); h_ = rl.get("alpha"); m_.now += 4; m_.f.began(m_.now - 3.5, MIN, OPEN); f_slow = rl.get("alpha"); m_.f.began(m_.now, MIN, OPEN)
+    check("minimize: before the next command too, a look that took too long holds", f_slow and rl.get("alpha") is None, f_slow)
+    check("minimize: every other change, and everything that isn't sure, keeps the agent waiting", all(keeps.values()) and len(keeps) == 22, {k_: v_ for k_, v_ in keeps.items() if not v_})
+    check("minimize: the menu bar's hint goes with the setting", "minimize" not in keeps["turned off meanwhile"] and "minimize" not in keeps["the setting is off"])
+    m_ = FoldMac(wins={1: "fullscreen", 2: "normal"}); m_.go(3); f_l1 = m_.go(5, {1: "minimized", 2: "normal"}); f_l2 = m_.go(1, {1: "minimized", 2: "minimized"})
+    check("minimize: with several windows, the last open one", f_l1 and f_l2 is None, (f_l1, f_l2))
+    # the idle time runs out in the very look that finds the window minimized: one release, whichever is first
+    f_both = []
+    for first in ("clock", "fold"):
+        m_ = FoldMac(minutes=10); m_.go(3); t_out = []
+        w_ = rl.Watch(lambda: [4242], clock=lambda: m_.now); w_.argv = None; c_ = rl.Clock("alpha", w_, lambda: m_.saved, t_out.append); w_.look(m_.now, 0.0, 4242); c_.tick()
+        for _ in range(299): m_.now += 2; w_.look(m_.now, 9999.0, 7)
+        c_.tick(); m_.now += 2; w_.look(m_.now, 9999.0, 7); m_.f.at = m_.now; m_.wins = MIN
+        for who_ in ((c_.tick, lambda: m_.f.tick(m_.look)) if first == "clock" else (lambda: m_.f.tick(m_.look), c_.tick)): who_()
+        f_both.append((rl.get("alpha"), len(t_out), len(m_.out), rl.ping("alpha")["by"]))
+    check("minimize: together with the idle time there is one release and one message", f_both == [(None, 1, 0, "timeout"), (None, 0, 1, "minimized")], f_both)
+    # where a click was
+    rl.time.time = lambda: 60.0; c_now = [100.0]; cl_ = rl.Clicks(lambda: [4242], clock=lambda: c_now[0], argv=[]); cl_.argv = None; c_got = [cl_.elsewhere(40.0)]
+    for line_ in ((60.0, 30.0, -1), (61.0, 50.0, 99), (62.0, 51.0, 0), (63.0, 52.0, 4242), (64.0, 53.0, 0)): cl_.look(*line_); c_got.append(cl_.elsewhere(40.0))
+    c_got.append(cl_.elsewhere(52.5)); cl_.look(65.0, 60.0, -1); c_got.append(cl_.elsewhere(52.5)); cl_.look(66.0, 70.0, 99); c_got.append(cl_.elsewhere(65.0))
+    rl.time.time = lambda: 66.5; c_got.append(cl_.elsewhere(65.0)); cl_.look(67.0, 70.0, 99); c_got.append(cl_.elsewhere(65.0)); c_now[0] += 10; c_got.append(cl_.elsewhere(65.0)); cl_.look(68.0, float("nan"), 0); c_got.append(cl_.elsewhere(65.0))
+    check("minimize: a click counts as elsewhere only when it is known to be: the Dock and menus are; one in the page before a menu, an unplaced one, no look since and a silent helper aren't",
+          c_got == [False, True, True, True, False, False, True, False, True, False, True, False, False], c_got)
+    # the first click in the browser after the Dock's, with the usual two seconds between checks left as they are
+    rl.time.time = rl_real_time; rl.resume("alpha"); tb = cbm.Broker(dict(brow, name="alpha"), tmp / "fold-t"); tb.proc = FakeProc(); T0 = time.time() + 1000; t_now, t_click, t_n = [T0], [0.0], []
+    tc = rl.Clicks(lambda: [tb.proc.pid]); tb.folded = types.SimpleNamespace(away=True, clicks=tc, settings=lambda: {}); t_pid = tb.proc.pid
+    def t_looked(): t_n.append(1); return t_now[0] - t_click[0], t_pid
+    def t_mouse(at, owner): t_click[0] = at; tc.look(t_now[0], at, owner)
+    with rel_swap(rl.time, "time", lambda: t_now[0]), rel_swap(rl, "CLICK", t_looked):
+        tb.quiet_since = T0 - 5; t_mouse(T0 - 0.1, 99); t_r = [bool(tb.held("Runtime.evaluate"))]
+        t_now[0] += 0.1; t_mouse(t_now[0] - 0.02, 0); t_r.append(bool(tb.held("Runtime.evaluate"))); t_checks = len(t_n)
+        t_now[0] += 0.1; t_mouse(t_now[0] - 0.05, t_pid); t_r += [bool(tb.held("Runtime.evaluate")), bool(rl.get("alpha"))]
+        rl.resume("alpha", person=True); t_now[0] += 0.1; t_r.append(bool(tb.held("Runtime.evaluate")))
+    check("minimize: the first click in the browser holds the very next command, 200 ms after one that followed the Dock; the Dock, a menu and a click before Continue don't, nor do they cost a check",
+          t_r == [False, False, True, True, False] and t_checks == 1, (t_r, t_checks))
+    rl.resume("alpha")
+    # the broker's own wiring, with a Chrome that answers for its windows
+    class FoldChrome(KwChrome):
+        def __init__(self, wins): super().__init__([]); self.wins = wins
+        def __call__(self, m):
+            self.got.append(m); self.n += 1; me = m["method"]
+            if me == "Target.getTargets": res = {"targetInfos": [{"type": "page", "targetId": str(w)} for w in self.wins] + [{"type": "page", "subtype": "prerender", "targetId": "p"}, {"type": "service_worker", "targetId": "s"}]}
+            elif me == "Browser.getWindowForTarget":
+                st = self.wins.get(int(m["params"]["targetId"])) if m["params"]["targetId"].isdigit() else None
+                res = {"windowId": int(m["params"]["targetId"]), "bounds": {"windowState": st}} if st else None
+            else: res = {"Target.attachToBrowserTarget": {"sessionId": f"B{self.n}"}}.get(me, {})
+            self.b.from_browser({"id": m["id"], **({"result": res} if res is not None else {"error": {"code": -1}})})
+    fc = FoldChrome({1: "normal", 2: "minimized"}); fb = cbm.Broker(dict(brow, name="alpha", resumeOnMinimize=True, releaseAfterMinutes=None, onResume=["/bin/new"]), tmp / "fold-b"); fc.b = fb; fb.to_browser = fc; fb.proc = FakeProc()
+    with fb.windows() as look_: w_two = look_(); fc.wins = {1: None}; w_none = look_(); fc.wins = {}; w_zero = look_()
+    check("minimize: the broker asks about every tab's window, not a prerendered page's; one that can't be told makes the whole look unknown",
+          w_two == {1: "normal", 2: "minimized"} and w_none is None and w_zero == {} and {m["method"] for m in fc.got} == {"Target.attachToBrowserTarget", "Target.getTargets", "Browser.getWindowForTarget", "Target.detachFromTarget"}
+          and not fb.pending and not fb.owner, (w_two, w_none, w_zero, fc.got[-3:]))
+    mc_b, mc_c, _ = mac_broker({1: [False, True], 2: [False, False]}); mc_b.a = dict(brow, name="alpha"); mc_l = []; rl.time.time = rl_real_time; rl.resume("alpha"); rl.hold("alpha", "intervened", "clicked", by="click"); mc_f = rl.Folded("alpha", lambda: {"minimize": True}, NoClicks(), mc_l.append)
+    with mc_b.windows() as look_:
+        mc_r = []
+        for w_, down_ in ((None, 0), (2, True), (1, True)):
+            if w_: mc_c.wins[w_][0] = down_
+            mc_f.tick(look_); mc_r.append(bool(rl.get("alpha")))
+        mc_c.wins[1][0] = False; rl.hold("alpha", "intervened", "clicked", by="click"); mc_f.tick(look_); mc_c.wins[1][0] = True; mc_f.tick(look_); mc_r.append(bool(rl.get("alpha")))
+    check("minimize: a maximized window that Chrome goes on calling maximized releases too, also after it was opened again; it stays maximized", mc_r == [True, True, False, False] and len(mc_l) == 2 and mc_c.wins[1] == [True, True], (mc_r, mc_l, mc_c.wins))
+    # the whole round: minimize → open from the Dock to look → a click in it → minimize again. mouse: (when, whose window)
+    rl.time.time = rl_real_time; rl.resume("alpha"); fc.wins = {1: "normal"}; f_sent, f_rec, mouse = [], [], [time.time() - 1, 4242]
+    PID_ = fb.proc.pid; mouse[1] = PID_; rl.CLICK = lambda: (time.time() - mouse[0], PID_)
+    helper = "import json, sys, time\nwhile 1:\n try: c, o = json.load(open(sys.argv[1])); print(time.time(), c, o, flush=True)\n except ValueError: pass\n time.sleep(0.02)"
+    mfile = tmp / "mouse.json"
+    def f_click(pid, ago=0.0): threading.Event().wait(0.05); mouse[:] = [time.time() - ago, pid]; t_ = tmp / "mouse.tmp"; t_.write_text(json.dumps(mouse)); os.replace(t_, mfile)
+    def f_until(ok): return next((v_ for _ in range(500) if (v_ := ok()) or threading.Event().wait(0.02)), None)
+    def f_cmd(): fb.click_checked = 0.0; return bool(fb.held("Runtime.evaluate"))
+    def f_min(): f_until(lambda: fb.folded.open and rl.get("alpha")); fc.wins = {1: "minimized"}; return bool(f_until(lambda: not rl.get("alpha") and fb.folded.away))
+    real_clicks = rl.Clicks
+    with rel_swap(rl, "FOLD_EVERY_S", 0.02), rel_swap(rl, "send_later", lambda a_, c_: f_sent.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: f_rec.append(a_)), \
+         rel_swap(rl, "Clicks", lambda pids: real_clicks(pids, argv=[sys.executable, "-u", "-c", helper, str(mfile)])):
+        f_click(PID_); fb.quiet_since = time.time() - 60; fb.watch_hold(lambda: fb.a); r_ = [f_cmd()]; r_.append(f_min()); r_.append(f_cmd())
+        fb.quiet_since = 0.0; f_click(99); fc.wins = {1: "normal"}; r_.append(f_cmd()); f_click(99); r_.append(f_cmd())          # the Dock, twice; the window is open to look
+        f_click(PID_); r_.append(f_cmd()); r_.append(f_min()); r_.append(f_cmd()); f_click(0); r_.append(f_cmd()); f_help = fb.folded.clicks.proc
+        fc.wins = {1: "normal"}; f_click(99); f_click(PID_); r_.append(f_cmd()); f_until(lambda: fb.folded.open); rl.resume("alpha", person=True); f_off = f_until(lambda: f_help.poll() is not None)
+        f_click(99); r_.append(f_cmd()); fb.done.set(); threading.Event().wait(0.1)
+    check("minimize: the whole round — held by a click, released, not held by the Dock, held by a click right after it, released, not held by a menu, held; after Continue the usual rule",
+          r_ == [True, True, False, False, False, True, True, False, False, True, True], r_)
+    check("minimize: one receipt and one message for each release; the helper ends when it isn't needed", f_sent == [("alpha", ["/bin/new"])] * 2 and f_rec.count(("cdp-broker", "resume", "alpha", "minimized", "released")) == 2 and f_off, (f_sent, f_rec, f_off))
+    # clicked and minimized before the agent's next command: that command goes through, and the agent is told
+    f_early = {}
+    def f_before(name, first, then, state=None, on=True):
+        rl.resume("alpha"); f_sent.clear(); f_rec.clear(); mouse[0] = 0.0
+        b_ = cbm.Broker(dict(brow, name="alpha", resumeOnMinimize=on, releaseAfterMinutes=None, onResume=["/bin/new"]), tmp / "fold-e"); fc.b = b_; b_.to_browser = fc; b_.proc = FakeProc()
+        def cmd(): b_.click_checked = 0.0; return bool(b_.held("Runtime.evaluate"))
+        rl.saw_session("alpha", "conv-1", "hook", REL_ME, browser=True); real_pid = b_.proc.pid; rl.CLICK = lambda: (time.time() - mouse[0], real_pid)
+        fc.wins = first; b_.watch_hold(lambda: b_.a); f_until(lambda: b_.folded); quiet = cmd() if first else None
+        threading.Event().wait(0.3); mouse[0] = time.time(); fc.wins = then       # a click counts as new when it is later than a check takes
+        if state: rl.hold("alpha", state, "asked")
+        f_early[name] = (quiet, cmd(), cmd(), len(f_sent), [x_[3:] for x_ in f_rec]); return b_
+    with rel_swap(rl, "FOLD_EVERY_S", 0.02), rel_swap(rl, "send_later", lambda a_, c_: f_sent.append((a_, c_))), rel_swap(rr, "write", lambda *a_, **k_: f_rec.append(a_)), rel_swap(rl, "Clicks", lambda pids: NoClicks()):
+        for args_ in (("minimized", OPEN, MIN), ("looked at, clicked and minimized again", MIN, MIN), ("a second window open", {1: "normal", 2: "normal"}, {1: "minimized", 2: "normal"}), ("closed, another minimized", {1: "normal", 2: "minimized"}, {2: "minimized"}),
+                      ("closed", OPEN, {}), ("unknown", OPEN, {1: None}), ("never looked before", None, MIN), ("asked", OPEN, MIN, "needs-permission"), ("stuck", OPEN, MIN, "stuck"), ("off", OPEN, MIN, None, False)): f_before(*args_).done.set(); threading.Event().wait(0.06)
+        ask_ = cbm.Broker.windows_now
+        def asks(self): rl.get("alpha") and rl.hold("alpha", "needs-permission", "may I"); return ask_(self)
+        with rel_swap(cbm.Broker, "windows_now", asks): f_before("asked while it looked", OPEN, MIN).done.set()
+        def broken(self): raise OSError("gone")
+        with rel_swap(cbm.Broker, "windows", broken): f_before("the look fails", OPEN, MIN).done.set()
+        b_ = f_before("open", OPEN, OPEN); fc.wins = MIN; f_quick = f_until(lambda: not rl.get("alpha")); b_.done.set()          # minimized right after the hold began, before the first look of its own
+    f_go = (False, False, False, 1, [("click", "intervened"), ("minimized", "released")])
+    check("minimize: clicked and minimized before the next command, that command isn't refused, and the agent gets the one message", f_early.pop("minimized") == f_go and f_early.pop("looked at, clicked and minimized again") == f_go, f_early)
+    check("minimize: before the next command too — another window open, one closed, unknown, a failed look, ask (also just then), stuck and the setting off hold it", all(v_[1] and v_[2] and v_[3] == 0 for v_ in f_early.values()) and len(f_early) == 11, f_early)
+    check("minimize: minimized right after the hold began, it is released", f_quick is True, f_quick)
+    rl.resume("alpha")
+finally:
+    rl.time.time = rl_real_time; rl.CLICK = None; os.environ["RAINBOW_HOME"] = rh_home
+fm1 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "minimize": True}})
+fm2 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {}, {"alpha": {"status": "sent", "by": "minimized"}})
+fm3 = hmb.menu([{"agent": "alpha", "label": "Alpha", "color": "#7E57C2", "status": "up", "up": True}], False, [], None, {"alpha": {"state": "intervened", "minimize": True, "keep": True}})
+del rel_reg["agents"]["alpha"]["releaseAfterMinutes"]; fold_bad = []
+for v_ in ("yes", 1, None): rel_reg["agents"]["alpha"]["resumeOnMinimize"] = v_; (rel_home / "reg.json").write_text(json.dumps(rel_reg)); fold_bad.append("resumeOnMinimize" in json.dumps(bo_cli("status", "alpha", env=rel_env)[1]))
+check("minimize: the menu bar says it and offers to keep holding; the setting is true or false",
+      hmb.t("mb.minimize_goes_on") in fm1 and "param1=keep-holding" in fm1 and hmb.t("mb.by_timeout") in fm2 and "keep-holding" not in fm3 and all(fold_bad), (fm1, fm3, fold_bad))
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":

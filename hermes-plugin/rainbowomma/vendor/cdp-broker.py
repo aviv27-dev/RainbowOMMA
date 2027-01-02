@@ -205,7 +205,7 @@ class Broker:
         self.to_chrome, self.from_chrome, self.proc = None, None, None
         self.done = threading.Event()
         self._here = (0.0, True)
-        self.hold_lock = threading.Lock()
+        self.hold_lock, self.folded, self.wins_before = threading.Lock(), None, None    # wins_before: at the last check that found no click
         self.resting = {}                         # {window id: (its bounds while maximized, when they changed)}: see window_of
         self.contexts, self.refused, self.ctx_lock = {}, set(), threading.Lock()   # contexts: sessionId → {id: its created event}
         self.quiet_since, self.click_checked = time.time(), 0.0   # quiet_since: the last click check that found none
@@ -421,7 +421,8 @@ class Broker:
         threading.Thread(target=rainbow_keepwarm.Keeper(self.a["name"], rows, self.link, receipt).run, args=(self.done,), daemon=True).start()
 
     def watch_hold(self, row):
-        """releaseAfterMinutes: a hold a click made ends when its person hasn't used this browser for so long (rainbow_hold.Clock).
+        """a hold a click made ends by itself: releaseAfterMinutes, when its person hasn't used this browser for so long
+        (rainbow_hold.Clock), and resumeOnMinimize, when they minimized it (rainbow_hold.Folded).
         row(): the agent's row as saved now"""
         if not rainbow_hold:
             return
@@ -430,18 +431,49 @@ class Broker:
         def settings():
             now = row() or {}
             same = all(now.get(k) == self.a.get(k) for k in ("name", "profile", "port", "cdp"))     # else it is about another browser
-            return {"minutes": now.get("releaseAfterMinutes"), "command": now.get("onResume")} if same else None
+            return {"minutes": now.get("releaseAfterMinutes"), "minimize": now.get("resumeOnMinimize"), "command": now.get("onResume")} if same else None
 
-        def released(command):
-            try:
-                import rainbow_receipts
-                rainbow_receipts.write("cdp-broker", "resume", name, "timeout", "released")
-            except Exception:
-                pass
-            if command:
-                rainbow_hold.send_later(name, command)
-        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(lambda: [self.proc.pid] if self.proc else []), settings, released)
+        def released(by):
+            def after(command):
+                try:
+                    import rainbow_receipts
+                    rainbow_receipts.write("cdp-broker", "resume", name, by, "released")
+                except Exception:
+                    pass
+                if command:
+                    rainbow_hold.send_later(name, command)
+            return after
+        def pids():
+            return [self.proc.pid] if self.proc else []
+        clock = rainbow_hold.Clock(name, rainbow_hold.Watch(pids), settings, released("timeout"))
         threading.Thread(target=clock.run, args=(self.done,), daemon=True).start()
+        self.folded = rainbow_hold.Folded(name, settings, rainbow_hold.Clicks(pids), released("minimized"))
+        threading.Thread(target=self.folded.run, args=(self.done, self.windows), daemon=True).start()
+
+    @contextlib.contextmanager
+    def windows(self):
+        """→ look(): {window id: "normal" | "maximized" | "fullscreen" | "minimized"} of every window with a tab in this Chrome, or
+        None when one can't be told. It asks only: no window changes or comes forward"""
+        with self.link() as ask:
+            def look():
+                wins = self.all_windows(ask) if ask else None
+                return None if wins is None or None in [state for state, _ in wins.values()] else {w: state for w, (state, _) in wins.items()}
+            yield look
+
+    def windows_now(self):
+        """one look at the windows, or None: not known, or resumeOnMinimize is off. It never raises: held() is deciding"""
+        try:
+            if not (self.folded and (self.folded.settings() or {}).get("minimize")):
+                return None
+            with self.windows() as look:
+                return look()
+        except Exception:
+            return None
+
+    def click_elsewhere(self, since):
+        """after its person let the agent go on by minimizing the browser: they clicked in the Dock, to see the window again, or in the
+        menu bar, and not in the browser since then. When that isn't sure it is a click in the browser"""
+        return bool(self.folded and self.folded.away and self.folded.clicks.elsewhere(since))
 
     def watch_tabs(self, check, every):
         """browser-owner's look at whether the tabs still answer, as one more local client: during a hold too"""
@@ -564,18 +596,26 @@ class Broker:
         with self.hold_lock:                      # one decision at a time: a second client waits for the check in flight
             h = rainbow_hold.get(name)            # (the pipe's own lock is never held across it)
             now = time.time()
-            if not h and self.proc and now - self.click_checked >= CLICK_CHECK_EVERY_S:
-                since = max(self.quiet_since, rainbow_hold.resumed_at(name))   # a click before Continue never counts again
+            since = 0.0 if h else max(self.quiet_since, rainbow_hold.resumed_at(name))     # a click before Continue never counts again
+            seen = not h and self.folded and self.folded.away and self.folded.clicks.sure > since   # its helper saw it: no wait for the next check
+            if not h and self.proc and (seen or now - self.click_checked >= CLICK_CHECK_EVERY_S):
                 try:
-                    if rainbow_hold.intervened([self.proc.pid], now - since):
+                    if seen or rainbow_hold.intervened([self.proc.pid], now - since) and not self.click_elsewhere(since):
                         h = rainbow_hold.hold(name, "intervened", "the person clicked in its browser", by="click")
                         try:
                             import rainbow_receipts
                             rainbow_receipts.write("cdp-broker", "hold", name, "click", "intervened")
                         except Exception:
                             pass
+                        at, wins = time.time(), self.windows_now()   # after the hold: an `ask` meanwhile replaces it, and stays
+                        if wins is not None:
+                            try:
+                                self.folded.began(at, wins, self.wins_before)
+                            except Exception:
+                                pass                                 # the hold stays
+                            h = rainbow_hold.get(name)               # none: they had minimized the browser already
                     else:
-                        self.quiet_since = now
+                        self.quiet_since, self.wins_before = now, self.windows_now()
                 except Exception:
                     h = None
                 self.click_checked = time.time()
