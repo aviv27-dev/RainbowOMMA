@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # -I drops the script's folder; the message catalog lives beside it
 import rainbow_receipts  # noqa: E402
-from rainbow_i18n import osa, t, visible  # noqa: E402
+from rainbow_i18n import direction, osa, t, visible  # noqa: E402
 import rainbow_next  # noqa: E402
 
 VALID_S = 300
@@ -115,7 +115,10 @@ def ask_human(agent, why, command):
     nobody was asked) · "unknown" (an answer this doesn't know: never an approval)"""
     if ASK:
         return ASK(agent, why, command)
-    text = t("ap.dialog", agent=agent, why=visible(why), command=visible(shlex.join(command)))
+    text = t("ap.dialog", agent=agent, why=visible(why), command="")
+    if direction() == "rtl":                         # macOS lays a dialog out left to right whatever it starts with; the
+        text = "\n".join(f"\u2067{x}\u2069" if x else x for x in text.split("\n"))   # command stays as it is, left to right
+    text += visible(shlex.join(command))
     script = (f'display dialog {osa(text)} with title "RainbowOMMA" buttons {{{osa(t("ap.deny"))}, '
               f'{osa(t("ap.allow"))}}} default button {osa(t("ap.deny"))} with icon caution giving up after {DIALOG_S}')
     pending_file().parent.mkdir(parents=True, exist_ok=True)

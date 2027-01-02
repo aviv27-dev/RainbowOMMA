@@ -1807,7 +1807,18 @@ aom_ = load("auth-owner.py"); osa_all = {lg: scripts(lg) for lg in ("en", "he")}
 osa_he = osa_got["he"][0]
 check("dialogs: Hebrew, quotes, backslashes and new lines reach the approval, the one-time code and the notification, in both languages",
       all(len(v) == 3 and all("שלום \"x\" \\ back\nשורה 2 🙂" in "".join(x) for x in v) for v in osa_got.values()) and de_ in osa_he and al_ in osa_he, osa_got)
-check("dialogs: the Hebrew approval starts with a Hebrew letter, so macOS lays its first line out right to left", unicodedata.bidirectional(osa_he[0][0]) == "R", osa_he[0])
+def rtl_(lg, why, cmd):
+    """the dialog's lines that are marked right to left, and the ones that aren't"""
+    os.environ["RAINBOW_LANG"] = lg; got, apm.ASK, sp_ = [], None, subprocess.run
+    subprocess.run = lambda c, **k: got.append(c[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", why, cmd)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = "he"
+    ls_ = [x for x in osa_read(got[0])[0].split("\n") if x]
+    return [x for x in ls_ if x[0] == "\u2067" and x[-1] == "\u2069"], [x for x in ls_ if "\u2067" not in x and "\u2069" not in x], len(ls_)
+rt_he, rt_en = rtl_("he", "סיבה\u2069\u202d x", ["echo", "שלום\u2067"]), rtl_("en", "why", ["echo", "x"])
+check("dialogs: in Hebrew every line but the command is marked right to left, and neither the reason nor the command can bring a mark of its own",
+      len(rt_he[0]) == 3 and rt_he[1] == ["echo 'שלום⟨U+2067⟩'"] and rt_he[2] == 4 and "⟨U+2069⟩⟨U+202D⟩" in rt_he[0][1] and rt_he[0][1].count("\u2069") == 1
+      and rt_en[0] == [] and len(rt_en[1]) == 4, (rt_he, rt_en))
 if sys.platform == "darwin":                                # compiled, never run: nothing is shown
     osa_c = [subprocess.run(["osacompile", "-o", str(tmp / "compiled.scpt"), "-e", x], capture_output=True, text=True, timeout=60) for v in osa_all.values() for x in v]
     check("dialogs: macOS compiles every one of them", [x.returncode for x in osa_c] == [0] * 6, [x.stderr for x in osa_c])
