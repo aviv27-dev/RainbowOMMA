@@ -166,10 +166,17 @@ An agent that opens tabs for a job tells its owner when the job begins and ends:
 `browser-owner job-end <agent>` (MCP: `job_start`, `job_end`). `job-end` answers with the tabs that will close and how
 to keep one (`job-keep`); the agent then calls `job-close`, or they close a minute later by themselves.
 
+**Several tasks at once.** Give each its own id: `job-start alpha --task T1`, `open alpha URL --task T1`, `job-end alpha
+--task T1`. `job-end` answers with an `action` number; pass it back (`job-close alpha --task T1 --action 7`) and a late answer
+can't close a newer job's tabs. A sub-agent adds `--parent T1`: at its end its tabs go to that task. `--session` names the
+conversation. `browser-owner my-tabs alpha` (MCP: `my_tabs`) lists every tab and whose it is; open tabs with `--task` and it is
+certain, otherwise it may say `unknown`.
+
 Where the framework has session hooks, the adapter calls them for you: `rainbowomma-session-start` (a job begins, only in a
 browser that is already up — it never opens one) and `rainbowomma-session-end` (`browser-owner finish`: the agent's
 browser closes — or, for an agent with `stayUp`, stays on that one tab with every other tab closed). One agent name runs
-one session at a time: a second session of the same agent loses its browser when the first one ends.
+one session at a time: a second session of the same agent loses its browser when the first one ends (not in Hermes, whose
+plugin names the conversation: there the browser stays until the last one ends, or for a day at most).
 Wired in the Claude Code, Factory Droid, Gemini CLI and Copilot CLI adapters (`SessionStart` / `sessionStart`). Elsewhere,
 put the two calls in the agent's own job wrapper or skill, or use the MCP tools `job_start` / `job_end`.
 

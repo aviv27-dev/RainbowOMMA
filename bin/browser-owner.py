@@ -33,7 +33,7 @@ import rainbow_tabs  # noqa: E402
 import rainbow_tabhealth  # noqa: E402
 import rainbow_hold  # noqa: E402
 import rainbow_keepwarm  # noqa: E402
-from rainbow_i18n import direction, t  # noqa: E402
+from rainbow_i18n import direction, osa, t  # noqa: E402
 import rainbow_next  # noqa: E402
 
 HOME = Path.home()
@@ -1225,7 +1225,16 @@ def cdp_for(a, timeout=5.0):
     """a CDP connection to the agent's own browser: its port, or in pipe mode the broker's socket"""
     c = Cdp(None, timeout, unix=str(SHARED / "cdp" / a["name"] / "cdp.sock")) if a.get("cdp") == "pipe" else Cdp(a["port"], timeout)
     c.keep_rules = a.get("keepTabs") or []        # keepTabs: those tabs read as in use — nothing closes or reloads them
+    c.held = lambda: rainbow_hold.get(a["name"])  # its person has the browser: no housekeeping under them (rainbow_tabs.in_the_way)
+    if a.get("cdp") != "pipe":
+        c.last_use = lambda: pages_by_last_use(a["port"])      # the pipe has nothing that says it
     return c
+
+
+def pages_by_last_use(port):
+    """the page tabs' ids, most recently used first: the one thing /json/list says and CDP doesn't. Raises on any failure"""
+    with LOCAL.open(f"http://127.0.0.1:{port}/json/list", timeout=3) as r:
+        return [x["id"] for x in json.loads(r.read()) if x.get("type") == "page"]
 
 
 def _cdp_browser_calls(port, calls, timeout=5.0):
@@ -1266,8 +1275,7 @@ def restore_windows(a):
         shown = []
         if a.get("cdp") != "pipe":
             try:                                 # Chrome lists the most recently active page first: the one already shown
-                with LOCAL.open(f"http://127.0.0.1:{a['port']}/json/list", timeout=3) as r:
-                    shown = [x["id"] for x in json.loads(r.read()) if x.get("type") == "page"][:1]
+                shown = pages_by_last_use(a["port"])[:1]
             except Exception:
                 shown = []
         else:
@@ -1290,14 +1298,14 @@ def _auth_owner():
     return mod
 
 
-def do_open(a, url, by):
+def do_open(a, url, by, key=None):
     """open URL in the agent's OWN browser — never in the human's. When its window comes forward (on macOS creating or
     activating a tab raises it over whatever the person is looking at; the agent drives the tab by its id, it needs no
     focus): nobody at the Mac — every time (#35); a person at the Mac — once, at the job's first open, and never while its
     window is minimized (a person minimizing it means "not now"); every other open makes the tab in the background and
     activates nothing. `front` stays the explicit way to ask for the person.
     Its browser is started first if it is down (the usual start rules: a browser the human closed stays closed); a site
-    listed in authSites is taken for this agent first (auth-owner)."""
+    listed in authSites is taken for this agent first (auth-owner). key: the task that opens it (rainbow_tabs.task_key)."""
     from urllib.parse import urlsplit
     try:
         u = urlsplit(str(url or "").strip())
@@ -1331,6 +1339,10 @@ def do_open(a, url, by):
             tid = c.call("Target.createTarget", {"url": u.geturl(), **({} if loud else {"background": True})}).get("targetId")
             if tid and loud:
                 c.call("Target.activateTarget", {"targetId": tid})
+            try:
+                mine = bool(tid and key) and rainbow_tabs.job_claim(c, SHARED, a["name"], tid, key)
+            except OSError:                                     # it is open all the same; only whose it is isn't recorded
+                mine = False
     except OSError:
         h = rainbow_hold.get(a["name"]) if by != "human" else None   # the broker held it just now (the person clicked in it)
         if h:
@@ -1344,7 +1356,7 @@ def do_open(a, url, by):
     why = (" — brought to the front, nobody at the Mac" if shown else " — in the background, its window minimized by a person"
            if held else " — in the background, a person is at the Mac" if present else "")
     log(a, f"open by {by}: {u.hostname}{why}")
-    out = {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown}
+    out = {"status": "opened", "targetId": tid, "site": u.hostname, "front": shown, **({"recorded": mine} if key else {})}
     if held:
         out.update(minimized=True, why=t("bo.minimized_hold", label=a["label"], mins=held))
     return 0, out
@@ -1639,11 +1651,12 @@ def do_idle_stop(a, by):
 STAY_WHY = "stayUp"
 
 
-def do_finish(a, by):
+def do_finish(a, by, session=None):
     """a session is over. Default: the agent's browser closes — all of it — and its next start opens fresh (restoreTabs
     "none"), so nothing left behind is ever in front. stayUp: the browser stays, on its one tab — every other tab closes,
     that tab is opened if it is gone, and comes to the front. Never while the agent holds a sign-in lock (auth-owner); never
-    a managedBy one; only the agent itself or the human."""
+    a managedBy one; only the agent itself or the human. session: the conversation that ended — while another one's task is open,
+    only this one's tabs close (#203)."""
     if a.get("managedBy"):
         return 2, {"status": "refused", "why": t("bo.managed", label=a["label"], by=a["managedBy"])}
     if by in a.get("peers", ()) and by != a["name"]:
@@ -1656,6 +1669,14 @@ def do_finish(a, by):
     holders = _auth_holders()
     if holders is None or a["name"] in holders:
         return 0, {"status": "kept", "why": "holds a sign-in lock (auth-owner)" if holders else "auth leases unreadable"}
+    if session and rainbow_tabs.tasks_of(rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"]))):
+        mine = rainbow_tabs.task_key(session=session)
+        with cdp_for(a, timeout=10) as c:                       # no answer: an error, and the browser stays
+            if rainbow_tabs.others_open(c, SHARED, a["name"], session):
+                rainbow_tabs.job_end(c, SHARED, a["name"], grace=0, key=mine)     # nobody is left to answer: what only an answer closes stays
+                closed = rainbow_tabs.job_close(c, SHARED, a["name"], only_expired=True).get("closed") or []
+                log(a, f"finish by {by}: another conversation still works in the browser — {len(closed)} tabs of the one that ended closed")
+                return 0, {"status": "kept", "why": t("bo.other_task", label=a["label"]), "closed": closed}
     if a.get("stayUp"):
         return finish_stay(a, by)
     _, tree = tree_of(a, rows)
@@ -1693,9 +1714,10 @@ def finish_stay(a, by):
                 front = stay[0]["id"]
             except OSError:
                 pass
-    js = rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"]))
-    js.update({"pending": {}, "start": None, "before": [], "kept": []})
-    rainbow_tabs.save_state(rainbow_tabs.jobs_path(SHARED, a["name"]), js)
+    with rainbow_tabs.jobs_lock(SHARED, a["name"]):
+        js = rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, a["name"]))
+        js.update({"pending": {}, "start": None, "before": [], "kept": [], "tasks": {}})
+        rainbow_tabs.save_state(rainbow_tabs.jobs_path(SHARED, a["name"]), js)
     log(a, f"finish by {by}: stays up on {a['stayUp']['host']} — {len(closed)} other tabs closed" + (", the tab reopened" if opened else ""))
     return 0, {"status": "stays-up", "tab": front, "closed": closed, **({"reopened": True} if opened else {})}
 
@@ -1902,7 +1924,7 @@ def chrome_version():
 
 def notify(title, text):
     try:
-        subprocess.run(["osascript", "-e", f"display notification {json.dumps(text)} with title {json.dumps(title)}"],
+        subprocess.run(["osascript", "-e", f"display notification {osa(text)} with title {osa(title)}"],
                        capture_output=True, timeout=5)
     except Exception:
         pass
@@ -2115,7 +2137,7 @@ def job_leftovers(reg):
     their grace ran out, in every agent browser that is up. Never one another client drives, never the last tab."""
     out = []
     for name, a in reg.items():
-        if a.get("managedBy") or not rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, name)).get("pending"):
+        if a.get("managedBy") or not rainbow_tabs.has_pending(SHARED, name):
             continue
         try:
             if not healthy(a):
@@ -2286,7 +2308,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
                 continue
             try:
                 r = rainbow_tabs.sweep_agent(a, cfg, apply, view, SHARED, cdp_for)
-                if r["status"] == "swept" and rainbow_tabs.load_state(rainbow_tabs.jobs_path(SHARED, name)).get("pending"):
+                if r["status"] == "swept" and rainbow_tabs.has_pending(SHARED, name):
                     with cdp_for(a, timeout=10) as c:      # a job's tabs nobody kept, once their grace ran out (#43)
                         r["jobTabs"] = rainbow_tabs.job_close(c, SHARED, name, only_expired=True)
             except Exception as exc:
@@ -2324,7 +2346,7 @@ def tabs(reg, only=None, apply=None, scheduled=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="browser-owner")
     ap.add_argument("cmd", choices=["list", "names", "windows", "status", "start", "stop", "idle-stop", "recover", "update", "finish", "front", "heal", "mcp-config", "human-theme", "human-paint",
-                                    "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "presence",
+                                    "tabs", "tab-check", "open", "job-start", "job-end", "job-keep", "job-close", "my-tabs", "presence",
                                     "ask", "stuck", "resume", "keep-holding", "holds", "recovery"])
     ap.add_argument("agent", nargs="?")
     ap.add_argument("url", nargs="*", help="open: the address to open in the agent's own browser · job-keep: the tab ids to keep")
@@ -2333,6 +2355,10 @@ def main(argv=None):
     ap.add_argument("--worked", help="recovery SITE --worked FIX: that fix (reload, relogin …) got the agent past the page")
     ap.add_argument("--failed", help="recovery SITE --failed FIX: that fix didn't")
     ap.add_argument("--grace", type=float, default=rainbow_tabs.JOB_GRACE_S, help="job-end: seconds before unkept tabs close by themselves")
+    ap.add_argument("--task", help="job-* / open: the task's own id, when the agent has several at once")
+    ap.add_argument("--session", help="job-* / open / finish: the conversation's id")
+    ap.add_argument("--parent", help="job-start: the task a sub-agent works for; its tabs go there when it ends")
+    ap.add_argument("--action", type=int, help="job-keep / job-close: the number job-end gave; an answer to an earlier one changes nothing")
     ap.add_argument("--by", default="agent", help="human | keepalive | host | <agent name>")
     ap.add_argument("--allow-reopen", action="store_true", help="stop: the human closes it now, the agents may open it again")
     ap.add_argument("--tool", choices=sorted(MCP_TOOLS), default="devtools", help="mcp-config: which browser MCP server")
@@ -2463,6 +2489,27 @@ def main(argv=None):
     if not ag:
         print(rainbow_next.dumps({"status": "failed", "why": t("bo.unknown_agent", agent=repr(a.agent), names=", ".join(reg))}, ensure_ascii=False))
         return 1
+    try:
+        key = rainbow_tabs.task_key(a.task, a.session)
+        rainbow_tabs.task_key(a.parent)
+        if a.parent and not a.task:
+            raise ValueError("--parent goes with --task")
+    except ValueError as exc:
+        print(rainbow_next.dumps({"status": "failed", "why": str(exc)}, ensure_ascii=False))
+        return 1
+    if a.cmd == "my-tabs":                                        # every tab and whose it is: the agent's own, or its person's question
+        try:
+            if me and me != ag["name"]:
+                code, out = 2, {"status": "refused", "why": f"you are {me}: only {ag['name']} or its person"}
+            elif not healthy(ag):
+                code, out = 1, {"status": "down", "why": t("bo.front_down", label=ag["label"])}
+            else:
+                with cdp_for(ag, timeout=10) as c:
+                    code, out = 0, rainbow_tabs.my_tabs(c, SHARED, ag["name"])
+        except Exception as exc:   # one JSON answer, always
+            code, out = 1, {"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}
+        print(rainbow_next.dumps(out, ensure_ascii=False))
+        return code
     if a.cmd == "status":
         out = dict(view(ag), log=ag["log"], idleMinutes=ag.get("idleMinutes") or 0, **({"hold": rainbow_hold.get(ag["name"])}
                                                                                     if rainbow_hold.get(ag["name"]) else {}))
@@ -2483,18 +2530,20 @@ def main(argv=None):
     if a.cmd in ("job-start", "job-end", "job-keep", "job-close"):   # a job's tabs (#43): the agent's own, through its own CDP
         try:
             if a.cmd == "job-keep":
-                code, out = 0, rainbow_tabs.job_keep(SHARED, ag["name"], a.url or [])
+                code, out = 0, rainbow_tabs.job_keep(SHARED, ag["name"], a.url or [], key=key, action=a.action)
             elif not healthy(ag):
                 code, out = 1, {"status": "down", "why": t("bo.front_down", label=ag["label"])}
             else:
                 with cdp_for(ag, timeout=10) as c:
                     if a.cmd == "job-start":
-                        code, out = 0, rainbow_tabs.job_start(c, SHARED, ag["name"])
+                        code, out = 0, rainbow_tabs.job_start(c, SHARED, ag["name"], key=key, session=a.session, parent=a.parent)
                     elif a.cmd == "job-end":
                         code, out = rainbow_tabs.job_end(c, SHARED, ag["name"], max(0.0, min(a.grace, 3600.0)),
-                                                         activate=not rainbow_presence.presence()["present"])
+                                                         activate=not rainbow_presence.presence()["present"], key=key)
                     else:
-                        code, out = 0, rainbow_tabs.job_close(c, SHARED, ag["name"], activate=not rainbow_presence.presence()["present"])
+                        code, out = 0, rainbow_tabs.job_close(c, SHARED, ag["name"], activate=not rainbow_presence.presence()["present"],
+                                                                   key=key, action=a.action)
+            code = {"stale": 2, "refused": 2, "failed": 1}.get(out.get("status"), code)
         except Exception as exc:   # one JSON answer, always
             code, out = 1, {"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}
         if out.get("closed"):
@@ -2544,7 +2593,7 @@ def main(argv=None):
             try:
                 with open_lock(ag["lock"]) as lk:
                     fcntl.flock(lk, fcntl.LOCK_EX)
-                    code, out = do_finish(ag, a.by if a.by != "agent" else ag["name"])
+                    code, out = do_finish(ag, a.by if a.by != "agent" else ag["name"], a.session)
             except Exception as exc:   # one JSON answer, always
                 code, out = 1, {"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}
         rainbow_receipts.write("browser-owner", "finish", ag["name"], a.by, out.get("status"), closed=len(out.get("closed") or []))
@@ -2574,7 +2623,7 @@ def main(argv=None):
               "update": do_update}[a.cmd]
         try:
             code, out = fn(ag, a.by.strip().lower(), a.allow_reopen) if a.cmd == "stop" else \
-                fn(ag, (a.url or [""])[0], a.by.strip().lower()) if a.cmd == "open" else fn(ag, a.by.strip().lower())
+                fn(ag, (a.url or [""])[0], a.by.strip().lower(), key) if a.cmd == "open" else fn(ag, a.by.strip().lower())
         except Exception as exc:   # one JSON answer, always
             code, out = 1, {"status": "failed", "why": f"{type(exc).__name__}: {exc}"[:200]}
     rainbow_receipts.write("browser-owner", a.cmd, ag["name"], a.by.strip().lower(), out.get("status"), why=out.get("why"))

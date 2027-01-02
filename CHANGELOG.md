@@ -38,6 +38,13 @@ upgrade prints those in full.
   asks now. A tab with an open message looks the same as a busy one, so only a crash Chrome reports is called a crash.
   A tab Chrome unloaded to save memory, or hasn't loaded yet after a restart, is counted apart (`notLoaded`), and
   `browser-owner status AGENT` names its site and says to reload it before working there.
+- **An agent knows each of its tabs.** `browser-owner my-tabs AGENT` (MCP `my_tabs`, Hermes `rainbow_my_tabs`) lists them one
+  by one: title, site, which task opened it, whether it is in use, stays, or is about to close. When it isn't certain who
+  opened a tab it says "unknown", with the tasks it may belong to.
+- **Several tasks at once in one agent's browser.** The job commands and `open` take `--task` and `--session`, and `job-start`
+  a `--parent` for a sub-agent. Each task ends its own tabs; one another open task may have opened stays. `job-end` gives an
+  action number, and an answer with an old one (`--action`) changes nothing (`stale`). In Hermes, a conversation that ends no
+  longer closes the browser while another works in it. Without an id, everything is as before.
 - `"profileDirectory"` in an agent's row: which Chrome profile to open when its folder has several, so no profile picker
   appears. Not for an agent with a `launcher`, which starts Chrome itself.
 - **Going back after an upgrade.** `install.sh` saves the version it replaces, local edits included, in
@@ -48,6 +55,9 @@ upgrade prints those in full.
 - A maximized window that was minimized comes back with `browser-owner front`, the Dock icon and the menu bar. On macOS
   Chrome goes on calling it "maximized", so in pipe mode the answer was `front` and nothing opened. A window that stays
   minimized is now `no-front`, with the reason. A click on the icon no longer makes the agent wait for you.
+- The approval dialog, the one-time code dialog and notifications didn't open at all when their text had anything but plain
+  ASCII, such as Hebrew; an approval then came back as refused. In the approval dialog, characters that show nothing or
+  turn the text around are now written out.
 - The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a
@@ -56,6 +66,12 @@ upgrade prints those in full.
 - Opening the panel closes an older version's panel server only when it is this `RAINBOW_HOME`'s. One that can't be told is
   left running, and the message says how to close it.
 - The panel didn't open when the Mac's name lookup was slow (its server waited for DNS as it started).
+- The tidy pass could misjudge which tab was used last. It now asks Chrome for that, and when Chrome can't say (pipe mode)
+  it closes only blank tabs and a finished job's: duplicates and tabs past `maxTabs` stay.
+- Tab housekeeping (a job's end, idle-stop, the tidy pass, the CPU sweep) looks at each tab again right before it closes or
+  reloads it, and leaves it alone when it is in use, changed, or can't be told. Nothing closes while the agent waits for you.
+- Tabs a finished job left open were forgotten when the next job ended within their minute, and stayed open. They now
+  close at their own time.
 - The guard refused ordinary work: any `python -c` that mentions `subprocess` or `os.system`, and any command touching a
   file called `approvals.json`, `auth.json`, `ports.json`, `paused.json` or `screen.json`, whoever's it was. Inline code is now
   refused when it kills, and what it starts is judged like a command of its own; those names are refused only in
@@ -75,6 +91,9 @@ upgrade prints those in full.
 - Pipe mode: a client that sent nothing for 30 seconds lost its connection. Only a client that stops reading is dropped now.
 
 ### Changed
+- `rainbowomma-approve ask`: a refusal now has a `reason`, also in the receipt: `declined`, `no-answer`, `not-shown` (the
+  dialog didn't open, so nobody was asked) or `unknown`. It used to read as a no in every case. The status word and the
+  exit code are the same.
 - The Hermes hook example no longer turns on `hooks_auto_accept`, which approved every hook: approve this one by itself.
 - Every change the panel makes to `browsers.json` is written under a file lock, checked by browser-owner first, and
   replaced in one step; two windows saving at once both keep their change.

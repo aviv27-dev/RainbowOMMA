@@ -125,7 +125,7 @@ check("answers: the owner's last JSON line; plain text; a silent success; a cras
 manifest = (PLUGIN / "plugin.yaml").read_text()
 declared = re.findall(r"^  - (rainbow_\w+)$", manifest, re.M)
 check("tools: plugin.yaml declares exactly the tools the plugin registers, all under the rainbow_ prefix",
-      declared == tool_defs.NAMES and len(set(declared)) == len(declared) == 31, declared)
+      declared == tool_defs.NAMES and len(set(declared)) == len(declared) == 32, declared)
 SAMPLE = {"url": "https://example.com", "ids": ["A", "B"], "port": 41000, "pid": 4242, "site": "accounts.example.com",
           "file": "/tmp/a.docx", "text": "hello", "name": "web"}
 built, bad = {}, []
@@ -166,7 +166,7 @@ check("tools: every owner call a tool makes has its hint translation",
 ctx = Ctx("alpha", {"home": str(tmp / "s4"), "housekeeping_minutes": 0})
 was_mac, rb_mod.IS_MAC = rb_mod.IS_MAC, True
 rb_mod.register(ctx)
-check("register: 31 tools in one toolset, three hooks, /rainbow, a prompt section, cleanup on unload",
+check("register: 32 tools in one toolset, three hooks, /rainbow, a prompt section, cleanup on unload",
       list(ctx.tools) == tool_defs.NAMES and {t["toolset"] for t in ctx.tools.values()} == {"rainbowomma"}
       and set(ctx.hooks) == {"pre_tool_call", "on_session_start", "on_session_finalize"} and "rainbow" in ctx.commands
       and "rainbowomma.shared-mac" in ctx.sections and len(ctx.unload) == 3, (list(ctx.hooks), len(ctx.unload)))
@@ -332,7 +332,7 @@ check("hook: in a shared process an allowed shell command is passed on with the 
 off = Ctx("alpha", {"home": str(tmp / "s4"), "guard": False, "housekeeping_minutes": 0})
 rb_mod.register(off)
 check("hook: guard: false turns the refusals off (the tools stay)",
-      off.hooks["pre_tool_call"](tool_name="terminal", args={"command": "pkill -f rainbowomma-test-no-such-process"}) is None and len(off.tools) == 31)
+      off.hooks["pre_tool_call"](tool_name="terminal", args={"command": "pkill -f rainbowomma-test-no-such-process"}) is None and len(off.tools) == 32)
 for c in (ctx, off):
     for cb in c.unload:
         cb()
@@ -377,6 +377,19 @@ housekeeping.Housekeeper(fr).session_end("s1")
 check("housekeeping: a session's end closes the agent's browser (stayUp: its one tab stays), frees the screen, reaps orphaned servers and sweeps documents",
       [c[:2] for c in fr.calls] == [["browser-owner.py", "finish"], ["agent-office.py", "done"], ["screen-owner.py", "release"],
                                     ["proc-owner.py", "reap"], ["agent-office.py", "sweep"]] and fr.calls[0][2] == "alpha", fr.calls)
+fr = FakeRainbow(); hk = housekeeping.Housekeeper(fr)
+hk.session_start("s1"); one = hk.conversation({}); hk.session_start("s2"); two = (hk.conversation({}), hk.conversation({"session_id": "s2"}))
+hk.session_end("s1"); last = hk.conversation(None); hk.session_start("-bad")
+check("housekeeping (#203): a conversation's id goes with its start and end; a tool call is a conversation's only when that is certain",
+      fr.calls[0][-1] == "--session=s1" and ["browser-owner.py", "finish", "alpha", "--session=s1"] in fr.calls and one == "s1" and two == (None, "s2") and last == "s2"
+      and fr.calls[-1] == ["browser-owner.py", "job-start", "alpha"], (fr.calls, one, two, last))
+fr = FakeRainbow(); tool = {t[0]: t for t in tool_defs.TOOLS}
+def call(name, args, **kw): rb_mod._handler(fr, tool[name][3], tool[name][4], tool[name][5], lambda k: k.get("session_id"))(args, **kw); return fr.calls[-1][1:]
+fr.me = "alpha"
+check("tools (#203): task, parent and action are passed only when given, the conversation only to the tools about tabs",
+      call("rainbow_job_start", {"task": "T1", "parent": "P"}, session_id="s1") == ["job-start", "alpha", "--task=T1", "--parent=P", "--session=s1"]
+      and call("rainbow_close_job_tabs", {"task": "T1", "action": 3}) == ["job-close", "alpha", "--task=T1", "--action=3"]
+      and call("rainbow_my_tabs", {}, session_id="s1") == ["my-tabs", "alpha"], fr.calls)
 k = housekeeping.Housekeeper(FakeRainbow(housekeeping_minutes=0))
 k2 = housekeeping.Housekeeper(FakeRainbow())
 check("housekeeping: the timer starts once, not at all with housekeeping_minutes 0, and stops on unload",

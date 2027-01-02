@@ -25,6 +25,15 @@ import rainbow_next  # noqa: E402
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 120
 
+TASK = {"type": "string", "description": "an id of your own for this task, when you have several at once"}
+ACTION = {"type": "integer", "description": "the action number job_end gave"}
+
+
+def task_args(a, *names):
+    """--task=…, --parent=…, --action=… for those given (with "=": a value is never read as an option)"""
+    return [f"--{n}={a[n]}" for n in names if a.get(n) not in (None, "")]
+
+
 TOOLS = [
     {"name": "lease_port", "description": "Get a free network port of your own (from your range; never the human's 3000/5173/8000/8080). "
                                           "Use it for every server you start: PORT=<port>. The same name gives the same port back.",
@@ -57,7 +66,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}},
      "argv": lambda me, a: ["screen-owner", "release", me]},
     {"name": "ask_human_approval", "description": "Before sending anything that can't be taken back (Messages, Mail): the human sees exactly "
-                                                  "this command and allows it once, or not. Then run exactly that command.",
+                                                  "this command and allows it once, or not. Then run exactly that command. Refused: `reason` says "
+                                                  "whether they said no, didn't answer, or were never asked; don't ask again by yourself.",
      "inputSchema": {"type": "object", "properties": {"why": {"type": "string"}, "command": {"type": "array", "items": {"type": "string"}}},
                      "required": ["command"]},
      "argv": lambda me, a: ["rainbowomma-approve", "ask", "--agent", me, "--why", str(a.get("why") or ""), "--", *[str(x) for x in a["command"]]]},
@@ -73,18 +83,22 @@ TOOLS = [
      "argv": lambda me, a: ["auth-owner", "release", me, str(a["site"])]},
     {"name": "open_in_my_browser", "description": "Open an address (a sign-in, an OAuth page …) in YOUR browser — never the human's. "
                                                  "Use it instead of `open <url>`.",
-     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
-     "argv": lambda me, a: ["browser-owner", "open", me, str(a["url"]), "--by", me]},
+     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "task": TASK}, "required": ["url"]},
+     "argv": lambda me, a: ["browser-owner", "open", me, str(a["url"]), "--by", me, *task_args(a, "task")]},
     {"name": "job_start", "description": "A job begins: remember which tabs your browser has now, so its own tabs can close when it ends.",
-     "inputSchema": {"type": "object", "properties": {}}, "argv": lambda me, a: ["browser-owner", "job-start", me]},
+     "inputSchema": {"type": "object", "properties": {"task": TASK, "parent": {"type": "string", "description": "a sub-agent: the task it works for"}}},
+     "argv": lambda me, a: ["browser-owner", "job-start", me, *task_args(a, "task", "parent")]},
     {"name": "job_end", "description": "The job is done: lists the tabs it opened that will close — keep any you still need with "
                                        "keep_tabs, then call close_job_tabs (they also close by themselves after a minute).",
-     "inputSchema": {"type": "object", "properties": {}}, "argv": lambda me, a: ["browser-owner", "job-end", me]},
+     "inputSchema": {"type": "object", "properties": {"task": TASK}}, "argv": lambda me, a: ["browser-owner", "job-end", me, *task_args(a, "task")]},
     {"name": "keep_tabs", "description": "Keep these tabs (ids from job_end) open — the tabs they opened stay too.",
-     "inputSchema": {"type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}}, "required": ["ids"]},
-     "argv": lambda me, a: ["browser-owner", "job-keep", me, *[str(x) for x in a["ids"]]]},
+     "inputSchema": {"type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}, "task": TASK, "action": ACTION}, "required": ["ids"]},
+     "argv": lambda me, a: ["browser-owner", "job-keep", me, *[str(x) for x in a["ids"]], *task_args(a, "task", "action")]},
     {"name": "close_job_tabs", "description": "Close the job's tabs you didn't keep (never the last tab, never one another client drives).",
-     "inputSchema": {"type": "object", "properties": {}}, "argv": lambda me, a: ["browser-owner", "job-close", me]},
+     "inputSchema": {"type": "object", "properties": {"task": TASK, "action": ACTION}},
+     "argv": lambda me, a: ["browser-owner", "job-close", me, *task_args(a, "task", "action")]},
+    {"name": "my_tabs", "description": "Every tab of your browser, one by one: title, site, which task opened it (or unknown), whether it is in use or about to close.",
+     "inputSchema": {"type": "object", "properties": {}}, "argv": lambda me, a: ["browser-owner", "my-tabs", me]},
     {"name": "browser_status", "description": "Your browser: up, down, hung, blocked, profile-busy, or closed by the human.",
      "inputSchema": {"type": "object", "properties": {}},
      "argv": lambda me, a: ["browser-owner", "status", me]},
