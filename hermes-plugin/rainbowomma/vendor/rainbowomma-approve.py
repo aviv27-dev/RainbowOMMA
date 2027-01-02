@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # -I drops the script's folder; the message catalog lives beside it
 import rainbow_receipts  # noqa: E402
-from rainbow_i18n import t  # noqa: E402
+from rainbow_i18n import osa, t, visible  # noqa: E402
 import rainbow_next  # noqa: E402
 
 VALID_S = 300
@@ -115,13 +115,13 @@ def ask_human(agent, why, command):
     nobody was asked) · "unknown" (an answer this doesn't know: never an approval)"""
     if ASK:
         return ASK(agent, why, command)
-    text = t("ap.dialog", agent=agent, why=why, command=shlex.join(command))
-    script = (f'display dialog {json.dumps(text)} with title "RainbowOMMA" buttons {{{json.dumps(t("ap.deny"))}, '
-              f'{json.dumps(t("ap.allow"))}}} default button {json.dumps(t("ap.deny"))} with icon caution giving up after {DIALOG_S}')
+    text = t("ap.dialog", agent=agent, why=visible(why), command=visible(shlex.join(command)))
+    script = (f'display dialog {osa(text)} with title "RainbowOMMA" buttons {{{osa(t("ap.deny"))}, '
+              f'{osa(t("ap.allow"))}}} default button {osa(t("ap.deny"))} with icon caution giving up after {DIALOG_S}')
     pending_file().parent.mkdir(parents=True, exist_ok=True)
     pending_file().write_text(json.dumps({"agent": agent}), encoding="utf-8")
     try:
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=DIALOG_S + 10)
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, encoding="utf-8", errors="replace", timeout=DIALOG_S + 10)
     except subprocess.TimeoutExpired:
         return "no-answer"
     except OSError:
@@ -163,7 +163,7 @@ def main(argv=None):
     if not NAME_RE.fullmatch(agent) or agent == "human" or (me and agent != me):
         print(rainbow_next.dumps({"status": "refused", "why": f"--agent must be your own agent name ({me or 'a-z, 0-9, -'})"}, ensure_ascii=False))
         return 2
-    if len(shlex.join(command)) > MAX_COMMAND:
+    if len(visible(shlex.join(command))) > MAX_COMMAND:
         print(rainbow_next.dumps({"status": "refused", "why": f"the command is longer than {MAX_COMMAND} characters — the human must "
                                                       "be able to read all of it; send a shorter one"}, ensure_ascii=False))
         return 2

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import unicodedata
 
 LANGS = ("en", "he")
 RTL = {"he"}
@@ -917,6 +918,19 @@ M.update({                     # the panel (rainbow-panel.html): one key per wor
 })
 
 _detected = None
+
+
+def osa(text):
+    """text as an AppleScript string, quotes included. Not json.dumps: that writes Hebrew as \\u05d0, which AppleScript doesn't
+    know, and then the whole script fails and nothing is shown"""
+    out = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(out.get(c) or (" " if c < " " or "\ud800" <= c <= "\udfff" else c) for c in str(text)) + '"'
+
+
+def visible(text):
+    """for a person who decides by what they read: characters that show nothing, or turn the order of the others around, are
+    written out as ⟨U+202E⟩"""
+    return "".join(c if c in "\n\t" or unicodedata.category(c)[0] != "C" and c not in "\u2028\u2029" else f"⟨U+{ord(c):04X}⟩" for c in str(text))
 
 
 def _mac_lang():

@@ -45,6 +45,9 @@ upgrade prints those in full.
   the tools whose edits are no longer active. A version installed before this one is saved the first time you upgrade.
 
 ### Fixed
+- The approval dialog, the one-time code dialog and notifications didn't open at all when their text had anything but plain
+  ASCII, such as Hebrew; an approval then came back as refused. In the approval dialog, characters that show nothing or
+  turn the text around are now written out.
 - The guard checks more of what a command starts, so its rules hold more evenly. Ordinary commands work as before.
 - The panel lost its server when its window was covered or the Mac slept for a minute, and a press then stayed on
   "Closing…" for good. The server now lives as long as the window; opening the panel again brings that window forward; a

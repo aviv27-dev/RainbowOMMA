@@ -1371,6 +1371,7 @@ check("tests never touch the live state: every owner here keeps it in a temporar
 
 # ── heal: the colors survive Chrome Sync and Chrome updates ──
 notes, inst = [], []
+real_notify = bo.notify
 _nt, _vw, _cv, _pr = bo.notify, bo.view, bo.chrome_version, bo.processes
 bo.notify = lambda title, text: notes.append(text)
 bo.install_theme = lambda a, folder, timeout=25.0: fake_install(a, record=inst)
@@ -1785,6 +1786,33 @@ check("approve: every refusal keeps its status word and exit code, and says why,
 check("approve: after a no the agent doesn't ask again; when nobody answered or was asked, it tells the person in the chat",
       rw_["no"][1]["next"] == apm.t("ap.then.declined") and rw_["no-answer"][1]["next"] == rw_["not-shown"][1]["next"] == apm.t("ap.then.waiting")
       and apm.t("nx.approve.refused") == appr("yes", *msg_, agent="bravo")[1]["next"], rw_)
+# the scripts themselves: Hebrew, quotes, backslashes and new lines must reach the dialog (json.dumps made AppleScript fail)
+HARD_ = 'שלום "x" \\ back\nשורה 2 🙂 \x07'
+def osa_read(s):
+    """the strings of an AppleScript, read as AppleScript does: only \\\\ \\" \\n \\r \\t; any other backslash is an error"""
+    got = []
+    for m_ in re.finditer(r'"((?:[^"\\]|\\.)*)"', s, re.S):
+        if re.search(r'\\[^\\"nrt]', re.sub(r'\\\\', "", m_.group(1))): raise ValueError(m_.group(1))
+        got.append(re.sub(r"\\(.)", lambda e_: {"n": "\n", "r": "\r", "t": "\t"}.get(e_.group(1), e_.group(1)), m_.group(1)))
+    return got
+def scripts(lg):
+    """the three scripts people see, in this language, without running any → [approval, one-time code, notification]"""
+    got, was, ask_, sp_ = [], os.environ["RAINBOW_LANG"], aom_.ASK, subprocess.run
+    os.environ["RAINBOW_LANG"] = lg; apm.ASK = aom_.ASK = None
+    subprocess.run = lambda cmd, **k: got.append(cmd[-1]) or type("R", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+    try: apm.ask_human("alpha", HARD_, ["echo", HARD_]); aom_.ask_human("alpha", "app.example", HARD_); real_notify(HARD_, apm.t("ap.allow") + HARD_)
+    finally: subprocess.run = sp_; os.environ["RAINBOW_LANG"] = was; aom_.ASK = ask_
+    return got
+aom_ = load("auth-owner.py"); osa_all = {lg: scripts(lg) for lg in ("en", "he")}; osa_got = {lg: [osa_read(x) for x in v] for lg, v in osa_all.items()}
+osa_he = osa_got["he"][0]
+check("dialogs: Hebrew, quotes, backslashes and new lines reach the approval, the one-time code and the notification, in both languages",
+      all(len(v) == 3 and all("שלום \"x\" \\ back\nשורה 2 🙂" in "".join(x) for x in v) for v in osa_got.values()) and de_ in osa_he and al_ in osa_he, osa_got)
+if sys.platform == "darwin":                                # compiled, never run: nothing is shown
+    osa_c = [subprocess.run(["osacompile", "-o", str(tmp / "compiled.scpt"), "-e", x], capture_output=True, text=True, timeout=60) for v in osa_all.values() for x in v]
+    check("dialogs: macOS compiles every one of them", [x.returncode for x in osa_c] == [0] * 6, [x.stderr for x in osa_c])
+vis_ = apm.visible("a\u202eb\u200bc\x1b\u2028ד\n")
+check("approve: a character that shows nothing or turns the text around is written out, and counts in the length",
+      vis_ == "a⟨U+202E⟩b⟨U+200B⟩c⟨U+001B⟩⟨U+2028⟩ד\n" and appr("yes", "echo", "\u200b" * 100)[0] == 2 and not seen, vis_)
 pend = tmp / "screen-home" / "state" / "approval-pending.json"; pend.write_text("{}")
 check("send: while an approval dialog is up, no agent clicks or types (it could click 'Allow' itself)",
       g(cua_click, "bravo").returncode == 2 and "approval" in g(cua_click, "bravo").stderr)
