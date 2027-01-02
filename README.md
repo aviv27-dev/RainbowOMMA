@@ -169,7 +169,8 @@ background ones too, until you hand it back.
 ### ✋ Nothing irreversible without you
 Sending through Messages or Mail is refused until you approve it. The agent asks with `rainbowomma-approve ask` (or the
 MCP tool `ask_human_approval`): a dialog shows you exactly what will be sent, and "Allow once" lets that exact command
-run once within 5 minutes. While the dialog is up, no agent may click, so it can't approve itself.
+run once within 5 minutes. While the dialog is up, no agent may click, so it can't approve itself. A refusal says whether
+you said no, didn't answer, or were never asked because the dialog didn't open.
 
 ### 📱 A simulator and a clipboard of its own
 `sim-owner lease alpha` gives Alpha its own iOS Simulator (created once as `rainbowomma-alpha`, booted) and its UDID;

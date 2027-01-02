@@ -1727,7 +1727,7 @@ def appr(answer, *cmd, agent="alpha", why="tell the client", me="alpha"):
         os.environ["RAINBOW_AGENT"] = me
     else:
         os.environ.pop("RAINBOW_AGENT", None)
-    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or answer == "yes"
+    seen.clear(); apm.ASK = lambda a, w, c: seen.append((a, w, c)) or {"yes": "approved", "no": "declined"}.get(answer, answer)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
@@ -1761,6 +1761,30 @@ check("send: the reason is one short line — it can't push the real command out
       "\n" not in seen[0][1] and len(seen[0][1]) <= 200 and gs(send) == 0, seen)
 check("send: --agent must be the caller's own name", appr("yes", *msg_, agent="bravo")[0] == 2 and appr("yes", *msg_, agent="human", me="")[0] == 2
       and not seen)
+# a refusal says why: no, no answer, or a dialog that never opened (so nobody was asked)
+def asked(rc=0, out="", err="", raises=None):
+    """ask_human with osascript's answer faked → what it returns, and whether the "dialog is up" mark is gone"""
+    def fake(cmd, **kw):
+        if raises: raise raises
+        return type("R", (), {"returncode": rc, "stdout": out, "stderr": err})()
+    was, apm.subprocess.run, apm.ASK = apm.subprocess.run, fake, None
+    try: return apm.ask_human("alpha", "why", ["x"]), apm.pending_file().exists()
+    finally: apm.subprocess.run = was
+al_, de_ = apm.t("ap.allow"), apm.t("ap.deny")
+aw_ = [asked(out=f"button returned:{al_}, gave up:false\n"), asked(out=f"button returned:{de_}, gave up:false\n"), asked(out="button returned:, gave up:true\n"),
+       asked(raises=apm.subprocess.TimeoutExpired("osascript", 1)), asked(raises=OSError("no osascript")), asked(1, err="no user interaction allowed (-1713)"),
+       asked(1, err="User canceled. (-128)"), asked(-9), asked(out="something else\n"), asked(out=f"button returned:{al_}, gave up:true\n"), asked(raises=ValueError("?"))]
+check("approve: only 'Allow once' approves; no, no answer and a dialog that never opened are told apart, and the rest is unknown",
+      aw_ == [(x, False) for x in ("approved", "declined", "no-answer", "no-answer", "not-shown", "not-shown", "declined", "unknown", "unknown", "no-answer", "unknown")], aw_)
+rw_ = {x: appr(x, *msg_) for x in ("no", "no-answer", "not-shown", "surprise", True)}
+with open(Path(cenv["RAINBOW_HOME"]) / "logs" / "receipts.jsonl", encoding="utf-8") as f_: rr_ = [json.loads(x) for x in f_][-5:]
+want_ = ["declined", "no-answer", "not-shown", "unknown", "unknown"]
+check("approve: every refusal keeps its status word and exit code, and says why, to the agent and in the receipt; nothing unknown is an approval",
+      all(c_ == 2 and o_["status"] == "refused" for c_, o_ in rw_.values()) and [o_["reason"] for _, o_ in rw_.values()] == want_ and [x.get("reason") for x in rr_] == want_
+      and {x["status"] for x in rr_} == {"refused"} and len({o_["why"] for _, o_ in rw_.values()}) == 4 and gs(send) == 2, (rw_, rr_))
+check("approve: after a no the agent doesn't ask again; when nobody answered or was asked, it tells the person in the chat",
+      rw_["no"][1]["next"] == apm.t("ap.then.declined") and rw_["no-answer"][1]["next"] == rw_["not-shown"][1]["next"] == apm.t("ap.then.waiting")
+      and apm.t("nx.approve.refused") == appr("yes", *msg_, agent="bravo")[1]["next"], rw_)
 pend = tmp / "screen-home" / "state" / "approval-pending.json"; pend.write_text("{}")
 check("send: while an approval dialog is up, no agent clicks or types (it could click 'Allow' itself)",
       g(cua_click, "bravo").returncode == 2 and "approval" in g(cua_click, "bravo").stderr)
