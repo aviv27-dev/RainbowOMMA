@@ -4,6 +4,7 @@ Run: python3 tests/test_rainbowomma.py
 """
 import importlib.machinery, importlib.util, json, os, re, shutil, sys, tempfile, time, unicodedata, unittest
 from pathlib import Path
+import offline                       # this process reaches this machine only; python3 tests/offline.py … covers every process
 
 HERE = Path(__file__).resolve().parents[1] / "bin"
 def load(name):
@@ -5263,6 +5264,21 @@ th_dr = load("rainbowomma-doctor.py"); th_dr._json = lambda tool, *x: {"agents":
 th_st = th_dr.status(); th_p = [x for x in th_st["problems"] if "tabs don't answer" in x["what"]]
 check("doctor status: a browser whose tabs don't answer needs attention, and what to do is said",
       len(th_p) == 1 and th_p[0]["what"] == "alpha: 2 of 2 tabs don't answer (1 crashed)" and "browser-owner status alpha" in th_p[0]["fix"], th_st["problems"])
+
+# ── the tests have no network (the last of the checks) ──
+import socket as _net
+def _try(f):
+    try: f(); return "open"
+    except OSError as e: return e.errno
+off_ = list(offline.BLOCKED); _srv = _net.socket(); _srv.bind(("127.0.0.1", 0)); _srv.listen(1)
+off_r = [_try(lambda: _net.create_connection(_srv.getsockname(), 3).close()), _try(lambda: _net.create_connection(("192.0.2.1", 9), 3)),
+         _try(lambda: _net.getaddrinfo("example.com", 80)), _try(lambda: _net.socket(_net.AF_INET, _net.SOCK_DGRAM).sendto(b"x", ("192.0.2.1", 9)))]; _srv.close()
+check("offline: this process reaches this machine only, and a try at anything else is refused at once and named",
+      off_r == ["open"] + [offline.errno.ENETUNREACH] * 3 and len(offline.BLOCKED) - len(off_) == 3, (off_r, offline.BLOCKED))
+check("offline: nothing in this suite tried to reach anything else", off_ == [], off_)
+bad_way = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import offline; offline.ways = lambda cmd: [[sys.executable, '-c', 'raise SystemExit(3)']]; sys.exit(offline.main(['nothing.py']))",
+                          str(HERE.parent / "tests")], capture_output=True, text=True, timeout=30)
+check("offline: when the network can't be taken away, the runner says so and runs nothing", bad_way.returncode == 3 and "nothing was run" in bad_way.stderr, bad_way.stderr)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 if __name__ == "__main__":
